@@ -96,7 +96,7 @@ jobs:
           LEANTEA_TLS: "1"
         # -R: the TLS link args are read when the lakefile is configured,
         # and a restored cache may hold a configuration without them
-        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec breezehollow breezehollow_spec qa_studio
+        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio
 
       # ──────────────────────────────────────────────────────────────
       # Self-contained smoke binaries. Each one is an LSpec-shaped
@@ -161,6 +161,9 @@ jobs:
         run: ./.lake/build/bin/websocket_spec
       - name: "HTTP framing + request deadlines on all four server backends (smuggling attempts refused, pipelining, Connection: close; 64 LSpec assertions)"
         run: ./.lake/build/bin/http_framing_spec
+
+      - name: HTTP client (responses in 1-byte reads, large header blocks, localhost via DNS, an in-process round-trip; 19 LSpec assertions)
+        run: ./.lake/build/bin/http_client_spec
 
       - name: Breezehollow three.js demo (World.leanjs compiles + checks, node --check, page ids, Physics.step properties under node; 23 LSpec assertions)
         run: ./.lake/build/bin/breezehollow_spec
