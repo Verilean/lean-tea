@@ -690,6 +690,14 @@ lean_exe http_framing_spec where
   srcDir := "examples"
   root := `Tests.HttpFramingSpec
 
+/-- `LeanTea.Net.HttpClient`: responses read in pieces down to one byte,
+    large header blocks, name resolution (`localhost` through the system
+    resolver) and one round-trip to a server in the same process on
+    127.0.0.1. Needs no network. -/
+lean_exe http_client_spec where
+  srcDir := "examples"
+  root := `Tests.HttpClientSpec
+
 /-- Auth integration tests. Spawns `auth_idp_serve` on
     `AUTH_TEST_PORT` (default 18765), polls until /authorize answers,
     runs the full SP-side round-trip (beginAuth → /authorize →

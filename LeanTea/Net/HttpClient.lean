@@ -1,4 +1,5 @@
 import Std.Async.TCP
+import Std.Async.DNS
 import Std.Net
 import LeanTea.Net.Transport
 
@@ -14,8 +15,12 @@ socket for a 1-line GET / POST.
 Scope on purpose:
 * HTTP **only**. No TLS — adding OpenSSL FFI is a separate project.
   Anything HTTPS (Auth, public OpenAI, …) keeps using curl for now.
-* HTTP/1.0-style `Connection: close`. Drains the socket to EOF.
-  No keep-alive, no chunked decoding, no compression.
+* HTTP/1.0-style `Connection: close`. Drains the socket to EOF, or
+  to `Content-Length` when the response has one. No keep-alive, no
+  compression.
+* Host names other than IPv4 literals and `localhost` are looked up
+  with `Std.Async.DNS` (the system resolver); each address is tried in
+  turn, IPv4 first.
 * Bodies up to a few MB (the typical vision payload). For multi-GB
   uploads write a streaming variant; for the framework's use this
   is plenty.
@@ -73,41 +78,62 @@ def parseUrl (raw : String) : Option Url := do
     | _      => (hostPort, (80 : UInt16))
   return { host, port, path }
 
-/-! ## Address — accept literal IPv4 plus the common `localhost`. -/
+/-! ## Address — IPv4 literals and `localhost` as they are, other names via DNS. -/
 
-private def parseIPv4 (s : String) : IPv4Addr :=
-  let zero : IPv4Addr := ⟨#v[0, 0, 0, 0]⟩
-  match (s.splitOn ".").map (·.toNat?.getD 0) with
-  | [a, b, c, d] => ⟨#v[a.toUInt8, b.toUInt8, c.toUInt8, d.toUInt8]⟩
-  | _ => zero
+/-- Look `host` up with the system resolver (`getaddrinfo`, through
+    `Std.Async.DNS`): `/etc/hosts`, then DNS. IPv4 addresses come
+    first, in the resolver's order, then IPv6. -/
+def lookupHost (host : String) (port : UInt16) : IO (Array SocketAddress) := do
+  let ips ← (DNS.getAddrInfo host (toString port)).block
+  let v4 := ips.filterMap fun | .v4 a => some (SocketAddress.v4 { addr := a, port }) | _ => none
+  let v6 := ips.filterMap fun | .v6 a => some (SocketAddress.v6 { addr := a, port }) | _ => none
+  return v4 ++ v6
 
-private def resolveHost (host : String) : IPv4Addr :=
-  if host == "localhost" then parseIPv4 "127.0.0.1" else parseIPv4 host
+/-- The addresses to try for `host`: an IPv4 literal as it is,
+    `localhost` as 127.0.0.1 (no lookup), anything else through
+    `lookupHost`. Fails when the name does not resolve. -/
+def resolveHost (host : String) (port : UInt16) : IO (Array SocketAddress) := do
+  if host == "localhost" then
+    return #[.v4 { addr := IPv4Addr.ofParts 127 0 0 1, port }]
+  if let some a := IPv4Addr.ofString host then
+    return #[.v4 { addr := a, port }]
+  let addrs ← lookupHost host port
+  if addrs.isEmpty then
+    throw <| IO.userError s!"HttpClient: {host} did not resolve"
+  return addrs
 
 /-! ## Wire I/O -/
 
+/-- Connect to the first address of `url.host` that accepts. -/
 private def connect (url : Url) : IO Socket.Client := do
-  let socket ← Socket.Client.mk
-  let addr : SocketAddress := .v4 { addr := resolveHost url.host, port := url.port }
-  (socket.connect addr).block
-  return socket
+  let addrs ← resolveHost url.host url.port
+  let mut lastErr : IO.Error := IO.userError s!"HttpClient: cannot connect to {url.host}"
+  for addr in addrs do
+    -- a fresh socket per attempt: a failed connect leaves it unusable
+    let socket ← Socket.Client.mk
+    try
+      (socket.connect addr).block
+      return socket
+    catch e =>
+      lastErr := e
+  throw lastErr
 
 private def send (s : Socket.Client) (bs : ByteArray) : IO Unit :=
   (s.send bs).block
 
-private partial def drain (s : Socket.Client) (acc : ByteArray := .empty) : IO ByteArray := do
-  /- Read until the peer closes — we always send `Connection: close`
-     so the server signals end-of-body by hangup. -/
-  match (← (s.recv? 65536).block) with
-  | none       => return acc
-  | some chunk => drain s (acc ++ chunk)
+/-- Position of the first `\r\n\r\n` at or after `start`, if any.
+    Compares bytes in place; nothing is allocated. -/
+def findHeaderEnd (raw : ByteArray) (start : Nat := 0) : Option Nat := Id.run do
+  let mut i := start
+  while i + 4 ≤ raw.size do
+    if raw[i]! == 13 && raw[i + 1]! == 10 && raw[i + 2]! == 13 && raw[i + 3]! == 10 then
+      return some i
+    i := i + 1
+  return none
 
-/-- Find `\r\n\r\n` in the buffer; returns position of CRLF start. -/
-private partial def findHeaderEnd (raw : ByteArray) (i : Nat) : Option Nat :=
-  let needle : ByteArray := "\r\n\r\n".toUTF8
-  if i + needle.size > raw.size then none
-  else if raw.extract i (i + needle.size) == needle then some i
-  else findHeaderEnd raw (i + 1)
+/-- Where the next `findHeaderEnd` should start once `prevSize` bytes
+    were searched without a match: a match may begin in the last three. -/
+@[inline] private def resumeAt (prevSize : Nat) : Nat := prevSize - 3
 
 /-- Look up `content-length` (case-insensitive) in the head bytes. -/
 private def contentLengthOfHead (head : ByteArray) : Option Nat := Id.run do
@@ -121,43 +147,13 @@ private def contentLengthOfHead (head : ByteArray) : Option Nat := Id.run do
     | _ => continue
   return none
 
-/-- Read response, honouring `Content-Length` so we don't hang on
-    servers that ignore `Connection: close` (Chrome's CDP `/json`). -/
-private partial def drainWithLength (s : Socket.Client) (acc : ByteArray) : IO ByteArray := do
-  match findHeaderEnd acc 0 with
-  | none =>
-    match (← (s.recv? 65536).block) with
-    | none       => return acc
-    | some chunk => drainWithLength s (acc ++ chunk)
-  | some hdrEnd =>
-    let bodyStart := hdrEnd + 4
-    let head := acc.extract 0 hdrEnd
-    match contentLengthOfHead head with
-    | none =>
-      /- No Content-Length: fall back to EOF semantics. -/
-      drain s acc
-    | some clen =>
-      let needed := bodyStart + clen
-      let rec readUntil (buf : ByteArray) : IO ByteArray := do
-        if buf.size >= needed then return buf
-        match (← (s.recv? 65536).block) with
-        | none       => return buf
-        | some chunk => readUntil (buf ++ chunk)
-      readUntil acc
-
 /-! ## Response parsing -/
 
 /-- Split a `\r\n\r\n`-terminated head off the wire-format response. -/
-private partial def scanCrlfCrlf (raw : ByteArray) (needle : ByteArray) (i : Nat) : Nat :=
-  if i + needle.size > raw.size then raw.size
-  else if raw.extract i (i + needle.size) == needle then i
-  else scanCrlfCrlf raw needle (i + 1)
-
 private def splitHeadBody (raw : ByteArray) : ByteArray × ByteArray :=
-  let needle : ByteArray := "\r\n\r\n".toUTF8
-  let cut := scanCrlfCrlf raw needle 0
-  if cut == raw.size then (raw, .empty)
-  else (raw.extract 0 cut, raw.extract (cut + needle.size) raw.size)
+  match findHeaderEnd raw with
+  | none     => (raw, .empty)
+  | some cut => (raw.extract 0 cut, raw.extract (cut + 4) raw.size)
 
 private def parseHead (head : String) : Nat × Array (String × String) :=
   let lines := head.splitOn "\r\n"
@@ -257,14 +253,20 @@ partial def drainToLen (recv : IO (Option ByteArray)) (needed : Nat) (acc : Byte
   | some c => drainToLen recv needed (acc ++ c)
 
 /-- Drain a full HTTP response from any transport's `recv`. Honours
-    `Content-Length` (so keep-alive servers don't hang) and otherwise
-    reads to EOF (we always send `Connection: close`). -/
-partial def drainResponse (recv : IO (Option ByteArray)) (acc : ByteArray := .empty) : IO ByteArray := do
-  match findHeaderEnd acc 0 with
+    `Content-Length` (so keep-alive servers and ones that ignore
+    `Connection: close`, like Chrome's CDP `/json`, don't hang) and
+    otherwise reads to EOF (we always send `Connection: close`).
+    `scanFrom` is where the search for the end of the head resumes:
+    each chunk is searched once, plus the three bytes before it. -/
+partial def drainResponse (recv : IO (Option ByteArray)) (acc : ByteArray := .empty)
+    (scanFrom : Nat := 0) : IO ByteArray := do
+  match findHeaderEnd acc scanFrom with
   | none =>
     match ← recv with
     | none   => return acc
-    | some c => drainResponse recv (acc ++ c)
+    | some c =>
+      let searched := acc.size  -- read before `++`, so `acc` stays unshared
+      drainResponse recv (acc ++ c) (resumeAt searched)
   | some hdrEnd =>
     match contentLengthOfHead (acc.extract 0 hdrEnd) with
     | none      => drainToEof recv acc
@@ -293,7 +295,7 @@ def request (method : String) (url : Url)
   head := head ++ "\r\n"
   let reqBytes := head.toUTF8 ++ body
   send s reqBytes
-  let raw ← drainWithLength s .empty
+  let raw ← drainResponse (s.recv? 65536).block
   (s.shutdown).block
   let (headBs, bodyBs) := splitHeadBody raw
   let headStr := match String.fromUTF8? headBs with | some s => s | none => ""
