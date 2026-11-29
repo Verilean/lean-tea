@@ -9,8 +9,9 @@ be parsed on the Lean side; this keeps the FFI surface tiny. -/
 
 namespace LeanTea.Sqlite
 
-/-- Opaque handle to a sqlite3 database. Backed by a `sqlite3*`
-    pointer with an external finalizer that calls `sqlite3_close`. -/
+/-- Opaque handle to a sqlite3 database. Backed by a box holding the
+    `sqlite3*`; the external finalizer closes the connection if `close`
+    has not, and frees the box. -/
 opaque DbPointed : NonemptyType
 def Db : Type := DbPointed.type
 instance : Nonempty Db := DbPointed.property
@@ -18,6 +19,10 @@ instance : Nonempty Db := DbPointed.property
 @[extern "leantea_sqlite_open"]
 opaque open' (path : @& String) : IO Db
 
+/-- Close the connection now instead of waiting for the finalizer.
+    Every reference to this `Db` sees it closed: `exec`, `execp` and
+    `query` then fail with "database is closed", and closing again does
+    nothing. -/
 @[extern "leantea_sqlite_close"]
 opaque close (db : @& Db) : IO Unit
 

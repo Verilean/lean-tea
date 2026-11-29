@@ -103,7 +103,7 @@ jobs:
       # runner; exit non-zero on the first failure.
       # ──────────────────────────────────────────────────────────────
 
-      - name: Persistence integration (Sqlite + Query DSL + Migrate + Auth.Proof + SafeQuery, ~32 LSpec assertions)
+      - name: Persistence integration (Sqlite + Query DSL + Migrate + Auth.Proof + SafeQuery + Sqlite.close, ~46 LSpec assertions)
         run: ./.lake/build/bin/persist_spec
 
       - name: Construction-time security (SafeHtml + SafePath + SafeCmd + SafeHeader + SafeRedirect, ~60 LSpec assertions)
