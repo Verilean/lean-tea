@@ -9,7 +9,16 @@
        : IO (Array (Array String))
 
    Strings are bound as TEXT. NULLs are returned as empty strings to
-   keep the Lean side simple. Errors surface as IO.userError. */
+   keep the Lean side simple. Errors surface as IO.userError.
+
+   The external object holds a `leantea_db *`, not the `sqlite3 *`
+   itself. `close` closes the connection and sets `db` to NULL; every
+   later call sees the NULL and fails with "database is closed", a
+   second `close` does nothing, and the finalizer only frees the box.
+   (`lean_set_external_data` cannot do this: when the object is shared
+   it returns a fresh object, and the other references keep the old
+   pointer.) Statements are prepared and finalized inside one call, so
+   none outlives the connection. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,10 +26,17 @@
 #include <lean/lean.h>
 #include "sqlite3.h"
 
-/* ---------- external class for sqlite3* ---------- */
+/* ---------- external class for the connection box ---------- */
+
+typedef struct {
+  sqlite3 *db; /* NULL once closed */
+} leantea_db;
 
 static void leantea_db_finalize(void *p) {
-  if (p) sqlite3_close((sqlite3 *)p);
+  leantea_db *h = (leantea_db *)p;
+  if (!h) return;
+  if (h->db) sqlite3_close_v2(h->db);
+  free(h);
 }
 
 static void leantea_db_foreach(void *p, b_lean_obj_arg f) {
@@ -48,6 +64,20 @@ static lean_object *err_io(const char *prefix, const char *m) {
   return err_str(buf);
 }
 
+static leantea_db *db_box(b_lean_obj_arg db_obj) {
+  return (leantea_db *)lean_get_external_data(db_obj);
+}
+
+/* The open connection, or NULL after `close`. */
+static sqlite3 *db_handle(b_lean_obj_arg db_obj) {
+  leantea_db *h = db_box(db_obj);
+  return h ? h->db : NULL;
+}
+
+static lean_obj_res err_closed(const char *op) {
+  return lean_io_result_mk_error(err_io(op, "database is closed"));
+}
+
 /* ---------- open ---------- */
 
 LEAN_EXPORT lean_obj_res leantea_sqlite_open(
@@ -63,22 +93,28 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_open(
     return lean_io_result_mk_error(e);
   }
   sqlite3_busy_timeout(db, 5000);
-  return lean_io_result_mk_ok(lean_alloc_external(get_db_class(), db));
+  leantea_db *h = (leantea_db *)malloc(sizeof(leantea_db));
+  if (!h) {
+    sqlite3_close(db);
+    return lean_io_result_mk_error(err_str("sqlite_open: out of memory"));
+  }
+  h->db = db;
+  return lean_io_result_mk_ok(lean_alloc_external(get_db_class(), h));
 }
 
 /* ---------- close ---------- */
 
+/* Closes the connection now. Every reference to this `Db` sees it
+   closed; closing again is a no-op, and the finalizer later frees only
+   the box. */
 LEAN_EXPORT lean_obj_res leantea_sqlite_close(
     b_lean_obj_arg db_obj, lean_obj_arg w) {
   (void)w;
-  sqlite3 *db = (sqlite3 *)lean_get_external_data(db_obj);
-  if (db) {
-    sqlite3_close(db);
-    /* Mark external as freed so finalize is a no-op. */
-    /* (Lean handles ref counts; we set external data to NULL.)   */
-    /* Lean doesn't expose set_external_data, but close is        */
-    /* idempotent via sqlite3 semantics so finalize calling again */
-    /* is fine if we leave it. */
+  leantea_db *h = db_box(db_obj);
+  if (h && h->db) {
+    sqlite3 *db = h->db;
+    h->db = NULL;
+    sqlite3_close_v2(db);
   }
   return lean_io_result_mk_ok(lean_box(0));
 }
@@ -88,7 +124,8 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_close(
 LEAN_EXPORT lean_obj_res leantea_sqlite_exec(
     b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj, lean_obj_arg w) {
   (void)w;
-  sqlite3 *db = (sqlite3 *)lean_get_external_data(db_obj);
+  sqlite3 *db = db_handle(db_obj);
+  if (!db) return err_closed("sqlite_exec");
   const char *sql = lean_string_cstr(sql_obj);
   char *errmsg = NULL;
   int rc = sqlite3_exec(db, sql, NULL, NULL, &errmsg);
@@ -120,7 +157,8 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_execp(
     b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj,
     b_lean_obj_arg params_obj, lean_obj_arg w) {
   (void)w;
-  sqlite3 *db = (sqlite3 *)lean_get_external_data(db_obj);
+  sqlite3 *db = db_handle(db_obj);
+  if (!db) return err_closed("sqlite_execp");
   const char *sql = lean_string_cstr(sql_obj);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
@@ -150,7 +188,8 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_query(
     b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj,
     b_lean_obj_arg params_obj, lean_obj_arg w) {
   (void)w;
-  sqlite3 *db = (sqlite3 *)lean_get_external_data(db_obj);
+  sqlite3 *db = db_handle(db_obj);
+  if (!db) return err_closed("sqlite_query");
   const char *sql = lean_string_cstr(sql_obj);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);

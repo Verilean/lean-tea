@@ -376,6 +376,66 @@ def run : IO LSpec := do
 
 end GoogleLoginGroup
 
+/-! ## Group 7 — `Sqlite.close`: closing twice, use after close, finalizer. -/
+
+namespace CloseGroup
+
+open LeanTea.Persist
+open LeanTea.Sqlite
+
+/-- The error message of `act`, or `none` when it succeeds. -/
+def errorOf (act : IO α) : IO (Option String) := do
+  try
+    let _ ← act
+    pure none
+  catch e => pure (some (toString e))
+
+def isClosedError : Option String → Bool
+  | some m => (m.splitOn "database is closed").length > 1
+  | none   => false
+
+def run : IO LSpec := do
+  let path := "/tmp/leantea_persistspec_close.sqlite"
+  IO.FS.removeFile path |>.catchExceptions (fun _ => pure ())
+  let db ← Sqlite.open' path
+  exec db "CREATE TABLE t(x TEXT)"
+  let _ ← execp db "INSERT INTO t(x) VALUES (?)" #["a"]
+  let before ← query db "SELECT x FROM t" #[]
+  -- A second reference, as a `Backend` closure would hold.
+  let backend := Db.toBackend db
+  close db
+  let again ← errorOf (close db)
+  let afterExec  ← errorOf (exec db "SELECT 1")
+  let afterExecp ← errorOf (execp db "INSERT INTO t(x) VALUES (?)" #["b"])
+  let afterQuery ← errorOf (query db "SELECT x FROM t" #[])
+  let viaBackend ← errorOf (backend.query "SELECT x FROM t" #[])
+  let backendClose ← errorOf backend.close
+  -- Connections dropped without `close`, and closed ones, are freed by
+  -- the finalizer; none of this may crash.
+  for _ in [0:50] do
+    let d ← Sqlite.open' path
+    let _ ← query d "SELECT x FROM t" #[]
+  for _ in [0:50] do
+    let d ← Sqlite.open' path
+    close d
+    close d
+  -- The rows written before `close` are on disk.
+  let reopened ← Sqlite.open' path
+  let rows ← query reopened "SELECT x FROM t" #[]
+  close reopened
+  return group "Sqlite.close" [
+    it "the db works before close"            (before.size == 1),
+    it "closing twice is not an error"        (again == none),
+    it "exec after close fails: closed"       (isClosedError afterExec),
+    it "execp after close fails: closed"      (isClosedError afterExecp),
+    it "query after close fails: closed"      (isClosedError afterQuery),
+    it "another reference sees it closed"     (isClosedError viaBackend),
+    it "closing through another reference is a no-op" (backendClose == none),
+    it "rows written before close persist"    (rows.size == 1)
+  ]
+
+end CloseGroup
+
 /-! ## Entry point. -/
 
 def main : IO Unit := do
@@ -385,6 +445,7 @@ def main : IO Unit := do
   let s4 ← AuthProofGroup.run
   let s5 ← SafeQueryGroup.run
   let s6 ← GoogleLoginGroup.run
-  let tree := group "LeanTEA persistence integration" [s1, s2, s3, s4, s5, s6]
+  let s7 ← CloseGroup.run
+  let tree := group "LeanTEA persistence integration" [s1, s2, s3, s4, s5, s6, s7]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
