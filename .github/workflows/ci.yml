@@ -155,7 +155,7 @@ jobs:
         timeout-minutes: 5
         run: ./.lake/build/bin/gen_site --out "$RUNNER_TEMP/docs-site"
 
-      - name: TUI widget kit (layout, combinators, elements, app loop, raw-mode ANSI, wide chars, input decoding, mouse, repaint; 67 LSpec assertions)
+      - name: TUI widget kit (layout, combinators, elements, app loop, raw-mode ANSI, wide chars, input decoding, mouse, repaint, SIGWINCH resizes; 73 LSpec assertions)
         run: ./.lake/build/bin/tui_spec
       - name: "WebSocket server (RFC 6455 codec + handshake, live echo server: fragments, ping/pong, close codes, concurrency; 29 LSpec assertions)"
         run: ./.lake/build/bin/websocket_spec

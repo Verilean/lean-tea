@@ -519,6 +519,48 @@ def run : IO LSpec := do
 
 end DiffGroup
 
+/-! ## Group 10 — Following resizes (`ResizeWatch`, SIGWINCH) -/
+
+namespace ResizeGroup
+
+/-- Poll `r.take` every 10 ms for up to `ms` milliseconds. -/
+partial def takeWithin (r : ResizeWatch) (ms : Nat) : IO Bool := do
+  if ← r.take then return true
+  if ms == 0 then return false
+  IO.sleep 10
+  takeWithin r (ms - min ms 10)
+
+/-- Send SIGWINCH to this process, as a terminal does on a resize. -/
+def sendWinch : IO Unit := do
+  let pid ← IO.Process.getPID
+  let _ ← IO.Process.output { cmd := "kill", args := #["-WINCH", toString pid] }
+
+def run : IO LSpec := do
+  let r ← ResizeWatch.start
+  let idle ← r.take
+  sendWinch
+  let first ← takeWithin r 2000
+  let cleared ← r.take
+  -- the handler is re-armed after each signal
+  sendWinch
+  let second ← takeWithin r 2000
+  sendWinch
+  sendWinch
+  IO.sleep 300
+  let burst ← r.take
+  let afterBurst ← r.take
+  r.stop
+  return group "Tui — following resizes" [
+    it "the SIGWINCH handler is set up"         r.waiter.isSome,
+    it "no resize reported before a signal"     (!idle),
+    it "a SIGWINCH is reported"                 first,
+    it "taking it clears the flag"              (!cleared),
+    it "a second SIGWINCH is reported too"      second,
+    it "a burst of signals is one re-measure"   (burst && !afterBurst)
+  ]
+
+end ResizeGroup
+
 /-! ## main -/
 
 def main : IO Unit := do
@@ -531,6 +573,7 @@ def main : IO Unit := do
   let i ← InputGroup.run
   let mo ← MouseGroup.run
   let d ← DiffGroup.run
-  let tree := group "LeanTea.Tui widget kit" [b, c, e, a, r, wd, i, mo, d]
+  let rs ← ResizeGroup.run
+  let tree := group "LeanTea.Tui widget kit" [b, c, e, a, r, wd, i, mo, d, rs]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
