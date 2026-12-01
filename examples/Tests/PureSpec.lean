@@ -10,6 +10,7 @@ import LeanTea.Auth.Saml
 import LeanTea.Auth.Security
 import Lean.Data.Json
 import Sheet.App
+import Sheet.Store
 
 /-! # examples/Tests/PureSpec.lean — pure-Lean subsystems in one binary.
 
@@ -340,11 +341,90 @@ def run : IO LSpec := do
 
 end SheetGroup
 
+/-! ## Sheet on disk (`sheet_serve --data DIR`) -/
+
+namespace SheetStoreGroup
+
+/-- `ls -ld`'s mode column, e.g. `-rw-------`. -/
+def modeOf (p : System.FilePath) : IO String := do
+  let out ← IO.Process.output { cmd := "ls", args := #["-ld", p.toString] }
+  return (out.stdout.splitOn " ").headD ""
+
+def run : IO LSpec := do
+  let base ← IO.FS.createTempDir
+  let dir := base / "data" / "sheet"
+  let m : Sheet.Model := { selected := "B2", cells := [("A1", "6*7"), ("B2", "A1 + 1\t/,:")] }
+  let (before, _) ← Sheet.Store.load dir
+  Sheet.Store.save dir m
+  let (after, warn) ← Sheet.Store.load dir
+  let fileMode ← modeOf (Sheet.Store.path dir)
+  let dirMode ← modeOf dir
+  let tmpLeft ← System.FilePath.pathExists ((Sheet.Store.path dir).toString ++ ".tmp")
+  -- a second save replaces the first
+  Sheet.Store.save dir { m with cells := [] }
+  let (emptied, _) ← Sheet.Store.load dir
+  -- a file that does not decode is kept aside, not overwritten
+  IO.FS.writeFile (Sheet.Store.path dir) "not a sheet\n"
+  let (bad, badWarn) ← Sheet.Store.load dir
+  let kept ← (← dir.readDir).filterMapM fun e => do
+    if e.fileName.startsWith "sheet.model.bad-" then return some (← IO.FS.readFile e.path)
+    else return none
+  let goneAfterBad := !(← (Sheet.Store.path dir).pathExists)
+  -- a file with its version line and a good cell, but a cell cut short
+  let dir2 := base / "partial"
+  IO.FS.createDirAll dir2
+  let partialFile := "leantea-sheet 1\nA1/A1:42,B2\n"
+  IO.FS.writeFile (Sheet.Store.path dir2) partialFile
+  let (part, partWarn) ← Sheet.Store.load dir2
+  let asides := fun (d : System.FilePath) => do
+    let es ← d.readDir
+    es.filterMapM fun e => do
+      if e.fileName.startsWith "sheet.model.bad-" then return some (← IO.FS.readFile e.path)
+      else return none
+  let partKept ← asides dir2
+  let partGone := !(← (Sheet.Store.path dir2).pathExists)
+  Sheet.Store.save dir2 m
+  let partKeptAfterSave ← asides dir2
+  IO.FS.removeDirAll base
+  let same (x : Option Sheet.Model) (y : Sheet.Model) : Bool :=
+    match x with
+    | some x => x.selected == y.selected && x.cells == y.cells
+    | none => false
+  return group "Sheet on disk (sheet_serve --data)" [
+    it "nothing saved yet loads as none" before.isNone,
+    it "a saved sheet loads back, values with tabs and separators included"
+      (same after m && warn.isNone),
+    it "the file is readable by its owner only (0600)" (fileMode == "-rw-------") fileMode,
+    it "a directory it creates is owner-only (0700)" (dirMode == "drwx------") dirMode,
+    it "no temporary file is left behind" (!tmpLeft),
+    it "a later save replaces the earlier one" (same emptied { m with cells := [] }),
+    it "a file that does not decode loads as none, with a warning"
+      (bad.isNone && badWarn.isSome),
+    it "and is moved aside with its content, not overwritten"
+      (kept == #["not a sheet\n"] && goneAfterBad) s!"{kept}",
+    it "a file with one broken cell among good ones loads as none, with a warning"
+      (part.isNone && partWarn.isSome),
+    it "and is moved aside byte for byte, the original path gone"
+      (partKept == #[partialFile] && partGone) s!"{partKept}",
+    it "a save afterwards leaves the moved-aside file as it was"
+      (partKeptAfterSave == #[partialFile]) s!"{partKeptAfterSave}",
+    it "a bad escape or a non-canonical line does not decode"
+      ([ "leantea-sheet 1\nA1/A1:%zz\n", "leantea-sheet 1\nA1/A1:4+2\n",
+         "leantea-sheet 1\nA1/A1:42,\n", "leantea-sheet 1\nA1/A1:4:2\n" ].all
+        fun f => (Sheet.Store.parse f).isNone),
+    it "the file starts with a version line" ((Sheet.Store.render m).startsWith "leantea-sheet 1\n"),
+    it "a file without the version line does not decode"
+      (Sheet.Store.parse (Sheet.encodeModel m ++ "\n")).isNone
+  ]
+
+end SheetStoreGroup
+
 def main : IO Unit := do
   let t ← TemplateGroup.run
   let c ← CryptoGroup.run
   let h ← HardeningGroup.run
   let sh ← SheetGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh]
+  let ss ← SheetStoreGroup.run
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
