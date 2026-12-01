@@ -370,6 +370,21 @@ def run : IO LSpec := do
     if e.fileName.startsWith "sheet.model.bad-" then return some (← IO.FS.readFile e.path)
     else return none
   let goneAfterBad := !(← (Sheet.Store.path dir).pathExists)
+  -- a file with its version line and a good cell, but a cell cut short
+  let dir2 := base / "partial"
+  IO.FS.createDirAll dir2
+  let partialFile := "leantea-sheet 1\nA1/A1:42,B2\n"
+  IO.FS.writeFile (Sheet.Store.path dir2) partialFile
+  let (part, partWarn) ← Sheet.Store.load dir2
+  let asides := fun (d : System.FilePath) => do
+    let es ← d.readDir
+    es.filterMapM fun e => do
+      if e.fileName.startsWith "sheet.model.bad-" then return some (← IO.FS.readFile e.path)
+      else return none
+  let partKept ← asides dir2
+  let partGone := !(← (Sheet.Store.path dir2).pathExists)
+  Sheet.Store.save dir2 m
+  let partKeptAfterSave ← asides dir2
   IO.FS.removeDirAll base
   let same (x : Option Sheet.Model) (y : Sheet.Model) : Bool :=
     match x with
@@ -387,6 +402,16 @@ def run : IO LSpec := do
       (bad.isNone && badWarn.isSome),
     it "and is moved aside with its content, not overwritten"
       (kept == #["not a sheet\n"] && goneAfterBad) s!"{kept}",
+    it "a file with one broken cell among good ones loads as none, with a warning"
+      (part.isNone && partWarn.isSome),
+    it "and is moved aside byte for byte, the original path gone"
+      (partKept == #[partialFile] && partGone) s!"{partKept}",
+    it "a save afterwards leaves the moved-aside file as it was"
+      (partKeptAfterSave == #[partialFile]) s!"{partKeptAfterSave}",
+    it "a bad escape or a non-canonical line does not decode"
+      ([ "leantea-sheet 1\nA1/A1:%zz\n", "leantea-sheet 1\nA1/A1:4+2\n",
+         "leantea-sheet 1\nA1/A1:42,\n", "leantea-sheet 1\nA1/A1:4:2\n" ].all
+        fun f => (Sheet.Store.parse f).isNone),
     it "the file starts with a version line" ((Sheet.Store.render m).startsWith "leantea-sheet 1\n"),
     it "a file without the version line does not decode"
       (Sheet.Store.parse (Sheet.encodeModel m ++ "\n")).isNone

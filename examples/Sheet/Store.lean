@@ -27,10 +27,20 @@ private def ownerOnly (exec : Bool) : IO.FileRight :=
 
 def render (m : Model) : String := s!"{header}\n{encodeModel m}\n"
 
+/-- The model in a file `render` wrote, or `none`. Stricter than the
+    header codec: `decodeModel` skips a cell it cannot read, so a file
+    cut short (`A1/A1:42,B2`) would load without B2 and the next save
+    would make that loss permanent. Here the line must be exactly what
+    `encodeModel` writes for the model it decodes to, so a broken cell
+    or escape rejects the whole file and `load` moves it aside. -/
 def parse (s : String) : Option Model :=
   match s.splitOn "\n" with
   | h :: line :: rest =>
-    if h == header && rest.all String.isEmpty then decodeModel line else none
+    if h == header && rest.all String.isEmpty then
+      match decodeModel line with
+      | some m => if encodeModel m == line then some m else none
+      | none => none
+    else none
   | _ => none
 
 /-- Write `m` to `dir`, creating `dir` if needed. -/
