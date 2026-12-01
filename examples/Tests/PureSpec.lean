@@ -10,6 +10,7 @@ import LeanTea.Auth.Saml
 import LeanTea.Auth.Security
 import Lean.Data.Json
 import Sheet.App
+import Sheet.Store
 
 /-! # examples/Tests/PureSpec.lean — pure-Lean subsystems in one binary.
 
@@ -340,11 +341,65 @@ def run : IO LSpec := do
 
 end SheetGroup
 
+/-! ## Sheet on disk (`sheet_serve --data DIR`) -/
+
+namespace SheetStoreGroup
+
+/-- `ls -ld`'s mode column, e.g. `-rw-------`. -/
+def modeOf (p : System.FilePath) : IO String := do
+  let out ← IO.Process.output { cmd := "ls", args := #["-ld", p.toString] }
+  return (out.stdout.splitOn " ").headD ""
+
+def run : IO LSpec := do
+  let base ← IO.FS.createTempDir
+  let dir := base / "data" / "sheet"
+  let m : Sheet.Model := { selected := "B2", cells := [("A1", "6*7"), ("B2", "A1 + 1\t/,:")] }
+  let (before, _) ← Sheet.Store.load dir
+  Sheet.Store.save dir m
+  let (after, warn) ← Sheet.Store.load dir
+  let fileMode ← modeOf (Sheet.Store.path dir)
+  let dirMode ← modeOf dir
+  let tmpLeft ← System.FilePath.pathExists ((Sheet.Store.path dir).toString ++ ".tmp")
+  -- a second save replaces the first
+  Sheet.Store.save dir { m with cells := [] }
+  let (emptied, _) ← Sheet.Store.load dir
+  -- a file that does not decode is kept aside, not overwritten
+  IO.FS.writeFile (Sheet.Store.path dir) "not a sheet\n"
+  let (bad, badWarn) ← Sheet.Store.load dir
+  let kept ← (← dir.readDir).filterMapM fun e => do
+    if e.fileName.startsWith "sheet.model.bad-" then return some (← IO.FS.readFile e.path)
+    else return none
+  let goneAfterBad := !(← (Sheet.Store.path dir).pathExists)
+  IO.FS.removeDirAll base
+  let same (x : Option Sheet.Model) (y : Sheet.Model) : Bool :=
+    match x with
+    | some x => x.selected == y.selected && x.cells == y.cells
+    | none => false
+  return group "Sheet on disk (sheet_serve --data)" [
+    it "nothing saved yet loads as none" before.isNone,
+    it "a saved sheet loads back, values with tabs and separators included"
+      (same after m && warn.isNone),
+    it "the file is readable by its owner only (0600)" (fileMode == "-rw-------") fileMode,
+    it "a directory it creates is owner-only (0700)" (dirMode == "drwx------") dirMode,
+    it "no temporary file is left behind" (!tmpLeft),
+    it "a later save replaces the earlier one" (same emptied { m with cells := [] }),
+    it "a file that does not decode loads as none, with a warning"
+      (bad.isNone && badWarn.isSome),
+    it "and is moved aside with its content, not overwritten"
+      (kept == #["not a sheet\n"] && goneAfterBad) s!"{kept}",
+    it "the file starts with a version line" ((Sheet.Store.render m).startsWith "leantea-sheet 1\n"),
+    it "a file without the version line does not decode"
+      (Sheet.Store.parse (Sheet.encodeModel m ++ "\n")).isNone
+  ]
+
+end SheetStoreGroup
+
 def main : IO Unit := do
   let t ← TemplateGroup.run
   let c ← CryptoGroup.run
   let h ← HardeningGroup.run
   let sh ← SheetGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh]
+  let ss ← SheetStoreGroup.run
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8

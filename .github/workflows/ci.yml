@@ -96,7 +96,7 @@ jobs:
           LEANTEA_TLS: "1"
         # -R: the TLS link args are read when the lakefile is configured,
         # and a restored cache may hold a configuration without them
-        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio
+        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio sheet_serve
 
       # ──────────────────────────────────────────────────────────────
       # Self-contained smoke binaries. Each one is an LSpec-shaped
@@ -111,6 +111,29 @@ jobs:
 
       - name: Pure subsystems (Template + Crypto + JWT + SAML + Auth.Security, ~36 LSpec assertions)
         run: ./.lake/build/bin/pure_spec
+
+      - name: Sheet keeps its cells across a restart (sheet_serve --data)
+        timeout-minutes: 2
+        run: |
+          d="$(mktemp -d)/sheet"
+          up() {
+            for _ in $(seq 1 50); do
+              curl -fsS http://127.0.0.1:8013/ > /dev/null 2>&1 && return 0
+              sleep 0.2
+            done
+            return 1
+          }
+          ./.lake/build/bin/sheet_serve --port 8013 --host 127.0.0.1 --data "$d" & pid=$!
+          up
+          curl -fsS -X POST -H 'x-model: A1/' --data 'ref=B2&formula=6*7' \
+            'http://127.0.0.1:8013/api/step?msg=set' > /dev/null
+          kill "$pid"; wait "$pid" || true
+          test "$(stat -c %a "$d/sheet.model")" = 600
+          ./.lake/build/bin/sheet_serve --port 8013 --host 127.0.0.1 --data "$d" & pid=$!
+          up
+          page="$(curl -fsS http://127.0.0.1:8013/)"
+          kill "$pid"
+          echo "$page" | grep -q 'class="cell-value">42<'
 
       - name: Auth integration (OAuth2 round-trip, OAuth2.gate, auth_proxy, per-user streaming proxy over Unix sockets, TLS timeout, SAML fixtures, ~168 LSpec assertions)
         run: ./.lake/build/bin/auth_spec

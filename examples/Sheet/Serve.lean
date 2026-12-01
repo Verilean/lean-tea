@@ -1,11 +1,19 @@
 import LeanTea
 import Sheet.App
+import Sheet.Store
 
 /-! # sheet_serve — HTTP server for the functional spreadsheet.
 
 Same shape as `counter_web`: serves a static HTML shell at `/`,
 swaps in the runtime + initial model on first paint, then handles
-`/api/step` for each `Msg`. The model rides in `X-Model`. -/
+`/api/step` for each `Msg`. The model rides in `X-Model`.
+
+    sheet_serve [--port N] [--host ADDR] [--data DIR]
+
+With `--data DIR` every step is saved to `DIR/sheet.model`
+(`Sheet.Store`) and read back at startup, so the sheet survives closing
+the page and restarting the server. Without it the sheet lives in
+memory only. -/
 
 open LeanTea LeanTea.Net.Http LeanTea.Net.Server
 
@@ -55,10 +63,25 @@ private def indexHtml (initialBody initialModel : String) : String :=
 
 /-! ## Handler. -/
 
-def handler (storeRef : IO.Ref Sheet.Model) (req : Request) : IO Response := do
+/-- The sheet a fresh page starts from, and where it is saved. -/
+structure Store where
+  model : Std.Mutex Sheet.Model
+  dir   : Option System.FilePath := none
+
+/-- Keep `m` as the current sheet and save it. One step at a time, so
+    an older sheet cannot be written after a newer one. A failed save is
+    logged; the page keeps working from its own copy. -/
+def Store.remember (s : Store) (m : Sheet.Model) : IO Unit :=
+  s.model.atomically do
+    set m
+    if let some dir := s.dir then
+      try Sheet.Store.save dir m
+      catch e => IO.eprintln s!"sheet_serve: could not save to {dir}: {e}"
+
+def handler (store : Store) (req : Request) : IO Response := do
   match req.path with
   | "/" =>
-    let m ← storeRef.get
+    let m ← store.model.atomically get
     let (encoded, body) := WebApp.step Sheet.app (some (Sheet.app.encodeModel m)) none
     return Response.html 200 (indexHtml body encoded)
   | "/runtime.js" =>
@@ -78,9 +101,8 @@ def handler (storeRef : IO.Ref Sheet.Model) (req : Request) : IO Response := do
       else if msgRaw.isEmpty then ""
       else msgRaw
     let (encoded, html) := WebApp.step Sheet.app (some oldEnc) (some msg)
-    /- Mirror the in-process store. -/
     match Sheet.app.decodeModel encoded with
-    | some m => storeRef.set m
+    | some m => store.remember m
     | none   => pure ()
     return {
       status := 200,
@@ -94,20 +116,29 @@ def handler (storeRef : IO.Ref Sheet.Model) (req : Request) : IO Response := do
 private structure Args where
   port : UInt16 := 8003
   host : String := "0.0.0.0"
+  data : Option String := none
 
 private partial def parseArgs (xs : List String) (a : Args) : Args :=
   match xs with
   | "--port" :: v :: rest =>
     parseArgs rest { a with port := (v.toNat?.getD 8003).toUInt16 }
   | "--host" :: v :: rest => parseArgs rest { a with host := v }
+  | "--data" :: v :: rest => parseArgs rest { a with data := some v }
   | _ :: rest => parseArgs rest a
   | []        => a
 
 def serveMain (args : List String) : IO Unit := do
   let a := parseArgs args {}
-  let storeRef ← IO.mkRef Sheet.app.init
+  let dir := a.data.map System.FilePath.mk
+  let mut init := Sheet.app.init
+  if let some d := dir then
+    let (saved, warning) ← Sheet.Store.load d
+    if let some w := warning then IO.eprintln s!"sheet_serve: {w}"
+    init := saved.getD init
+    IO.println s!"sheet_serve: saving to {Sheet.Store.path d}"
+  let store : Store := { model := ← Std.Mutex.new init, dir }
   IO.println s!"sheet_serve: http://{a.host}:{a.port}/"
-  serve a.port a.host (handler storeRef)
+  serve a.port a.host (handler store)
 
 end SheetServe
 

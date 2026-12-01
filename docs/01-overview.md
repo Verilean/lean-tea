@@ -130,8 +130,9 @@ lake build
 # Run a TUI counter
 ./.lake/build/bin/counter
 
-# Serve Sheet at http://127.0.0.1:8002
-./.lake/build/bin/sheet_serve
+# Serve Sheet at http://127.0.0.1:8003; --data keeps the sheet in
+# DIR/sheet.model across restarts (without it, memory only)
+./.lake/build/bin/sheet_serve --data ~/.local/share/sheet
 
 # Serve Reversi at http://127.0.0.1:8005
 ./.lake/build/bin/reversi_serve
