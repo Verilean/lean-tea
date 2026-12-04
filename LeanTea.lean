@@ -2,6 +2,7 @@ import LeanTea.Json.Helpers
 import LeanTea.Mcp
 import LeanTea.Cmd
 import LeanTea.Sub
+import LeanTea.Wake
 import LeanTea.Runtime
 import LeanTea.Html
 import LeanTea.Html.Safe

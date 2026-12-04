@@ -419,12 +419,66 @@ def run : IO LSpec := do
 
 end SheetStoreGroup
 
+/-! ## Wake (a counter its waiters sleep on) -/
+
+namespace WakeGroup
+
+open LeanTea (Wake)
+
+/-- How long `act` took, in milliseconds. -/
+def timed (act : IO Unit) : IO Nat := do
+  let t0 ← IO.monoMsNow
+  act
+  return (← IO.monoMsNow) - t0
+
+def run : IO LSpec := do
+  let w ← Wake.new 5
+  let start ← w.get
+  w.bump; w.bump
+  let bumped ← w.get
+  -- already moved: no wait at all, even with a long timeout
+  let moved ← timed (Wake.waitAny [(w, start)] 5000)
+  -- nothing moves: the timeout ends it
+  let idle ← timed (Wake.waitAny [(w, bumped)] 150)
+  -- a bump from another thread wakes the waiter long before the timeout
+  let _ ← IO.asTask (prio := .dedicated) do IO.sleep 50; w.bump
+  let woken ← timed (Wake.waitAny [(w, bumped)] 5000)
+  let afterWoken ← w.get
+  -- several: the second one moving is enough
+  let a ← Wake.new
+  let b ← Wake.new
+  let _ ← IO.asTask (prio := .dedicated) do IO.sleep 50; b.bump
+  let either ← timed (Wake.waitAny [(a, 0), (b, 0)] 5000)
+  let (av, bv) := (← a.get, ← b.get)
+  -- `wait` returns the new value
+  let c ← Wake.new
+  let _ ← IO.asTask (prio := .dedicated) do IO.sleep 50; c.bump
+  let cv ← c.wait 0 5000
+  -- bumps from several threads are all counted
+  let d ← Wake.new
+  let bumpers ← (List.range 4).mapM fun _ =>
+    IO.asTask (prio := .dedicated) do for _ in [0:250] do d.bump
+  for t in bumpers do let _ ← IO.wait t
+  let dv ← d.get
+  return group "Wake" [
+    it "starts at the value given and counts bumps" (start == 5 && bumped == 7) s!"{start} {bumped}",
+    it "a value that has already moved returns at once" (moved < 1000) s!"{moved} ms",
+    it "with nothing moving, the wait ends after ms" (idle ≥ 100 && idle < 2000) s!"{idle} ms",
+    it "a bump from another thread wakes the waiter" (woken < 2000 && afterWoken == 8) s!"{woken} ms",
+    it "waitAny returns when any one of them moves" (either < 2000 && av == 0 && bv == 1) s!"{either} ms",
+    it "wait returns the new value" (cv == 1) s!"{cv}",
+    it "concurrent bumps are all counted" (dv == 1000) s!"{dv}"
+  ]
+
+end WakeGroup
+
 def main : IO Unit := do
   let t ← TemplateGroup.run
   let c ← CryptoGroup.run
   let h ← HardeningGroup.run
   let sh ← SheetGroup.run
   let ss ← SheetStoreGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss]
+  let wk ← WakeGroup.run
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, wk]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
