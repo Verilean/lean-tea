@@ -419,12 +419,75 @@ def run : IO LSpec := do
 
 end SheetStoreGroup
 
+/-! ## Prometheus text format (`LeanTea.Metrics.Prometheus`) -/
+
+namespace PrometheusGroup
+
+open LeanTea.Metrics.Prometheus
+
+/-- The value of the sample line for `series` (`name{labels}`), if any. -/
+def value? (text series : String) : Option String :=
+  (text.splitOn "\n").findSome? fun l =>
+    if l.startsWith (series ++ " ") then some (String.ofList (l.toList.drop (series.length + 1))) else none
+
+def run : IO LSpec := do
+  let h := (((Hist.new #[1000, 2000]).observe 500).observe 1500).observe 5000
+  let byCode : Std.HashMap String Nat := ({} : Std.HashMap String Nat).insert "404" 1 |>.insert "200" 7
+  let fam := family "counter" "r_total" "By code."
+    ((sorted byCode).map fun (c, v) => ([("code", c)], v))
+  let proc ← processMetrics
+  let rss ← rssBytes
+  return group "Prometheus text format" [
+    it "microseconds as exact decimal seconds"
+      (fmtMicros 0 == "0" && fmtMicros 1000 == "0.001" && fmtMicros 1500 == "0.0015" &&
+       fmtMicros 2000000 == "2" && fmtMicros 1250000 == "1.25" && fmtMicros 7 == "0.000007"),
+    it "a counter: HELP, TYPE and the value"
+      (counter "x_total" "Things." 3 == "# HELP x_total Things.\n# TYPE x_total counter\nx_total 3\n"),
+    it "a gauge" (gauge "g" "G." 0 == "# HELP g G.\n# TYPE g gauge\ng 0\n"),
+    it "HELP text escapes backslash and newline"
+      (header "x" "a\\b\nc" "gauge" == "# HELP x a\\\\b\\nc\n# TYPE x gauge\n"),
+    it "label values are escaped (quote, backslash, newline)"
+      (labels [("a", "q\"b\\c\nd")] == "{a=\"q\\\"b\\\\c\\nd\"}" && labels [] == ""),
+    it "a family from a map, in a stable order"
+      (fam == "# HELP r_total By code.\n# TYPE r_total counter\nr_total{code=\"200\"} 7\nr_total{code=\"404\"} 1\n") fam,
+    it "a histogram: cumulative buckets in seconds, +Inf, sum and count"
+      (histogram "t_seconds" "h" h ==
+        "# HELP t_seconds h\n# TYPE t_seconds histogram\nt_seconds_bucket{le=\"0.001\"} 1\nt_seconds_bucket{le=\"0.002\"} 2\nt_seconds_bucket{le=\"+Inf\"} 3\nt_seconds_sum 0.007\nt_seconds_count 3\n")
+      (histogram "t_seconds" "h" h),
+    it "a histogram's labels go on every line, le last"
+      (let t := histogram "t_seconds" "h" h [("route", "/x")]
+       value? t "t_seconds_bucket{route=\"/x\",le=\"0.001\"}" == some "1" &&
+       value? t "t_seconds_bucket{route=\"/x\",le=\"+Inf\"}" == some "3" &&
+       value? t "t_seconds_sum{route=\"/x\"}" == some "0.007" &&
+       value? t "t_seconds_count{route=\"/x\"}" == some "3"),
+    it "a bound is inclusive and a sample above every bound goes to +Inf only"
+      (((Hist.new latencyBuckets).observe 1000).counts.getD 3 0 == 1 &&
+       ((Hist.new latencyBuckets).observe 5000000).counts.getD latencyBuckets.size 0 == 1),
+    it "a seconds counter" (secondsCounter "c_seconds_total" "C." 1500000 ==
+      "# HELP c_seconds_total C.\n# TYPE c_seconds_total counter\nc_seconds_total 1.5\n"),
+    it "utime + stime from /proc/<pid>/stat, counted after the name's parenthesis"
+      (parseCpuMicros "1234 (a b) S 1 2 3 4 5 6 7 8 9 10 250 50 0 0 20 0" == 3000000 &&
+       parseCpuMicros "1 (x) y) S 1 2 3 4 5 6 7 8 9 10 1 2 0" == 30000 &&
+       parseCpuMicros "" == 0),
+    it "VmRSS from /proc/<pid>/status, in bytes"
+      (parseVmRss "Name:\tapp\nVmPeak:\t  9 kB\nVmRSS:\t    1234 kB\nThreads: 4\n" == 1234 * 1024 &&
+       parseVmRss "Name:\tx\n" == 0),
+    it "processMetrics names both process families"
+      ((value? proc "process_resident_memory_bytes").isSome &&
+       (value? proc "process_cpu_seconds_total").isSome) proc,
+    it "this process's memory is read on Linux (0 elsewhere)"
+      (if System.Platform.isOSX || System.Platform.isWindows then rss == 0 else rss > 1024 * 1024) s!"{rss}"
+  ]
+
+end PrometheusGroup
+
 def main : IO Unit := do
   let t ← TemplateGroup.run
   let c ← CryptoGroup.run
   let h ← HardeningGroup.run
   let sh ← SheetGroup.run
   let ss ← SheetStoreGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss]
+  let pm ← PrometheusGroup.run
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, pm]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
