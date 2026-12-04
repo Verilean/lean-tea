@@ -418,6 +418,83 @@ def wsOriginSpec : IO LSpec := do
     it "a secure CSRF config uses the __Host- cookie" (csrfOn.cookie == "__Host-csrf" && csrfOff.cookie == "csrf")
   ]
 
+/-! ## Private files (0600 from the start) -/
+
+/-- `ls -ld`'s mode column, e.g. `-rw-------`. -/
+def modeOf (p : System.FilePath) : IO String := do
+  let out ← IO.Process.output { cmd := "ls", args := #["-ld", p.toString] }
+  return (out.stdout.splitOn " ").headD ""
+
+/-- Whether `act` throws. -/
+def throws (act : IO Unit) : IO Bool := do
+  try act; return false catch _ => return true
+
+def privateFileSpec : IO LSpec := do
+  let dir ← IO.FS.createTempDir
+  let sh (cmd : String) (args : Array String) : IO Unit := do
+    let _ ← IO.Process.output { cmd, args }
+  let read (p : System.FilePath) : IO String := IO.FS.readFile p
+  -- a new file
+  let tok := dir / "token"
+  LeanTea.Os.createPrivateFile tok "secret".toUTF8
+  let tokMode ← modeOf tok
+  let tokText ← read tok
+  let createAgain ← throws (LeanTea.Os.createPrivateFile tok "other".toUTF8)
+  let tokKept ← read tok
+  -- replacing a file of ours that was world-readable
+  let loose := dir / "loose"
+  IO.FS.writeFile loose "old contents, longer"
+  IO.setAccessRights loose { user := { read := true, write := true }, group := { read := true }, other := { read := true } }
+  let looseBefore ← modeOf loose
+  LeanTea.Os.writePrivateFile loose "new".toUTF8
+  let looseMode ← modeOf loose
+  let looseText ← read loose
+  -- appending, and creating by appending
+  let log := dir / "log"
+  LeanTea.Os.appendPrivateFile log "a\n".toUTF8
+  LeanTea.Os.appendPrivateFile log "b\n".toUTF8
+  let logMode ← modeOf log
+  let logText ← read log
+  -- a symlink at the path: refused, its target untouched
+  let target := dir / "target"
+  IO.FS.writeFile target "target"
+  let link := dir / "link"
+  sh "ln" #["-s", target.toString, link.toString]
+  let linkW ← throws (LeanTea.Os.writePrivateFile link "x".toUTF8)
+  let linkA ← throws (LeanTea.Os.appendPrivateFile link "x".toUTF8)
+  let linkC ← throws (LeanTea.Os.createPrivateFile link "x".toUTF8)
+  let targetText ← read target
+  -- a dangling symlink: not followed to create its target
+  let dangling := dir / "dangling"
+  sh "ln" #["-s", (dir / "nowhere").toString, dangling.toString]
+  let danglingW ← throws (LeanTea.Os.writePrivateFile dangling "x".toUTF8)
+  let nowhere ← (dir / "nowhere").pathExists
+  -- a second hard link to one of our files: refused, the file untouched
+  let hard := dir / "hard"
+  sh "ln" #[tok.toString, hard.toString]
+  let hardW ← throws (LeanTea.Os.writePrivateFile hard "x".toUTF8)
+  let tokAfterHard ← read tok
+  -- a FIFO: refused, and the open does not block
+  let fifo := dir / "fifo"
+  sh "mkfifo" #[fifo.toString]
+  let fifoW ← throws (LeanTea.Os.writePrivateFile fifo "x".toUTF8)
+  -- a directory
+  let dirW ← throws (LeanTea.Os.writePrivateFile dir "x".toUTF8)
+  IO.FS.removeDirAll dir
+  return group "Os.PrivateFile (0600 from the start)" [
+    it "a new file is 0600 and holds the bytes" (tokMode == "-rw-------" && tokText == "secret") tokMode,
+    it "createPrivateFile refuses a path that exists, leaving it as it was" (createAgain && tokKept == "secret"),
+    it "writePrivateFile replaces a file of ours and makes it 0600"
+      (looseBefore == "-rw-r--r--" && looseMode == "-rw-------" && looseText == "new") s!"{looseBefore} {looseMode}",
+    it "appendPrivateFile creates the file (0600) and appends" (logMode == "-rw-------" && logText == "a\nb\n") logMode,
+    it "a symlink at the path is refused by all three, its target untouched"
+      (linkW && linkA && linkC && targetText == "target"),
+    it "a dangling symlink is not followed to create its target" (danglingW && !nowhere),
+    it "a file with a second hard link is refused, its contents untouched" (hardW && tokAfterHard == "secret"),
+    it "a FIFO is refused without blocking" fifoW,
+    it "a directory is refused" dirW
+  ]
+
 /-! ## Aggregate tree + entry point -/
 
 def allSpecs : LSpec := group "LeanTEA construction-time security" [
@@ -434,5 +511,6 @@ def allSpecs : LSpec := group "LeanTEA construction-time security" [
 def main : IO Unit := do
   let mcp ← mcpAccessSpec
   let ws ← wsOriginSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, ws])
+  let pf ← privateFileSpec
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, ws, pf])
   if code != 0 then IO.Process.exit code.toUInt8
