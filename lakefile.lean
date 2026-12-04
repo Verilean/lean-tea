@@ -329,6 +329,23 @@ extern_lib libleantea_sock pkg := do
   let wrapperO ← leantea_sock_o.fetch
   buildStaticLib (pkg.staticLibDir / name) #[wrapperO]
 
+/-! ## Private files — `LeanTea.Os.PrivateFile`
+
+`c/leantea_files.c` creates files with mode 0600 given to `open(2)`
+(`O_NOFOLLOW`, refusing FIFOs, hard links and other users' files), so
+there is no moment in which a token file is readable by others. POSIX
+only, no flag. -/
+
+target leantea_files_o pkg : FilePath := do
+  let oFile := pkg.buildDir / "c" / "leantea_files.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "leantea_files.c"
+  buildO oFile srcJob #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
+
+extern_lib libleantea_files pkg := do
+  let name := nameToStaticLib "leantea_files"
+  let wrapperO ← leantea_files_o.fetch
+  buildStaticLib (pkg.staticLibDir / name) #[wrapperO]
+
 /-! ## TLS client (OpenSSL libssl) FFI — `LEANTEA_TLS=1`
 
 HTTPS transport for `LeanTea.Net.TlsClient`. Opt-in like the crypto FFI:

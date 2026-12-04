@@ -1,4 +1,5 @@
 import Sheet.App
+import LeanTea.Os.PrivateFile
 
 /-! # Sheet.Store — the sheet on disk, so it outlives the server.
 
@@ -22,8 +23,8 @@ def header : String := "leantea-sheet 1"
 
 def path (dir : System.FilePath) : System.FilePath := dir / fileName
 
-private def ownerOnly (exec : Bool) : IO.FileRight :=
-  { user := { read := true, write := true, execution := exec } }
+private def ownerOnly : IO.FileRight :=
+  { user := { read := true, write := true, execution := true } }
 
 def render (m : Model) : String := s!"{header}\n{encodeModel m}\n"
 
@@ -47,14 +48,10 @@ def parse (s : String) : Option Model :=
 def save (dir : System.FilePath) (m : Model) : IO Unit := do
   unless ← dir.pathExists do
     IO.FS.createDirAll dir
-    IO.setAccessRights dir (ownerOnly true)
+    IO.setAccessRights dir ownerOnly
   let tmp : System.FilePath := (path dir).toString ++ ".tmp"
-  -- Restrict the file before it holds anything.
-  IO.FS.writeFile tmp ""
-  IO.setAccessRights tmp (ownerOnly false)
-  IO.FS.withFile tmp .write fun h => do
-    h.putStr (render m)
-    h.flush
+  -- 0600 from the moment it exists; a symlink at `tmp` is refused.
+  LeanTea.Os.writePrivateFile tmp (render m).toUTF8
   IO.FS.rename tmp (path dir)
 
 /-- The saved sheet, or `none` when there is none yet. A file that does
