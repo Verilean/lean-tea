@@ -390,6 +390,82 @@ def mcpAccessSpec : IO LSpec := do
         LeanTea.Net.Server.parseIPv4? "example.com" == none)
   ]
 
+/-! ## MCP stdio bridge (against an in-process HTTP MCP server) -/
+
+def bridgePort : UInt16 := 18790
+/-- Nothing listens here. -/
+def deadPort : UInt16 := 18791
+
+/-- The `(id, error code, error message)` of a reply line. -/
+def replyParts (line : Option String) : Option (Lean.Json × Int × String) := do
+  let j ← (Lean.Json.parse (← line)).toOption
+  let id ← (j.getObjVal? "id").toOption
+  let err := (j.getObjVal? "error").toOption.getD Lean.Json.null
+  let code := (err.getObjValAs? Int "code").toOption.getD 0
+  let msg := (err.getObjValAs? String "message").toOption.getD ""
+  return (id, code, msg)
+
+def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+
+/-- Run `stdioBridge` with stdin fed from `input`; return what it wrote. -/
+def runBridge (url : String) (token : Option String) (input : String) : IO String := do
+  let inRef ← IO.mkRef ({ data := input.toUTF8 } : IO.FS.Stream.Buffer)
+  let outRef ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let oldIn ← IO.setStdin (IO.FS.Stream.ofBuffer inRef)
+  let oldOut ← IO.setStdout (IO.FS.Stream.ofBuffer outRef)
+  try LeanTea.Mcp.stdioBridge url token
+  finally
+    let _ ← IO.setStdin oldIn
+    let _ ← IO.setStdout oldOut
+  return String.fromUTF8! (← outRef.get).data
+
+def mcpBridgeSpec : IO LSpec := do
+  let h : LeanTea.Mcp.Handler := {
+    initializeResult := LeanTea.Mcp.defaultInitializeResult "bridge-test",
+    toolsList := Lean.Json.mkObj [("tools", Lean.Json.arr #[])]
+    callTool := fun name args => pure (LeanTea.Mcp.textContent s!"{name} {args.compress}") }
+  let _ ← IO.asTask (prio := .dedicated)
+    (LeanTea.Net.Server.serve bridgePort "127.0.0.1" (LeanTea.Mcp.httpHandler h { token := some "bridge-token" }))
+  IO.sleep 200
+  let url := s!"http://127.0.0.1:{bridgePort}/mcp"
+  let dead := s!"http://127.0.0.1:{deadPort}/mcp"
+  let call := "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"a\":1}}}"
+  let note := "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+  let strId := "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"tools/list\"}"
+  let good ← LeanTea.Mcp.bridgeOnce url (some "bridge-token") call
+  let goodNote ← LeanTea.Mcp.bridgeOnce url (some "bridge-token") note
+  let noTok ← LeanTea.Mcp.bridgeOnce url none call
+  let badTokNote ← LeanTea.Mcp.bridgeOnce url (some "wrong") note
+  let down ← LeanTea.Mcp.bridgeOnce dead none strId
+  let downNote ← LeanTea.Mcp.bridgeOnce dead none note
+  let out ← runBridge url (some "bridge-token")
+    ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n\n" ++ note ++ "\n" ++
+     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
+  let outLines := (out.splitOn "\n").filter (!·.isEmpty)
+  let outIds := outLines.filterMap fun l => (replyParts (some l)).map (·.1)
+  let downOut ← runBridge dead none (strId ++ "\n" ++ note ++ "\n")
+  let refused ← try let _ ← runBridge "https://127.0.0.1/mcp" none ""; pure false catch _ => pure true
+  return group "MCP stdio bridge" [
+    it "a request is answered with the server's reply and its id"
+      (match replyParts good, good with
+       | some (id, 0, _), some l => id == Lean.Json.num 7 && hasSub l "echo {\\\"a\\\":1}"
+       | _, _ => false) s!"{good}",
+    it "a notification gets no output" (goodNote.isNone && badTokNote.isNone && downNote.isNone),
+    it "a refused request (no token) gets a JSON-RPC error with its id"
+      (match replyParts noTok with
+       | some (id, code, msg) => id == Lean.Json.num 7 && code == -32000 && hasSub msg "401"
+       | none => false) s!"{noTok}",
+    it "an unreachable server gives an error carrying a string id"
+      (match replyParts down with
+       | some (id, code, _) => id == Lean.Json.str "abc" && code == -32000
+       | none => false) s!"{down}",
+    it "stdioBridge writes one line per request, in order, and none for blanks or notifications"
+      (outIds == [Lean.Json.num 1, Lean.Json.num 2] && outLines.length == 2) out,
+    it "stdioBridge reports a dead server per request and stays up"
+      (((downOut.splitOn "\n").filter (!·.isEmpty)).length == 1 && hasSub downOut "\"abc\"") downOut,
+    it "stdioBridge refuses a URL that is not http://" refused
+  ]
+
 /-! ## WebSocket origin checks -/
 
 def wsOriginSpec : IO LSpec := do
@@ -510,7 +586,9 @@ def allSpecs : LSpec := group "LeanTEA construction-time security" [
 
 def main : IO Unit := do
   let mcp ← mcpAccessSpec
+  let bridge ← mcpBridgeSpec
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, ws, pf])
-  if code != 0 then IO.Process.exit code.toUInt8
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf])
+  -- exit explicitly: a returning `main` waits for the in-process server's task
+  IO.Process.exit code.toUInt8
