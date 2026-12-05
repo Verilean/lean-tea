@@ -64,9 +64,6 @@ def toolsList : Json :=
       #["image", "x", "y"]
   ])]
 
-private def str (j : Json) (k : String) : Except String String :=
-  (j.getObjVal? k).bind (·.getStr?)
-
 private def nat (j : Json) (k : String) : Nat :=
   match j.getObjValD k with | .num n => n.toFloat.round.toUInt64.toNat | _ => 0
 
@@ -75,10 +72,10 @@ private def r1 (f : Float) : Json :=
 
 def callTool (v : Vlm) (name : String) (args : Json) : IO Json := do
   try
-    let img ← Image.load (← IO.ofExcept (str args "image"))
+    let img ← Image.load (← IO.ofExcept (argStr? args "image"))
     match name with
     | "vision_locate" =>
-      let target ← IO.ofExcept (str args "target")
+      let target ← IO.ofExcept (argStr? args "target")
       let zoom := match args.getObjValD "zoom" with | .bool b => b | _ => true
       let r ← if zoom then locateZoom v img target else locate v img target
       match r.rect? with
@@ -90,7 +87,7 @@ def callTool (v : Vlm) (name : String) (args : Json) : IO Json := do
           ("imageWidth", .num img.width), ("imageHeight", .num img.height),
           ("ms", .num r.ms)]).compress
     | "vision_ask" =>
-      let a ← ask v img (← IO.ofExcept (str args "question"))
+      let a ← ask v img (← IO.ofExcept (argStr? args "question"))
       let ans := match a.yes? with | some true => "yes" | some false => "no" | none => "unknown"
       return textContent (Json.mkObj [("answer", .str ans), ("raw", .str a.answer), ("ms", .num a.ms)]).compress
     | "vision_read_text" =>
@@ -99,7 +96,7 @@ def callTool (v : Vlm) (name : String) (args : Json) : IO Json := do
       let a ← readText v img rect
       return textContent a.text
     | "vision_classify" =>
-      let cands := (← IO.ofExcept (str args "candidates")).splitOn "," |>.map (·.trimAscii.toString)
+      let cands := (← IO.ofExcept (argStr? args "candidates")).splitOn "," |>.map (·.trimAscii.toString)
       return textContent (← classify v img cands)
     | "vision_pixel" =>
       let (r, g, b, a) := img.pixel (nat args "x") (nat args "y")

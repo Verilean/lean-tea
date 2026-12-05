@@ -64,11 +64,127 @@ def imageContent (mime base64 caption : String) : Json :=
                 ("mimeType", Json.str mime)],
     Json.mkObj [("type", Json.str "text"), ("text", Json.str caption)]])]
 
+/-- `j` pretty-printed as a single `text` content item. The usual
+    result of a tool that returns data. -/
+def jsonContent (j : Json) : Json := textContent j.pretty
+
+/-! ## Tool arguments
+
+Getters for the `arguments` object of `tools/call`. Each one has two
+forms:
+
+* `argStr? args k : Except String String` fails with a message naming
+  the key when it is missing or has the wrong type. Use it for
+  required arguments.
+* `argStr args k (default := "")` returns the default instead. Use it
+  for optional arguments.
+
+A key whose value is `null` counts as missing.
+
+Numbers: `argNat` and `argInt` accept a JSON number only when it is an
+integer. `3`, `-3`, `3.0`, `1e3` and `1.5e1` are integers; `1.5` is
+not, and a negative number is not a `Nat`. A string of decimal digits
+(`"42"`, or `"-42"` for `argInt`) is accepted too, since some clients
+send numbers as strings. Use `argFloat` when fractions are wanted. -/
+
+/-- The integer a JSON number denotes, or `none` when it has a
+    fractional part. Trailing zeros are stripped one digit at a time,
+    so a huge negative exponent costs no more than the mantissa's
+    length. -/
+def jsonNumInt? (n : Lean.JsonNumber) : Option Int :=
+  if n.mantissa == 0 then some 0 else go n.mantissa n.exponent
+where
+  go (m : Int) : Nat → Option Int
+    | 0 => some m
+    | e + 1 => if m % 10 == 0 then go (m / 10) e else none
+
+/-- The value at `k`, treating `null` as missing. -/
+private def argVal? (args : Json) (k : String) : Option Json :=
+  match args.getObjVal? k with
+  | .ok .null => none
+  | .ok v => some v
+  | .error _ => none
+
+private def argInt' (v : Json) : Option Int :=
+  match v with
+  | .num n => jsonNumInt? n
+  | .str s => s.toInt?
+  | _ => none
+
+/-- A required string argument. -/
+def argStr? (args : Json) (k : String) : Except String String :=
+  match argVal? args k with
+  | none => .error s!"missing argument '{k}'"
+  | some (.str s) => .ok s
+  | some _ => .error s!"argument '{k}' must be a string"
+
+/-- A required integer argument (see the section notes on numbers). -/
+def argInt? (args : Json) (k : String) : Except String Int :=
+  match argVal? args k with
+  | none => .error s!"missing argument '{k}'"
+  | some v => match argInt' v with
+    | some i => .ok i
+    | none => .error s!"argument '{k}' must be an integer"
+
+/-- A required non-negative integer argument. -/
+def argNat? (args : Json) (k : String) : Except String Nat :=
+  match argVal? args k with
+  | none => .error s!"missing argument '{k}'"
+  | some v => match argInt' v with
+    | some i => if i ≥ 0 then .ok i.toNat else .error s!"argument '{k}' must be a non-negative integer"
+    | none => .error s!"argument '{k}' must be a non-negative integer"
+
+/-- A required boolean argument. -/
+def argBool? (args : Json) (k : String) : Except String Bool :=
+  match argVal? args k with
+  | none => .error s!"missing argument '{k}'"
+  | some (.bool b) => .ok b
+  | some _ => .error s!"argument '{k}' must be true or false"
+
+/-- A required number argument, fractions allowed. -/
+def argFloat? (args : Json) (k : String) : Except String Float :=
+  match argVal? args k with
+  | none => .error s!"missing argument '{k}'"
+  | some (.num n) => .ok n.toFloat
+  | some _ => .error s!"argument '{k}' must be a number"
+
+/-- An optional string argument. -/
+def argStr (args : Json) (k : String) (default : String := "") : String :=
+  (argStr? args k).toOption.getD default
+
+/-- An optional integer argument. -/
+def argInt (args : Json) (k : String) (default : Int := 0) : Int :=
+  (argInt? args k).toOption.getD default
+
+/-- An optional non-negative integer argument. -/
+def argNat (args : Json) (k : String) (default : Nat := 0) : Nat :=
+  (argNat? args k).toOption.getD default
+
+/-- An optional boolean argument. -/
+def argBool (args : Json) (k : String) (default : Bool := false) : Bool :=
+  (argBool? args k).toOption.getD default
+
+/-- An optional number argument, fractions allowed. -/
+def argFloat (args : Json) (k : String) (default : Float := 0) : Float :=
+  (argFloat? args k).toOption.getD default
+
 /-! ## Schema construction helpers. -/
 
 /-- One property entry for a tool's input-schema. -/
 def argSchema (name typ desc : String) : String × Json :=
   (name, Json.mkObj [("type", Json.str typ), ("description", Json.str desc)])
+
+/-- `argSchema name "string" desc`. -/
+def strArg (name desc : String) : String × Json := argSchema name "string" desc
+
+/-- `argSchema name "number" desc`. -/
+def numArg (name desc : String) : String × Json := argSchema name "number" desc
+
+/-- `argSchema name "integer" desc`. -/
+def intArg (name desc : String) : String × Json := argSchema name "integer" desc
+
+/-- `argSchema name "boolean" desc`. -/
+def boolArg (name desc : String) : String × Json := argSchema name "boolean" desc
 
 /-- Wrap a `(name, description, properties, required)` quadruple into
     MCP's `tools/list` JSON shape. -/
