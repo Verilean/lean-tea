@@ -64,8 +64,14 @@ sees one tool.
 `LeanTea.Mcp` exposes:
 
 - **Envelopes**: `jsonOk`, `jsonErr` (JSON-RPC 2.0)
-- **Content shapes**: `textContent`, `errContent`, `imageContent`
-- **Schema builders**: `argSchema`, `toolDef`, `defaultInitializeResult`
+- **Content shapes**: `textContent`, `errContent`, `imageContent`,
+  `jsonContent` (pretty JSON as text)
+- **Schema builders**: `argSchema`, `strArg`, `numArg`, `intArg`,
+  `boolArg`, `toolDef`, `defaultInitializeResult`
+- **Tool arguments**: `argStr`, `argNat`, `argInt`, `argBool`,
+  `argFloat` (with a default), and `argStr?` etc. (an `Except` whose
+  error names the key). `argNat` and `argInt` accept only whole
+  numbers (`3`, `3.0`, `1e3`), not `1.5`; `argNat` refuses negatives.
 - **Transports**: `Handler.serveStdio`, `Handler.serveHttp`,
   `handleMcp`, `httpHandler`
 - A shared `dispatchOnce` that handles `initialize`, `tools/list`,

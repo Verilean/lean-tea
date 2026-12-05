@@ -49,31 +49,7 @@ open Lean (Json)
 namespace TmuxMcp
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent
-                  argSchema toolDef defaultInitializeResult)
-
-/-! ## Argument extraction helpers (mirrors DesktopMcp) -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _ => default
-  | _ => default
-
-private def getBoolOpt (args : Json) (k : String) (default : Bool := false) : Bool :=
-  match args.getObjVal? k with
-  | .ok (.bool b) => b
-  | _             => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
+                  argSchema toolDef defaultInitializeResult argStr? argStr argBool argNat)
 
 /-! ## Low-level: run `tmux ARGS…` and return stdout (or stderr on
     non-zero exit). -/
@@ -198,23 +174,23 @@ def callTool (name : String) (args : Json) : IO Json := do
           "#{session_name} (windows=#{session_windows}, attached=#{?session_attached,Y,N})"]
         "no sessions"
     | "tmux_new_session" =>
-      match getStr args "name" with
+      match argStr? args "name" with
       | .error e => return errContent s!"name: {e}"
       | .ok session =>
-        let cmd := getStrOpt args "cmd"
-        let cwd := getStrOpt args "cwd"
+        let cmd := argStr args "cmd"
+        let cwd := argStr args "cwd"
         let mut a : Array String := #["new-session", "-d", "-s", session]
         if !cwd.isEmpty then a := a ++ #["-c", cwd]
         if !cmd.isEmpty then a := a.push cmd
         runTmuxText a s!"created session `{session}`"
     | "tmux_kill_session" =>
-      match getStr args "name" with
+      match argStr? args "name" with
       | .error e => return errContent s!"name: {e}"
       | .ok session =>
         runTmuxText #["kill-session", "-t", session]
           s!"killed session `{session}`"
     | "tmux_list_windows" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
         runTmuxText
@@ -222,17 +198,17 @@ def callTool (name : String) (args : Json) : IO Json := do
             "#{window_index}:#{window_name} (panes=#{window_panes}, active=#{?window_active,Y,N})"]
           "no windows"
     | "tmux_new_window" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
-        let wname := getStrOpt args "name"
-        let cmd   := getStrOpt args "cmd"
+        let wname := argStr args "name"
+        let cmd   := argStr args "cmd"
         let mut a : Array String := #["new-window", "-t", session]
         if !wname.isEmpty then a := a ++ #["-n", wname]
         if !cmd.isEmpty   then a := a.push cmd
         runTmuxText a s!"new window in `{session}`"
     | "tmux_list_panes" =>
-      match getStr args "target" with
+      match argStr? args "target" with
       | .error e => return errContent s!"target: {e}"
       | .ok target =>
         runTmuxText
@@ -240,29 +216,29 @@ def callTool (name : String) (args : Json) : IO Json := do
             "#{pane_index}:#{pane_pid} (active=#{?pane_active,Y,N}, size=#{pane_width}x#{pane_height})"]
           "no panes"
     | "tmux_split_window" =>
-      match getStr args "target" with
+      match argStr? args "target" with
       | .error e => return errContent s!"target: {e}"
       | .ok target =>
-        let vert := getBoolOpt args "vertical"
-        let cmd  := getStrOpt args "cmd"
+        let vert := argBool args "vertical"
+        let cmd  := argStr args "cmd"
         let direction := if vert then "-v" else "-h"
         let mut a : Array String := #["split-window", direction, "-t", target]
         if !cmd.isEmpty then a := a.push cmd
         runTmuxText a s!"split `{target}`"
     | "tmux_send_keys" =>
-      match getStr args "target", getStr args "keys" with
+      match argStr? args "target", argStr? args "keys" with
       | .error e, _ => return errContent s!"target: {e}"
       | _, .error e => return errContent s!"keys: {e}"
       | .ok target, .ok keys =>
-        let pressEnter := getBoolOpt args "enter" true
+        let pressEnter := argBool args "enter" true
         let mut a : Array String := #["send-keys", "-t", target, keys]
         if pressEnter then a := a.push "Enter"
         runTmuxText a s!"sent keys to `{target}`"
     | "tmux_capture_pane" =>
-      match getStr args "target" with
+      match argStr? args "target" with
       | .error e => return errContent s!"target: {e}"
       | .ok target =>
-        let lines := getNatOpt args "lines"
+        let lines := argNat args "lines"
         let mut a : Array String := #["capture-pane", "-p", "-t", target]
         if lines > 0 then a := a ++ #["-S", s!"-{lines}"]
         let r ← runTmux a
@@ -270,16 +246,16 @@ def callTool (name : String) (args : Json) : IO Json := do
           return errContent s!"capture-pane: {r.stderr.trimAscii}"
         return textContent r.stdout
     | "tmux_kill_pane" =>
-      match getStr args "target" with
+      match argStr? args "target" with
       | .error e => return errContent s!"target: {e}"
       | .ok target =>
         runTmuxText #["kill-pane", "-t", target] s!"killed pane `{target}`"
     | "tmux_run" =>
-      match getStr args "cmd" with
+      match argStr? args "cmd" with
       | .error e => return errContent s!"cmd: {e}"
       | .ok cmd =>
-        let cwd    := getStrOpt args "cwd"
-        let waitMs := match getNatOpt args "waitMs" with
+        let cwd    := argStr args "cwd"
+        let waitMs := match argNat args "waitMs" with
                       | 0 => 500
                       | n => n
         let session ← freshSessionName

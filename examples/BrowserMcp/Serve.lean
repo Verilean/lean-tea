@@ -62,7 +62,7 @@ private def closeSession (ref : SessionRef) : IO Unit := do
 /-! ## MCP shapes — see `LeanTea.Mcp` for the shared implementation. -/
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent imageContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr? argStr argBool argNat)
 
 def toolsList : Json :=
   Json.mkObj [
@@ -169,38 +169,14 @@ def toolsList : Json :=
 
 def initializeResult : Json := defaultInitializeResult "lean-tea-browser-mcp"
 
-/-! ## Argument extraction -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _ => default
-  | _ => default
-
-private def getBoolOpt (args : Json) (k : String) (default : Bool := false) : Bool :=
-  match args.getObjVal? k with
-  | .ok (.bool b) => b
-  | _             => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
-
 /-! ## Dispatcher -/
 
 def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
   try
     match name with
     | "browser_open" =>
-      let w := getNatOpt args "width"
-      let h := getNatOpt args "height"
+      let w := argNat args "width"
+      let h := argNat args "height"
       /- `headless` is tri-valued: omitted (none = inherit bridge
          default), `true` (hidden), or `false` (visible window). -/
       let headlessOpt : Option Bool :=
@@ -212,27 +188,27 @@ def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
       let mode := if hl then "headless" else "headed"
       return textContent s!"open {w'}x{h'} ({mode})"
     | "browser_navigate" =>
-      match getStr args "url" with
+      match argStr? args "url" with
       | .error e => return errContent e
       | .ok url  =>
         let s ← getSession ref
         let r ← s.navigate url
         return textContent s!"navigated → {r.url} (title: {r.title})"
     | "browser_click" =>
-      match getStr args "selector" with
+      match argStr? args "selector" with
       | .error e => return errContent e
       | .ok sel  =>
         let s ← getSession ref
         s.click sel
         return textContent s!"clicked {sel}"
     | "browser_click_xy" =>
-      let x := getNatOpt args "x"
-      let y := getNatOpt args "y"
+      let x := argNat args "x"
+      let y := argNat args "y"
       let s ← getSession ref
       s.clickXy x y
       return textContent s!"clicked ({x}, {y})"
     | "browser_fill" =>
-      match getStr args "selector", getStr args "text" with
+      match argStr? args "selector", argStr? args "text" with
       | .ok sel, .ok t =>
         let s ← getSession ref
         s.fill sel t
@@ -240,42 +216,42 @@ def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
       | .error e, _ => return errContent e
       | _, .error e => return errContent e
     | "browser_press" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let s ← getSession ref
-        let selOpt := match getStrOpt args "selector" "" with | "" => none | x => some x
+        let selOpt := match argStr args "selector" "" with | "" => none | x => some x
         s.press k selOpt
         return textContent s!"pressed {k}"
     | "browser_wait_for" =>
-      match getStr args "selector" with
+      match argStr? args "selector" with
       | .error e => return errContent e
       | .ok sel =>
-        let st := getStrOpt args "state" "visible"
+        let st := argStr args "state" "visible"
         let s ← getSession ref
         s.waitFor sel st
         return textContent s!"saw {sel} (state={st})"
     | "browser_get_text" =>
-      let sel := getStrOpt args "selector" "body"
+      let sel := argStr args "selector" "body"
       let s ← getSession ref
       let t ← s.getText sel
       return textContent t
     | "browser_get_html" =>
-      let sel := getStrOpt args "selector" "body"
+      let sel := argStr args "selector" "body"
       let s ← getSession ref
       let h ← s.getHtml sel
       return textContent h
     | "browser_evaluate" =>
-      match getStr args "expression" with
+      match argStr? args "expression" with
       | .error e => return errContent e
       | .ok expr =>
         let s ← getSession ref
         let r ← s.evaluate expr
         return textContent r.compress
     | "browser_screenshot" =>
-      let selOpt := match getStrOpt args "selector" "" with | "" => none | x => some x
-      let fp := getBoolOpt args "fullPage"
-      let outOpt := match getStrOpt args "outputPath" "" with | "" => none | x => some x
+      let selOpt := match argStr args "selector" "" with | "" => none | x => some x
+      let fp := argBool args "fullPage"
+      let outOpt := match argStr args "outputPath" "" with | "" => none | x => some x
       let s ← getSession ref
       let shot ← s.screenshot selOpt fp outOpt
       let suffix := if shot.outputPath.isEmpty then ""
@@ -286,13 +262,13 @@ def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
       closeSession ref
       return textContent "closed"
     | "ui_recall" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v ← LeanTea.Agent.Memory.recall k
         return textContent v.compress
     | "ui_remember" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v := (args.getObjVal? "value").toOption.getD Json.null
@@ -302,7 +278,7 @@ def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
       let ks ← LeanTea.Agent.Memory.keys
       return textContent (Json.arr (ks.map Json.str)).compress
     | "agent_escalate" =>
-      match getStr args "reason" with
+      match argStr? args "reason" with
       | .error e => return errContent e
       | .ok r =>
         let ctx := (args.getObjVal? "context").toOption.getD Json.null

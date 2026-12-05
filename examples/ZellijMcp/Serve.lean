@@ -43,31 +43,7 @@ open Lean (Json)
 namespace ZellijMcp
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent
-                  argSchema toolDef defaultInitializeResult)
-
-/-! ## Argument extraction (mirrors TmuxMcp) -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _ => default
-  | _ => default
-
-private def getBoolOpt (args : Json) (k : String) (default : Bool := false) : Bool :=
-  match args.getObjVal? k with
-  | .ok (.bool b) => b
-  | _             => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
+                  argSchema toolDef defaultInitializeResult argStr? argStr argBool argNat)
 
 /-! ## ANSI stripping — `zellij list-sessions` colours its output even
     under NO_COLOR, so strip CSI escapes to keep the tool text clean. -/
@@ -188,33 +164,33 @@ def callTool (name : String) (args : Json) : IO Json := do
       let clean := (stripAnsi raw).trimAscii.toString
       return textContent (if clean.isEmpty then "no sessions" else clean)
     | "zellij_dump_screen" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
-        let full := getBoolOpt args "full"
+        let full := argBool args "full"
         let a := actionArgs session (#["dump-screen"] ++ (if full then #["--full"] else #[]))
         let r ← runZellij a
         if r.exitCode != 0 then return errContent s!"dump-screen: {r.stderr.trimAscii}"
         return textContent r.stdout
     | "zellij_write" =>
-      match getStr args "session", getStr args "text" with
+      match argStr? args "session", argStr? args "text" with
       | .error e, _ => return errContent s!"session: {e}"
       | _, .error e => return errContent s!"text: {e}"
       | .ok session, .ok text =>
         let r1 ← runZellij (actionArgs session #["write-chars", text])
         if r1.exitCode != 0 then return errContent s!"write-chars: {r1.stderr.trimAscii}"
-        if getBoolOpt args "enter" true then
+        if argBool args "enter" true then
           let r2 ← runZellij (actionArgs session #["write", "13"])
           if r2.exitCode != 0 then return errContent s!"write (Enter): {r2.stderr.trimAscii}"
         return textContent s!"wrote to `{session}`"
     | "zellij_new_pane" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
-        let dir  := getStrOpt args "direction"
-        let cwd  := getStrOpt args "cwd"
-        let pname := getStrOpt args "name"
-        let cmd  := getStrOpt args "cmd"
+        let dir  := argStr args "direction"
+        let cwd  := argStr args "cwd"
+        let pname := argStr args "name"
+        let cmd  := argStr args "cmd"
         let mut rest : Array String := #["new-pane"]
         if !dir.isEmpty   then rest := rest ++ #["-d", dir]
         if !cwd.isEmpty   then rest := rest ++ #["--cwd", cwd]
@@ -222,39 +198,39 @@ def callTool (name : String) (args : Json) : IO Json := do
         if !cmd.isEmpty   then rest := rest ++ #["--", "sh", "-c", cmd]
         runZellijText (actionArgs session rest) s!"new pane in `{session}`"
     | "zellij_new_tab" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
-        let tname := getStrOpt args "name"
-        let cwd   := getStrOpt args "cwd"
+        let tname := argStr args "name"
+        let cwd   := argStr args "cwd"
         let mut rest : Array String := #["new-tab"]
         if !tname.isEmpty then rest := rest ++ #["-n", tname]
         if !cwd.isEmpty   then rest := rest ++ #["-c", cwd]
         runZellijText (actionArgs session rest) s!"new tab in `{session}`"
     | "zellij_close_pane" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
         runZellijText (actionArgs session #["close-pane"]) s!"closed pane in `{session}`"
     | "zellij_move_focus" =>
-      match getStr args "session", getStr args "direction" with
+      match argStr? args "session", argStr? args "direction" with
       | .error e, _ => return errContent s!"session: {e}"
       | _, .error e => return errContent s!"direction: {e}"
       | .ok session, .ok dir =>
         runZellijText (actionArgs session #["move-focus", dir]) s!"moved focus {dir}"
     | "zellij_go_to_tab" =>
-      match getStr args "session" with
+      match argStr? args "session" with
       | .error e => return errContent s!"session: {e}"
       | .ok session =>
-        let idx := getNatOpt args "index" 1
+        let idx := argNat args "index" 1
         runZellijText (actionArgs session #["go-to-tab", toString idx]) s!"went to tab {idx}"
     | "zellij_run" =>
-      match getStr args "session", getStr args "cmd" with
+      match argStr? args "session", argStr? args "cmd" with
       | .error e, _ => return errContent s!"session: {e}"
       | _, .error e => return errContent s!"cmd: {e}"
       | .ok session, .ok cmd =>
-        let cwd    := getStrOpt args "cwd"
-        let waitMs := match getNatOpt args "waitMs" with | 0 => 600 | n => n
+        let cwd    := argStr args "cwd"
+        let waitMs := match argNat args "waitMs" with | 0 => 600 | n => n
         let mut rest : Array String := #["new-pane"]
         if !cwd.isEmpty then rest := rest ++ #["--cwd", cwd]
         rest := rest ++ #["--", "sh", "-c", cmd]

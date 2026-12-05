@@ -124,7 +124,7 @@ partial def cdpCommand (wsUrl : String) (method : String)
 /-! ## MCP shapes — see `LeanTea.Mcp` for the shared implementation. -/
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent imageContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr?)
 
 def toolsList : Json :=
   Json.mkObj [
@@ -226,11 +226,6 @@ def toolsList : Json :=
 def initializeResult : Json := defaultInitializeResult "lean-tea-chrome-cdp-mcp"
 
 /-! ## Tool implementations -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
 
 private def chromeTargets (base : String) : IO Json := do
   let j ← httpGetJson (base ++ "/json")
@@ -579,13 +574,13 @@ def callTool (cfg : CdpConfig) (name : String) (args : Json) : IO Json := do
     match name with
     | "chrome_targets" => chromeTargets base
     | "chrome_navigate" =>
-      match getStr args "targetId", getStr args "url" with
+      match argStr? args "targetId", argStr? args "url" with
       | .ok tid, .ok url => chromeNavigate base tid url
       | _, _ => return errContent "chrome_navigate: missing targetId/url"
     | "chrome_evaluate" =>
-      match getStr args "targetId", getStr args "expression" with
+      match argStr? args "targetId", argStr? args "expression" with
       | .ok tid, .ok ex =>
-        let outFile := (getStr args "outputFile").toOption
+        let outFile := (argStr? args "outputFile").toOption
         let outFile' ← match outFile with
           | some p => match checkPath ws p with
                       | .ok v => pure (some v)
@@ -594,13 +589,13 @@ def callTool (cfg : CdpConfig) (name : String) (args : Json) : IO Json := do
         chromeEvaluate base tid ex outFile'
       | _, _ => return errContent "chrome_evaluate: missing targetId/expression"
     | "chrome_scroll_collect" =>
-      match getStr args "targetId", getStr args "containerSelector", getStr args "itemSelector" with
+      match argStr? args "targetId", argStr? args "containerSelector", argStr? args "itemSelector" with
       | .ok tid, .ok contSel, .ok itemSel =>
-        let dir := (getStr args "direction").toOption.getD "down"
+        let dir := (argStr? args "direction").toOption.getD "down"
         let maxS := args.getNatD "maxScrolls"  200
         let stab := args.getNatD "stableTicks" 4
         let ivl  := args.getNatD "intervalMs"  400
-        let outF := (getStr args "outputFile").toOption
+        let outF := (argStr? args "outputFile").toOption
         let outF' ← match outF with
           | some p => match checkPath ws p with
                       | .ok v => pure (some v)
@@ -609,15 +604,15 @@ def callTool (cfg : CdpConfig) (name : String) (args : Json) : IO Json := do
         chromeScrollCollect base tid contSel itemSel dir maxS stab ivl outF'
       | _, _, _ => return errContent "chrome_scroll_collect: missing targetId/containerSelector/itemSelector"
     | "chrome_screenshot" =>
-      match getStr args "targetId" with
+      match argStr? args "targetId" with
       | .ok tid => chromeScreenshot base tid
       | _ => return errContent "chrome_screenshot: missing targetId"
     | "chrome_click" =>
-      match getStr args "targetId", getStr args "selector" with
+      match argStr? args "targetId", argStr? args "selector" with
       | .ok tid, .ok sel => chromeClick base tid sel
       | _, _ => return errContent "chrome_click: missing targetId/selector"
     | "chrome_fill" =>
-      match getStr args "targetId", getStr args "selector", getStr args "text" with
+      match argStr? args "targetId", argStr? args "selector", argStr? args "text" with
       | .ok tid, .ok sel, .ok txt =>
         let files : Array String :=
           (args.getArrD "attachFiles").filterMap (·.getStr?.toOption)
@@ -627,21 +622,21 @@ def callTool (cfg : CdpConfig) (name : String) (args : Json) : IO Json := do
         chromeFill base tid sel txt files'
       | _, _, _ => return errContent "chrome_fill: missing targetId/selector/text"
     | "chrome_wait_for_selector" =>
-      match getStr args "targetId", getStr args "selector" with
+      match argStr? args "targetId", argStr? args "selector" with
       | .ok tid, .ok sel =>
         let timeoutMs := args.getNatD "timeoutMs" 10000
         let requireVisible := args.getBoolD "visible" true
         chromeWaitForSelector base tid sel timeoutMs requireVisible
       | _, _ => return errContent "chrome_wait_for_selector: missing targetId/selector"
     | "chrome_find_tab" =>
-      let urlPat := (getStr args "urlPattern").toOption
-      let titlePat := (getStr args "titlePattern").toOption
+      let urlPat := (argStr? args "urlPattern").toOption
+      let titlePat := (argStr? args "titlePattern").toOption
       chromeFindTab base urlPat titlePat
     | "chrome_get_html" =>
-      match getStr args "targetId" with
+      match argStr? args "targetId" with
       | .ok tid =>
-        let selector := (getStr args "selector").toOption
-        let outFile := (getStr args "outputFile").toOption
+        let selector := (argStr? args "selector").toOption
+        let outFile := (argStr? args "outputFile").toOption
         let outFile' ← match outFile with
           | some p => match checkPath ws p with
                       | .ok v => pure (some v)

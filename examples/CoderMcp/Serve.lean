@@ -47,21 +47,7 @@ open Lean (Json)
 namespace CoderMcp
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent
-                  argSchema toolDef defaultInitializeResult)
-
-/-! ## Argument helpers (mirror TmuxMcp / GeminiMcp) -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v    => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _     => default
-  | _ => default
+                  argSchema toolDef defaultInitializeResult argStr? argStr)
 
 /-! ## Workspace state -/
 
@@ -84,7 +70,7 @@ surface a clear error block. -/
 private def withSafePath
     (args : Json) (key : String)
     (k : String → IO Json) : IO Json := do
-  match getStr args key with
+  match argStr? args key with
   | .error e => return errContent s!"{key}: {e}"
   | .ok raw =>
     let ws ← getWs
@@ -321,28 +307,28 @@ def callTool (name : String) (args : Json) : IO Json := do
     | "coder_list_dir" =>
       withSafePath args "path" listDir
     | "coder_glob" =>
-      match getStr args "suffix" with
+      match argStr? args "suffix" with
       | .error e => return errContent s!"suffix: {e}"
       | .ok suf  => glob suf
     | "coder_grep" =>
-      match getStr args "pattern" with
+      match argStr? args "pattern" with
       | .error e => return errContent s!"pattern: {e}"
       | .ok pat  =>
-        let pf := getStrOpt args "pathFilter"
+        let pf := argStr args "pathFilter"
         grep pat pf
     | "coder_write_file" =>
-      match getStr args "content" with
+      match argStr? args "content" with
       | .error e => return errContent s!"content: {e}"
       | .ok body =>
         withSafePath args "path" (fun p => writeFile p body)
     | "coder_edit_file" =>
-      match getStr args "search", getStr args "replace" with
+      match argStr? args "search", argStr? args "replace" with
       | .error e, _ => return errContent s!"search: {e}"
       | _, .error e => return errContent s!"replace: {e}"
       | .ok srch, .ok repl =>
         withSafePath args "path" (fun p => editFile p srch repl)
     | "coder_run" =>
-      match getStr args "cmd" with
+      match argStr? args "cmd" with
       | .error e => return errContent s!"cmd: {e}"
       | .ok cmd  => run cmd
     | _ => return errContent s!"unknown tool: {name}"

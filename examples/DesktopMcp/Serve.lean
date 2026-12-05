@@ -29,7 +29,7 @@ open Lean (Json)
 namespace DesktopMcp
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent imageContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr? argStr argNat)
 
 def toolsList : Json :=
   Json.mkObj [
@@ -93,33 +93,14 @@ def toolsList : Json :=
 
 def initializeResult : Json := defaultInitializeResult "lean-tea-desktop-mcp"
 
-/-! ## Argument extraction -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _ => default
-  | _ => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
-
 /-! ## Tool dispatch -/
 
 def callTool (name : String) (args : Json) : IO Json := do
   try
     match name with
     | "desktop_click_xy" =>
-      let x := getNatOpt args "x"
-      let y := getNatOpt args "y"
+      let x := argNat args "x"
+      let y := argNat args "y"
       LeanTea.Net.Desktop.clickXy x.toUInt32 y.toUInt32
       return textContent s!"clicked ({x}, {y})"
     | "desktop_screenshot" =>
@@ -127,7 +108,7 @@ def callTool (name : String) (args : Json) : IO Json := do
          didn't provide one, use a per-process temp path so the
          tool still returns the base64 PNG to the MCP client. -/
       let path :=
-        match getStrOpt args "outputPath" "" with
+        match argStr args "outputPath" "" with
         | "" => "/tmp/leantea-desktop-shot.png"
         | p  => p
       LeanTea.Net.Desktop.screenshot path
@@ -137,7 +118,7 @@ def callTool (name : String) (args : Json) : IO Json := do
       return imageContent "image/png" b64
         s!"{w}×{h} screenshot ({bytes.size} bytes) → {path}"
     | "desktop_key_press" =>
-      let kc := getNatOpt args "keycode"
+      let kc := argNat args "keycode"
       LeanTea.Net.Desktop.keyPress kc.toUInt32
       return textContent s!"pressed keycode {kc}"
     | "desktop_screen_size" =>
@@ -147,13 +128,13 @@ def callTool (name : String) (args : Json) : IO Json := do
       let b ← LeanTea.Net.Desktop.backendName
       return textContent b
     | "ui_recall" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v ← LeanTea.Agent.Memory.recall k
         return textContent v.compress
     | "ui_remember" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v := (args.getObjVal? "value").toOption.getD Json.null
@@ -163,7 +144,7 @@ def callTool (name : String) (args : Json) : IO Json := do
       let ks ← LeanTea.Agent.Memory.keys
       return textContent (Json.arr (ks.map Json.str)).compress
     | "agent_escalate" =>
-      match getStr args "reason" with
+      match argStr? args "reason" with
       | .error e => return errContent e
       | .ok r =>
         let ctx := (args.getObjVal? "context").toOption.getD Json.null
