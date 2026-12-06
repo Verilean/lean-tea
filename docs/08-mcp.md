@@ -153,6 +153,17 @@ flags the binary takes; common ones are `--stdio` (default), `--http
 --port N`, and server-specific URLs (`--cdp http://...`, `--comfy
 http://...`).
 
+### A stdio client for an HTTP server
+
+When the server already runs over HTTP (inside a long-lived daemon,
+say), give the client a small command that calls
+`LeanTea.Mcp.stdioBridge url token`. It reads JSON-RPC lines from
+stdin, POSTs each one to `url` (with `Authorization: Bearer <token>`
+when a token is given) and writes each reply as one line. A request
+that fails gets a JSON-RPC error with its `id`; a notification gets no
+output. The bridge speaks plain HTTP, so use it for a server on the
+same machine.
+
 ## HTTP mode for debugging
 
 Every server also accepts `--http --port N` and serves the same
