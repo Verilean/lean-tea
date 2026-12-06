@@ -318,7 +318,7 @@ def fetchImage (base filename subfolder type_ : String) : IO ByteArray := do
 /-! ## MCP shapes — see `LeanTea.Mcp` for the shared implementation. -/
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent imageContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr? argStr argNat argFloat)
 
 def toolsList : Json :=
   Json.mkObj [
@@ -383,32 +383,6 @@ def toolsList : Json :=
 
 def initializeResult : Json := defaultInitializeResult "lean-tea-comfyui-mcp"
 
-/-! ## Args extraction -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with | .ok s => s | _ => default
-  | _ => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
-
-private def getFloatOpt (args : Json) (k : String) (default : Float := 0) : Float :=
-  match args.getObjVal? k with
-  | .ok (.num n) =>
-    /- JsonNumber → Float via toString round-trip is good enough
-       for cfg / denoise / temperature where we don't need exact
-       binary fidelity. -/
-    n.toFloat
-  | _            => default
-
 /-! ## Tool dispatch -/
 
 def callTool (cfg : ComfyConfig) (name : String) (args : Json) : IO Json := do
@@ -419,14 +393,14 @@ def callTool (cfg : ComfyConfig) (name : String) (args : Json) : IO Json := do
       let j ← systemStats base
       return textContent j.compress
     | "comfyui_models" =>
-      let t := getStrOpt args "type" "checkpoints"
+      let t := argStr args "type" "checkpoints"
       let ms ← listModels base t
       let arr := Json.arr (ms.map Json.str)
       return textContent arr.compress
     | "comfyui_txt2img" =>
-      match getStr args "prompt", getStr args "ckpt" with
+      match argStr? args "prompt", argStr? args "ckpt" with
       | .ok prompt, .ok ckpt =>
-        let negative := getStrOpt args "negative"
+        let negative := argStr args "negative"
           "low quality, blurry, jpeg artifacts, watermark, text"
         let isChroma := hasSub ckpt.toLower "chroma"
         let (defSampler, defScheduler, defCfg, defSteps) := suggestDefaults ckpt
@@ -435,21 +409,21 @@ def callTool (cfg : ComfyConfig) (name : String) (args : Json) : IO Json := do
            minute fast. Other models keep the 1024×1024 default. -/
         let defWidth  : Nat := if isChroma then 512 else 1024
         let defHeight : Nat := if isChroma then 512 else 1024
-        let w     := match getNatOpt args "width"  with | 0 => defWidth  | n => n
-        let h     := match getNatOpt args "height" with | 0 => defHeight | n => n
-        let steps := match getNatOpt args "steps"  with | 0 => defSteps | n => n
+        let w     := match argNat args "width"  with | 0 => defWidth  | n => n
+        let h     := match argNat args "height" with | 0 => defHeight | n => n
+        let steps := match argNat args "steps"  with | 0 => defSteps | n => n
         let cfgScale :=
-          let raw := getFloatOpt args "cfg" 0
+          let raw := argFloat args "cfg" 0
           if raw == 0 then defCfg else raw
-        let sampler   := getStrOpt args "sampler"   defSampler
-        let scheduler := getStrOpt args "scheduler" defScheduler
-        let seed ← match getNatOpt args "seed" with
+        let sampler   := argStr args "sampler"   defSampler
+        let scheduler := argStr args "scheduler" defScheduler
+        let seed ← match argNat args "seed" with
           | 0 => do let t ← IO.monoMsNow; pure (t % 2147483647)
           | n => pure n
-        let timeoutMs := match getNatOpt args "timeoutMs" with
+        let timeoutMs := match argNat args "timeoutMs" with
           | 0 => 180000 | n => n
-        let t5  := getStrOpt args "t5"  "t5xxl_fp8_e4m3fn.safetensors"
-        let vae := getStrOpt args "vae" "ae.safetensors"
+        let t5  := argStr args "t5"  "t5xxl_fp8_e4m3fn.safetensors"
+        let vae := argStr args "vae" "ae.safetensors"
         /- Route Chroma through the UNet/CLIP/VAE split workflow;
            everything else stays on the all-in-one CheckpointLoader
            path. -/
@@ -476,7 +450,7 @@ def callTool (cfg : ComfyConfig) (name : String) (args : Json) : IO Json := do
           /- Optional outputPath — when present the file is also
              written to disk so a ui_script step can produce a
              usable asset without a base64 decode dance. -/
-          let outPathSuffix ← match getStrOpt args "outputPath" "" with
+          let outPathSuffix ← match argStr args "outputPath" "" with
             | "" => pure ""
             | p  =>
               IO.FS.writeBinFile p bytes
@@ -491,21 +465,21 @@ def callTool (cfg : ComfyConfig) (name : String) (args : Json) : IO Json := do
       let id ← submit base wf
       return textContent s!"submitted prompt_id={id}"
     | "comfyui_wait" =>
-      match getStr args "prompt_id" with
+      match argStr? args "prompt_id" with
       | .error e => return errContent e
       | .ok id =>
-        let timeoutMs := match getNatOpt args "timeoutMs" with
+        let timeoutMs := match argNat args "timeoutMs" with
           | 0 => 180000 | n => n
         let entry ← waitFor base id timeoutMs
         return textContent entry.compress
     | "ui_recall" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v ← LeanTea.Agent.Memory.recall k
         return textContent v.compress
     | "ui_remember" =>
-      match getStr args "key" with
+      match argStr? args "key" with
       | .error e => return errContent e
       | .ok k =>
         let v := (args.getObjVal? "value").toOption.getD Json.null

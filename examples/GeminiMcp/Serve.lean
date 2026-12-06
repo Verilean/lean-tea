@@ -54,31 +54,9 @@ open Lean (Json)
 namespace GeminiMcp
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr? argStr argNat argFloat?)
 
-/-! ## Argument extraction helpers (mirrors TmuxMcp) -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v    => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with
-             | .ok s => s
-             | _     => default
-  | _ => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
-
-private def getFloatOpt (args : Json) (k : String) : Option Float :=
-  match args.getObjVal? k with
-  | .ok (.num n) => some n.toFloat
-  | _            => none
+/-! ## Argument extraction helpers -/
 
 /-- Pull a JSON array of strings; non-string entries are skipped. -/
 private def getStrArr (args : Json) (k : String) : Array String :=
@@ -110,10 +88,10 @@ private def getCfg : IO LeanTea.Cloud.Gemini.Config := do
 /-- Pull a `CallOpts` from the JSON args: `model` / `system` /
     `temperature` / `maxTokens`. All optional. -/
 private def parseOpts (args : Json) : LeanTea.Cloud.Gemini.CallOpts :=
-  let model       := getStrOpt args "model"
-  let system      := getStrOpt args "system"
-  let temperature := getFloatOpt args "temperature"
-  let maxTokens   := getNatOpt args "maxTokens"
+  let model       := argStr args "model"
+  let system      := argStr args "system"
+  let temperature := (argFloat? args "temperature").toOption
+  let maxTokens   := argNat args "maxTokens"
   {
     model         := if model.isEmpty  then none else some model,
     system        := if system.isEmpty then none else some system,
@@ -231,7 +209,7 @@ def callTool (name : String) (args : Json) : IO Json := do
     | "gemini_list_models" =>
       return textContent modelsCatalogue.pretty
     | "gemini_ask" =>
-      match getStr args "prompt" with
+      match argStr? args "prompt" with
       | .error e => return errContent s!"prompt: {e}"
       | .ok prompt =>
         let cfg ← getCfg
@@ -239,7 +217,7 @@ def callTool (name : String) (args : Json) : IO Json := do
         let r ← LeanTea.Cloud.Gemini.ask cfg prompt opts
         return renderResponse r
     | "gemini_chat" =>
-      match getStr args "message" with
+      match argStr? args "message" with
       | .error e => return errContent s!"message: {e}"
       | .ok message =>
         let cfg ← getCfg
@@ -267,7 +245,7 @@ def callTool (name : String) (args : Json) : IO Json := do
         if ws.isEmpty then
           return errContent "gemini_mcp: --workspace not set; can't safely read files"
         else
-          let prompt := getStrOpt args "prompt"
+          let prompt := argStr args "prompt"
           let opts := parseOpts args
           /- Pre-check SafePath: if *every* path is rejected we'd
              otherwise spend a Gemini call on an empty bundle. -/
@@ -291,7 +269,7 @@ def callTool (name : String) (args : Json) : IO Json := do
                        ++ (if skipNote.isEmpty then "" else "\n" ++ skipNote)
           return renderResponse r extra
     | "gemini_review_diff" =>
-      match getStr args "base", getStr args "head" with
+      match argStr? args "base", argStr? args "head" with
       | .error e, _ => return errContent s!"base: {e}"
       | _, .error e => return errContent s!"head: {e}"
       | .ok base, .ok head =>
@@ -300,7 +278,7 @@ def callTool (name : String) (args : Json) : IO Json := do
         if ws.isEmpty then
           return errContent "gemini_mcp: --workspace not set; can't run git diff"
         else
-          let prompt := getStrOpt args "prompt"
+          let prompt := argStr args "prompt"
           let opts := parseOpts args
           let r ← LeanTea.Cloud.Gemini.reviewDiff cfg ws base head prompt opts
           return renderResponse r

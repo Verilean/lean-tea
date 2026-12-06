@@ -534,6 +534,66 @@ def run : IO LSpec := do
 
 end PrometheusGroup
 
+/-! ## MCP tool arguments (`LeanTea.Mcp.arg*`) -/
+
+namespace McpArgsGroup
+
+open LeanTea.Mcp
+open Lean (Json)
+
+def args : Json :=
+  (Json.parse ("{\"s\":\"hi\",\"n\":42,\"neg\":-7,\"frac\":1.5,\"whole\":3.0,\"exp\":1e3," ++
+    "\"expFrac\":1.5e1,\"small\":2e-1,\"tiny\":1e-100000,\"ns\":\"17\",\"nsNeg\":\"-17\"," ++
+    "\"b\":true,\"nul\":null,\"arr\":[1]}")).toOption.getD Json.null
+
+def err? {α} (r : Except String α) : String := match r with | .ok _ => "" | .error e => e
+
+def run : IO LSpec := do
+  return group "MCP tool arguments" [
+    it "argStr reads a string, else the default"
+      (argStr args "s" == "hi" && argStr args "missing" "d" == "d" && argStr args "n" "d" == "d" &&
+       argStr args "nul" "d" == "d"),
+    it "argStr? names the key when missing or not a string"
+      (err? (argStr? args "missing") == "missing argument 'missing'" &&
+       err? (argStr? args "n") == "argument 'n' must be a string" &&
+       err? (argStr? args "nul") == "missing argument 'nul'" &&
+       (argStr? args "s").toOption == some "hi"),
+    it "argNat: integers, including 3.0, 1e3 and 1.5e1"
+      (argNat args "n" == 42 && argNat args "whole" == 3 && argNat args "exp" == 1000 &&
+       argNat args "expFrac" == 15),
+    it "argNat: a fraction or a negative number gives the default"
+      (argNat args "frac" 9 == 9 && argNat args "small" 9 == 9 && argNat args "neg" 9 == 9 &&
+       argNat args "tiny" 9 == 9),
+    it "argNat?: clear errors for missing, fractional, negative and non-number values"
+      (err? (argNat? args "missing") == "missing argument 'missing'" &&
+       err? (argNat? args "frac") == "argument 'frac' must be a non-negative integer" &&
+       err? (argNat? args "neg") == "argument 'neg' must be a non-negative integer" &&
+       err? (argNat? args "s") == "argument 's' must be a non-negative integer" &&
+       err? (argNat? args "arr") == "argument 'arr' must be a non-negative integer"),
+    it "argInt: negatives are fine, fractions are not"
+      (argInt args "neg" == -7 && argInt args "n" == 42 && argInt args "frac" 5 == 5 &&
+       (argInt? args "neg").toOption == some (-7) &&err? (argInt? args "frac") == "argument 'frac' must be an integer"),
+    it "numbers sent as digit strings are accepted"
+      (argNat args "ns" == 17 && argInt args "nsNeg" == -17 && argNat args "nsNeg" 1 == 1 &&
+       argNat args "s" 1 == 1),
+    it "jsonNumInt? on raw numbers"
+      (jsonNumInt? ⟨1500, 2⟩ == some 15 && jsonNumInt? ⟨150, 2⟩ == none &&jsonNumInt? ⟨-150, 1⟩ == some (-15) &&
+       jsonNumInt? ⟨15, 1⟩ == none && jsonNumInt? ⟨0, 1000000⟩ == some 0 &&
+       jsonNumInt? ⟨7, 1000000000⟩ == none),
+    it "argBool and argFloat"
+      (argBool args "b" == true && argBool args "s" == false && argBool args "missing" true == true &&
+       err? (argBool? args "n") == "argument 'n' must be true or false" &&
+       argFloat args "frac" == 1.5 && argFloat args "n" == 42 && argFloat args "s" 2.5 == 2.5 &&
+       err? (argFloat? args "s") == "argument 's' must be a number"),
+    it "jsonContent pretty-prints JSON as text content"
+      (jsonContent (Json.mkObj [("a", 1)]) == textContent (Json.mkObj [("a", 1)]).pretty),
+    it "schema shorthands"
+      (strArg "x" "X" == argSchema "x" "string" "X" && numArg "x" "X" == argSchema "x" "number" "X" &&
+       intArg "x" "X" == argSchema "x" "integer" "X" && boolArg "x" "X" == argSchema "x" "boolean" "X")
+  ]
+
+end McpArgsGroup
+
 def main : IO Unit := do
   let t ← TemplateGroup.run
   let c ← CryptoGroup.run
@@ -542,6 +602,7 @@ def main : IO Unit := do
   let ss ← SheetStoreGroup.run
   let pm ← PrometheusGroup.run
   let wk ← WakeGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, pm, wk]
+  let ma ← McpArgsGroup.run
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, pm, wk, ma]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8

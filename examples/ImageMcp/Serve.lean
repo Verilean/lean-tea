@@ -335,7 +335,7 @@ def captionBar (ref : SessionRef)
 /-! ## MCP shapes — see `LeanTea.Mcp` for the shared implementation. -/
 
 open LeanTea.Mcp (jsonOk jsonErr textContent errContent imageContent
-                  argSchema toolDef defaultInitializeResult)
+                  argSchema toolDef defaultInitializeResult argStr? argStr argNat)
 
 def toolsList : Json :=
   Json.mkObj [
@@ -381,37 +381,20 @@ def toolsList : Json :=
 
 def initializeResult : Json := defaultInitializeResult "lean-tea-image-mcp"
 
-/-! ## Args extraction -/
-
-private def getStr (args : Json) (k : String) : Except String String :=
-  match args.getObjVal? k with
-  | .ok v => v.getStr?
-  | .error e => .error e
-
-private def getStrOpt (args : Json) (k : String) (default : String := "") : String :=
-  match args.getObjVal? k with
-  | .ok v => match v.getStr? with | .ok s => s | _ => default
-  | _ => default
-
-private def getNatOpt (args : Json) (k : String) (default : Nat := 0) : Nat :=
-  match args.getObjVal? k with
-  | .ok (.num n) => n.mantissa.toNat
-  | _            => default
-
 /-! ## Dispatcher -/
 
 def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
   try
     match name with
     | "image_speech_bubble" =>
-      match getStr args "input", getStr args "text", getStr args "output" with
+      match argStr? args "input", argStr? args "text", argStr? args "output" with
       | .ok inp, .ok text, .ok out =>
-        let w    := match getNatOpt args "width"    with | 0 => 768  | n => n
-        let h    := match getNatOpt args "height"   with | 0 => 1024 | n => n
-        let bx   := match getNatOpt args "bubbleX"  with | 0 => 24   | n => n
-        let by_  := match getNatOpt args "bubbleY"  with | 0 => 32   | n => n
-        let fs   := match getNatOpt args "fontSize" with | 0 => 56   | n => n
-        let tpl  := match getStrOpt args "templatePath" "" with
+        let w    := match argNat args "width"    with | 0 => 768  | n => n
+        let h    := match argNat args "height"   with | 0 => 1024 | n => n
+        let bx   := match argNat args "bubbleX"  with | 0 => 24   | n => n
+        let by_  := match argNat args "bubbleY"  with | 0 => 32   | n => n
+        let fs   := match argNat args "fontSize" with | 0 => 56   | n => n
+        let tpl  := match argStr args "templatePath" "" with
                     | "" => none | p => some p
         speechBubble ref inp text out w h bx by_ fs tpl
         return textContent s!"speech bubble → {out}"
@@ -419,21 +402,21 @@ def callTool (ref : SessionRef) (name : String) (args : Json) : IO Json := do
       | _, .error e, _ => return errContent s!"text: {e}"
       | _, _, .error e => return errContent s!"output: {e}"
     | "image_remove_background" =>
-      match getStr args "input", getStr args "output" with
+      match argStr? args "input", argStr? args "output" with
       | .ok inp, .ok out =>
-        let th := match getNatOpt args "threshold" with | 0 => 235 | n => n
+        let th := match argNat args "threshold" with | 0 => 235 | n => n
         let backend ← removeBackground inp out th
         return textContent s!"remove_bg [{backend}] → {out}"
       | .error e, _ => return errContent s!"input: {e}"
       | _, .error e => return errContent s!"output: {e}"
     | "image_caption_bar" =>
-      match getStr args "input", getStr args "text", getStr args "output" with
+      match argStr? args "input", argStr? args "text", argStr? args "output" with
       | .ok inp, .ok text, .ok out =>
-        let speaker := getStrOpt args "speaker"
-        let w  := match getNatOpt args "width"    with | 0 => 768  | n => n
-        let h  := match getNatOpt args "height"   with | 0 => 1024 | n => n
-        let fs := match getNatOpt args "fontSize" with | 0 => 28   | n => n
-        let tpl := match getStrOpt args "templatePath" "" with
+        let speaker := argStr args "speaker"
+        let w  := match argNat args "width"    with | 0 => 768  | n => n
+        let h  := match argNat args "height"   with | 0 => 1024 | n => n
+        let fs := match argNat args "fontSize" with | 0 => 28   | n => n
+        let tpl := match argStr args "templatePath" "" with
                    | "" => none | p => some p
         captionBar ref inp speaker text out w h fs tpl
         return textContent s!"caption bar → {out}"
