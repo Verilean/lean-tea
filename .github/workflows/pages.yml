@@ -51,10 +51,21 @@ jobs:
       - name: Build the site generator
         run: lake build gen_site
 
+      - name: Look up the site's URL
+        id: pages
+        uses: actions/configure-pages@v5
+
+      # With the site's URL, gen_site also writes sitemap.xml, a
+      # robots.txt naming it, and canonical links.
       - name: Run gen_site (docs/ → docs-site/)
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          ./.lake/build/bin/gen_site
+          test -n "$BASE_URL"
+          ./.lake/build/bin/gen_site --base-url "$BASE_URL"
           ls -la docs-site/
+          grep -c "<loc>" docs-site/sitemap.xml
+          cat docs-site/robots.txt
 
       # The bench workflow publishes its history to the `gh-pages`
       # branch under `bench/` (keeping the JSON off main). Fold that into

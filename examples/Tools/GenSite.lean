@@ -12,7 +12,10 @@ becomes a page in the built-in sidebar layout, plus a typed-CSS
 ```
 $ lake exe gen_site                 # writes to docs-site/
 $ lake exe gen_site --out _build/site
+$ lake exe gen_site --base-url URL  # also sitemap.xml, robots.txt, canonical links
 ```
+
+The pages workflow passes the published site's URL as `--base-url`.
 
 For any other site, use `static_site` (`examples/Tools/StaticSite.lean`). -/
 
@@ -23,15 +26,17 @@ namespace GenSite
 structure Args where
   docsDir : String := "docs"
   outDir  : String := "docs-site"
+  baseUrl : String := ""
 
 partial def parseArgs : List String → Args → Args
   | [], a => a
   | "--docs" :: v :: rest, a => parseArgs rest { a with docsDir := v }
   | "--out"  :: v :: rest, a => parseArgs rest { a with outDir := v }
+  | "--base-url" :: v :: rest, a => parseArgs rest { a with baseUrl := v }
   | _ :: rest, a => parseArgs rest a
 
 def config (a : Args) : Site.Config := {
-  srcDir := a.docsDir, outDir := a.outDir,
+  srcDir := a.docsDir, outDir := a.outDir, baseUrl := a.baseUrl,
   siteTitle := "lean-tea", tagline := "the book",
   footer := [text "Built with ", elem "code" [] [text "lake exe gen_site"],
              text " · markdown rendered by ", elem "code" [] [text "LeanTea.Markdown"]] }

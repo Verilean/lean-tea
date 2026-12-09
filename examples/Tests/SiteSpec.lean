@@ -60,6 +60,7 @@ def run : IO LSpec := do
   let app ← rd "app.html"
   let plain ← rd "plain.html"
   let sitemap ← rd "sitemap.xml"
+  let robots ← rd "robots.txt"
   let dot ← IO.FS.readBinFile (out / "img" / "dot.bin")
   let navOf (h : String) := ((h.splitOn "<nav>").getD 1 "").splitOn "</nav>" |>.head!
   -- second site: no layouts → built-in layout + theme css
@@ -70,6 +71,18 @@ def run : IO LSpec := do
   let ch2 ← IO.FS.readFile (out2 / "sub" / "ch2.html")
   let css2 ← (out2 / "site.css").pathExists
   let css1 ← (out / "site.css").pathExists
+  -- third site: built-in layout with a base URL, and its own robots.txt
+  let src3 := tmp / "src3"
+  let out3 := tmp / "out3"
+  write src3 [("index.md", "---\ndescription: A \"book\" & more\n---\n# Book"),
+              ("guide/index.md", "# Guide"), ("ch1.md", "# One"), ("robots.txt", "User-agent: *\nDisallow: /\n")]
+  let _ ← Site.build { srcDir := src3, outDir := out3, siteTitle := "Book", baseUrl := "https://ex.com/b/" }
+  let index3 ← IO.FS.readFile (out3 / "index.html")
+  let ch1 ← IO.FS.readFile (out3 / "ch1.html")
+  let sitemap3 ← IO.FS.readFile (out3 / "sitemap.xml")
+  let robots3 ← IO.FS.readFile (out3 / "robots.txt")
+  let robots2 ← (out2 / "robots.txt").pathExists
+  let sitemap2 ← (out2 / "sitemap.xml").pathExists
   IO.FS.removeDirAll tmp
   -- A `| … |` line with no separator row below is paragraph text. The
   -- parser used to loop forever on it, so a hang here is the failure.
@@ -106,7 +119,19 @@ def run : IO LSpec := do
       it "plain .html copied verbatim" (plain == "<p>{{not a template}}</p>"),
       it "binary asset byte-exact" (dot == ByteArray.mk #[0, 255, 13, 10, 0]),
       it "custom layout → no theme css" (!css1),
-      it "sitemap lists pages under baseUrl" (has sitemap "<loc>https://ex.com/s/posts/b.html</loc>" && !(has sitemap "draft"))
+      it "sitemap lists pages under baseUrl" (has sitemap "<loc>https://ex.com/s/posts/b.html</loc>" && !(has sitemap "draft")),
+      it "sitemap gives index.html as its directory" (has sitemap "<loc>https://ex.com/s/</loc>" && !(has sitemap "s/index.html"))
+    ],
+    group "base URL" [
+      it "robots.txt names the sitemap" (robots == "User-agent: *\nAllow: /\n\nSitemap: https://ex.com/s/sitemap.xml\n") robots,
+      it "a robots.txt in the source is kept" (robots3 == "User-agent: *\nDisallow: /\n") robots3,
+      it "no base URL: no sitemap, no robots.txt" (!sitemap2 && !robots2),
+      it "a nested index.html is its directory" (has sitemap3 "<loc>https://ex.com/b/guide/</loc>"),
+      it "built-in layout: canonical link" (has ch1 "<link rel=\"canonical\" href=\"https://ex.com/b/ch1.html\">"
+        && has index3 "<link rel=\"canonical\" href=\"https://ex.com/b/\">"),
+      it "built-in layout: description from front matter, escaped"
+        (has index3 "<meta name=\"description\" content=\"A &quot;book&quot; &amp; more\">" && !(has ch1 "name=\"description\"")),
+      it "no base URL: no canonical link" (!(has ch2 "canonical"))
     ],
     group "built-in layout" [
       it "sidebar + theme css" (css2 && has ch2 "<nav class=\"sidebar\">"),
