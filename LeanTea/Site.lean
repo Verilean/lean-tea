@@ -40,8 +40,11 @@ site/
 * **HTML page bodies** are templates too, so an `index.html` can
   list `{{#each posts}}`. Markdown bodies are not (code samples may
   contain `{{`).
-* Relative `.md` links are rewritten to `.html`. `sitemap.xml` is
-  written when `baseUrl` is set. Lean code can add pages
+* Relative `.md` links are rewritten to `.html`. With `baseUrl`
+  set, `sitemap.xml` lists every page (an `index.html` by its
+  directory), `robots.txt` points to it unless the source has its own,
+  and the built-in layout adds `<link rel="canonical">` (`{{canonical}}`
+  in a custom layout) and, from front matter, `<meta name="description">`. Lean code can add pages
   (`Page.ofHtml`) — e.g. a TEA view rendered once at build time.
 
 ```lean
@@ -58,7 +61,8 @@ structure Config where
   outDir    : System.FilePath
   siteTitle : String := "Site"
   tagline   : String := ""
-  /-- Absolute site URL (`https://example.com/docs`) — enables `sitemap.xml`. -/
+  /-- Absolute site URL (`https://example.com/docs`) — enables
+      `sitemap.xml`, a `robots.txt` naming it, and canonical links. -/
   baseUrl   : String := ""
   /-- Built-in layout's stylesheet: written to `site.css` unless the
       source already provides one. -/
@@ -98,6 +102,17 @@ def escape (s : String) : String :=
 /-- `"a/b/c.html"` → `"../../"`. -/
 def rootOf (url : String) : String :=
   String.join (List.replicate ((url.splitOn "/").length - 1) "../")
+
+/-- The public address of page `url` under `baseUrl`, or `""` without
+    one. An `index.html` is addressed by its directory
+    (`https://ex.com/s/`, `https://ex.com/s/guide/`), which is the URL
+    people link to and the server answers. -/
+def absUrl (cfg : Config) (url : String) : String :=
+  if cfg.baseUrl.isEmpty then "" else
+  let base := if cfg.baseUrl.endsWith "/" then cfg.baseUrl else cfg.baseUrl ++ "/"
+  if url == "index.html" then base
+  else if url.endsWith "/index.html" then base ++ (url.dropEnd "index.html".length).toString
+  else base ++ url
 
 /-- Split `---\nk: v\n---\nbody` into (front matter, body). -/
 def frontMatter (src : String) : Option (List (String × String) × String) := do
@@ -188,6 +203,7 @@ def bindings (cfg : Config) (all : List Page) (p : Page) : List (String × Value
     (d, Value.list (ps.map (pageValue · p.url)))
   [("title", Value.str p.title), ("site_title", .str cfg.siteTitle),
    ("tagline", .str cfg.tagline), ("root", .str (rootOf p.url)), ("url", .str p.url),
+   ("canonical", .str (absUrl cfg p.url)),
    ("description", .str ((p.get? "description").getD "")),
    ("nav", .list (navPages.map (pageValue · p.url))),
    ("pages", .list ((sortPages all).map (pageValue · p.url)))] ++
@@ -212,7 +228,13 @@ def builtinLayout (cfg : Config) (all : List Page) (p : Page) : String :=
   let main := elem "main" [("class", "content")] [raw p.content, elem "footer" [] cfg.footer]
   "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n" ++
   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" ++
-  s!"<title>{escape p.title}</title>\n<link rel=\"stylesheet\" href=\"{root}site.css\">\n</head>\n<body>\n" ++
+  s!"<title>{escape p.title}</title>\n" ++
+  (match p.get? "description" with
+   | some d => s!"<meta name=\"description\" content=\"{escape d}\">\n"
+   | none => "") ++
+  (let c := absUrl cfg p.url
+   if c.isEmpty then "" else s!"<link rel=\"canonical\" href=\"{escape c}\">\n") ++
+  s!"<link rel=\"stylesheet\" href=\"{root}site.css\">\n</head>\n<body>\n" ++
   nav.render ++ main.render ++ "\n</body>\n</html>\n"
 
 /-! ## Build -/
@@ -267,12 +289,13 @@ def build (cfg : Config) (extra : List Page := []) : IO Result := do
       else throw <| IO.userError s!"site: {p.src}: layout {lf} not found"
     writeOut cfg p.url html
   if usedBuiltin && !assets.contains "site.css" then writeOut cfg "site.css" cfg.themeCss
-  -- sitemap
+  -- sitemap, and a robots.txt that points to it (unless the source has one)
   if !cfg.baseUrl.isEmpty then
-    let base := if cfg.baseUrl.endsWith "/" then cfg.baseUrl else cfg.baseUrl ++ "/"
-    let urls := (sortPages all).foldl (fun acc p => acc ++ s!"  <url><loc>{escape (base ++ p.url)}</loc></url>\n") ""
+    let urls := (sortPages all).foldl (fun acc p => acc ++ s!"  <url><loc>{escape (absUrl cfg p.url)}</loc></url>\n") ""
     writeOut cfg "sitemap.xml" ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" ++
       "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" ++ urls ++ "</urlset>\n")
+    unless assets.contains "robots.txt" do
+      writeOut cfg "robots.txt" s!"User-agent: *\nAllow: /\n\nSitemap: {absUrl cfg "sitemap.xml"}\n"
   return { pages := all, assets := assets.size }
 
 /-! ## Dev server -/
