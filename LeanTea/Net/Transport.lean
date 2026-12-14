@@ -49,6 +49,8 @@ namespace Transport
 def ofTcp (client : Socket.Client) : IO Transport := do
   let closed ← Std.CancellationToken.new
   let sendLimitMs ← IO.mkRef (0 : Nat)
+  -- Set when a send timed out with part of it possibly queued.
+  let broken ← IO.mkRef false
   return {
     recv := fun deadline => do
       if ← closed.isCancelled then return none
@@ -68,16 +70,17 @@ def ofTcp (client : Socket.Client) : IO Transport := do
       catch _ => return none
     send := fun b => do
       if ← closed.isCancelled then throw (IO.userError "send: connection closed")
+      if ← broken.get then throw (IO.userError "send: an earlier send timed out")
       let ms ← sendLimitMs.get
       if ms == 0 then (client.send b).block
       else
-        /- "No progress for `ms`", as SO_SNDTIMEO on a descriptor, not "all
-           of `b` within `ms`": a large answer to a client that reads
-           steadily must not be cut off. So the bytes go in chunks, each
-           with its own limit. The send runs in the background and ends a
+        /- Each 64 KiB must go within `ms` (a floor on the rate, about
+           2 KiB/s at the default 30 s), not all of `b`: a large answer to
+           a client that reads steadily must not be cut off. So the bytes
+           go in chunks, each with its own limit. The send runs in the background and ends a
            token; the select waits for the token or the timer, and drops
            the timer when the send wins. -/
-        let chunk := 256 * 1024
+        let chunk := 64 * 1024
         let mut off := 0
         while off < b.size do
           let piece := b.extract off (off + chunk)
@@ -91,6 +94,9 @@ def ofTcp (client : Socket.Client) : IO Transport := do
             Selectable.one #[.case done.selector (fun _ => pure true),
                              .case timer (fun _ => pure false)]
           unless ← sent.block do
+            -- Part of `b` may be queued: nothing may follow it on this
+            -- stream, or the peer would read a broken message.
+            broken.set true
             throw (IO.userError s!"send: the peer took nothing in for {ms} ms")
           if let some e ← failed.get then throw e
           off := off + chunk

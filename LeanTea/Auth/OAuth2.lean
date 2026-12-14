@@ -191,7 +191,8 @@ def exchangeCode (cfg : Config) (code : String) (st : AuthState)
 /-! ## User info -/
 
 structure UserInfo where
-  /-- Stable provider-issued ID. Falls back to email if missing. -/
+  /-- Stable provider-issued ID (`sub`, or GitHub's numeric `id`); a
+      checked address when neither is there, else empty. -/
   sub     : String
   /-- The user name: GitHub's `login`, OIDC's `preferred_username`,
       else the email. `gate`'s allow-list matches this. -/

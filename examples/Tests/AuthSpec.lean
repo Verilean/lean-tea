@@ -886,6 +886,13 @@ def run : IO LSpec := do
   sessions.drop carol
   let aliveAfter ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
   let guest ← sessionAlive g sessions (withCookie "nothing") none
+  -- No checked address: no X-Forwarded-Email upstream, not even the client's own.
+  let noMail : User := { userOf "carol@example.com" with email := "" }
+  let spoofed : Request := { withCookie carol with
+    headers := #[("host", "127.0.0.1"), ("X-Forwarded-Email", "boss@example.com"),
+                 ("X_Forwarded_Email", "boss@example.com")] }
+  let sentNoMail := upstreamHeaders g (some noMail) spoofed
+  let sentMail := upstreamHeaders g (some (userOf "carol@example.com")) spoofed
   let carol ← sessions.create (userOf "carol@example.com") exp
   -- Apps under path prefixes, one sign-in for all of them.
   let mAlice ← ask "/manager/x" alice
@@ -978,7 +985,8 @@ def run : IO LSpec := do
   let (o8, p8) ← tcpPair 18797
   let (up8, busyEnds) ← tunnelEnds g aSock o8 p8 (do
       for _ in [0:9] do
-        o8.send (frame "tick")
+        -- A tunnel closed too early must fail this check, not end the spec.
+        try o8.send (frame "tick") catch _ => pure ()
         IO.sleep 100) { routes := [], tunnelIdleMs := 300 }
   -- No send timeout, and a client that never takes data in: its `send`
   -- blocks until the connection is closed. When the client stops sending,
@@ -1027,6 +1035,11 @@ def run : IO LSpec := do
       (firstMs < 450 && allMs ≥ 550 && hasSubstr slowText "first\n" && hasSubstr slowText "second\n") slowText,
     it "an open tunnel's session check: true while signed in as that user, false after sign-out"
       (aliveBefore && !otherUser && !aliveAfter && guest),
+    it "no checked address: no X-Forwarded-Email upstream, a spoofed one included"
+      (!sentNoMail.any (fun (k, _) => k.toLower.replace "_" "-" == "x-forwarded-email") &&
+        sentMail.any (·.1 == "X-Forwarded-Email") &&
+        (sentMail.filter (fun (k, _) => k.toLower.replace "_" "-" == "x-forwarded-email")).size == 1)
+      s!"{sentNoMail}",
     it "a WebSocket upgrade becomes a tunnel to the user's upstream"
       (hasSubstr (text (head.getD .empty)) "101 Switching Protocols" && echoed == "alice:hello") echoed,
     it "a cross-origin WebSocket upgrade is 403" (statusOf wsCross == "403") wsCross,

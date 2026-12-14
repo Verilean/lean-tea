@@ -712,7 +712,7 @@ def auditBSpec : IO LSpec := do
   let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent stallPort "127.0.0.1"
     (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
                       else Response.text 200 "ok"))
-    (limits := { sendTimeoutMs := 300, maxConnections := 1 }))
+    (limits := { sendTimeoutMs := 1000, maxConnections := 1 }))
   IO.sleep 300
   let staller ← Transport.connectTcp "127.0.0.1" stallPort
   staller.send "GET /big HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
@@ -722,7 +722,7 @@ def auditBSpec : IO LSpec := do
     t.send "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
     let r ← t.recv ((← IO.monoMsNow) + 3000); t.close
     pure ((String.fromUTF8? (r.getD .empty)).getD "")
-  IO.sleep 1500
+  IO.sleep 2500
   let stallFreed ← do
     let t ← Transport.connectTcp "127.0.0.1" stallPort
     t.send "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
@@ -743,6 +743,7 @@ def auditBSpec : IO LSpec := do
   let checked := info "{\"sub\":\"1\",\"preferred_username\":\"al\",\"email\":\"al@x.test\",\"email_verified\":true}"
   let unchecked := info "{\"sub\":\"2\",\"preferred_username\":\"eve\",\"email\":\"boss@x.test\",\"email_verified\":false}"
   let github := info "{\"id\":3,\"login\":\"octo\",\"email\":\"boss@x.test\"}"
+  let noSub := info "{\"preferred_username\":\"eve\",\"email\":\"boss@x.test\"}"
   return group "Audit 2026-12-14 (limits, Host, e-mail)" [
     it "a Content-Length over the limit is refused before its body" (status tooBig == "413") tooBig,
     it "a connection over the limit gets 503" (status busy == "503") busy,
@@ -759,7 +760,8 @@ def auditBSpec : IO LSpec := do
     it "a checked address is kept" (checked.email == "al@x.test" && checked.login == "al"),
     it "an unchecked address is dropped, the user name stays"
       (unchecked.email == "" && unchecked.login == "eve") s!"{repr unchecked}",
-    it "GitHub's /user address (no flag) is dropped" (github.email == "" && github.login == "octo")
+    it "GitHub's /user address (no flag) is dropped" (github.email == "" && github.login == "octo"),
+    it "an unchecked address does not stand in for a missing sub" (noSub.sub == "" && noSub.email == "")
   ]
 
 def allSpecs : LSpec := group "LeanTEA construction-time security" [

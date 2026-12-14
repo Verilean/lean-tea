@@ -17,7 +17,8 @@ What reaches the upstream:
   `Content-Length` (both set again), and **every** `X-Forwarded-*`,
   `Forwarded` and `X-Real-Ip` the client sent;
 * the client's cookies minus the gate's own (`session`, `session_login`);
-* `X-Forwarded-User` (the login), `X-Forwarded-Email`,
+* `X-Forwarded-User` (the login), `X-Forwarded-Email` (only for an
+  address the provider says it checked; see `UserInfo.email`),
   `X-Forwarded-Preferred-Username` (the login) and `X-Forwarded-Host`,
   set by the proxy.
 
@@ -278,7 +279,8 @@ structure Config where
   tunnelIdleMs  : Nat := 10 * 60 * 1000
   /-- How often an open tunnel checks that the session that opened it is
       still signed in and allowed (sign-out, expiry, removal from the
-      allow list end it). -/
+      allow list end it). 0: never, so signing out leaves open tunnels
+      open. -/
   tunnelCheckMs : Nat := 60 * 1000
   /-- How long either side may leave the relay's data unread before the
       relay gives up on it (0: forever). -/
