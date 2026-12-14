@@ -93,7 +93,7 @@ lean_lib LeanJs where
 lean_lib Examples where
   srcDir := "examples"
   roots := #[
-    `Sheet.App, `Sheet.Store,
+    `Sheet.Formula, `Sheet.Chart, `Sheet.App, `Sheet.Store,
     `Reversi.Game,
     `Breezehollow.Game,
     `Tools.GenSite, `Tools.StaticSite,

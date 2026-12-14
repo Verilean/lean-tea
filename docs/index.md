@@ -42,7 +42,7 @@ ends of the wire, with one mental model: the Elm-style triple
 | Counter (TUI demo) | `lake exe counter` | `examples/Counter/` |
 | Quiz (TUI demo) | `lake exe quiz` | `examples/Quiz/` |
 | Counter (browser demo) | `lake exe counter_web` | `examples/CounterWeb/` |
-| Sheet (functional spreadsheet + MCP) | `lake exe sheet_serve` | `examples/Sheet/` |
+| Sheet (spreadsheet: formulas, charts) | `lake exe sheet_serve` | `examples/Sheet/` |
 | Reversi (server SPA) | `lake exe reversi_serve` | `examples/Reversi/` |
 | Chrome-CDP MCP | `lake exe chrome_cdp_mcp_serve` | `examples/ChromeCdpMcp/` |
 | Playwright Browser MCP | `lake exe browser_mcp_serve` | `examples/BrowserMcp/` |

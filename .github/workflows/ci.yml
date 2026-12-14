@@ -125,7 +125,7 @@ jobs:
           }
           ./.lake/build/bin/sheet_serve --port 8013 --host 127.0.0.1 --data "$d" & pid=$!
           up
-          curl -fsS -X POST -H 'x-model: A1/' --data 'ref=B2&formula=6*7' \
+          curl -fsS -X POST -H 'x-model: A1/' --data 'ref=B2&formula=%3D6*7' \
             'http://127.0.0.1:8013/api/step?msg=set' > /dev/null
           kill "$pid"; wait "$pid" || true
           test "$(stat -c %a "$d/sheet.model")" = 600
@@ -133,7 +133,7 @@ jobs:
           up
           page="$(curl -fsS http://127.0.0.1:8013/)"
           kill "$pid"
-          echo "$page" | grep -q 'class="cell-value">42<'
+          echo "$page" | grep -q 'data-r="B2" class="num">42<'
 
       - name: Auth integration (OAuth2 round-trip, OAuth2.gate, auth_proxy, per-user streaming proxy over Unix sockets, TLS timeout, SAML fixtures, ~168 LSpec assertions)
         run: ./.lake/build/bin/auth_spec

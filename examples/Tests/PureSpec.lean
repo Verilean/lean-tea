@@ -323,7 +323,8 @@ def trimmed (s : String) : String := s.trimAscii.toString
 
 def roundTrips (m : Sheet.Model) : Bool :=
   match Sheet.decodeModel (trimmed (Sheet.encodeModel m)) with
-  | some m' => m'.selected == m.selected && m'.cells == m.cells
+  | some m' => m'.selected == m.selected && m'.cells == m.cells &&
+    m'.extent == m.extent && m'.charts == m.charts
   | none => false
 
 def run : IO LSpec := do
@@ -418,6 +419,148 @@ def run : IO LSpec := do
   ]
 
 end SheetStoreGroup
+
+/-! ## Sheet formulas (`Sheet.Formula`) -/
+
+namespace SheetFormulaGroup
+
+def sheet : List (String × String) := [
+  ("A1", "Month"), ("B1", "Sales"), ("C1", "Cost"),
+  ("A2", "Jan"), ("B2", "120"), ("C2", "80"),
+  ("A3", "Feb"), ("B3", "150"), ("C3", "95.5"),
+  ("A4", "Mar"), ("B4", "90"), ("C4", "70"),
+  ("D1", "=SUM(B2:B4)"), ("D2", "=AVERAGE(B2:C4)"), ("D3", "=B2/0"),
+  ("D4", "=E4"), ("E4", "=D4"), ("D5", "=F5"), ("F5", "=D4+1"),
+  ("D6", "=IF(B2>100, \"big\", 1/0)"), ("D7", "=ROUND(2/3, 3)"),
+  ("D8", "=SUMIF(B2:B4, \">=120\")"), ("D9", "=COUNTIF(A1:A4, \"feb\")"),
+  ("D10", "=NOPE(1)"), ("D11", "=1+"), ("D12", "=\"x\"&B2&\"y\""),
+  ("D13", "=-2^2"), ("D14", "=50%*B2"), ("D15", "=COUNT(A1:C4)"),
+  ("D16", "=0.1+0.2"), ("D17", "=MOD(-7, 3)"), ("D18", "=Z99"),
+  ("D19", "=IFERROR(D3, \"none\")"), ("D20", "=MEDIAN(B2:B4)"), ("D21", "=G1"),
+  ("D22", "'=1+1"), ("D23", "1/3"), ("D24", "=B2>=B3"), ("D25", "=A2=\"JAN\""),
+  ("D26", "=MAX(B2:B4)-MIN(B2:B4)"), ("D27", "=1e20*3"), ("D28", "12%"),
+  ("D29", "=SQRT(-1)"), ("D30", "=LEN(A2)&UPPER(A3)"), ("D31", "=B2+A2"),
+  ("D32", "=AND(B2>100, OR(C2<0, TRUE))"), ("D33", "=SUM(B2:B4"), ("D34", "=PI()*0") ]
+
+def v (ref : String) : String := (Sheet.Formula.valueOf sheet ref).toText
+
+def run : IO LSpec := do
+  let cases : List (String × String × String) := [
+    ("D1", "360", "SUM over a range"),
+    ("D2", "100.9166667", "AVERAGE over two columns"),
+    ("D3", "#DIV/0!", "division by zero"),
+    ("D4", "#CYCLE!", "a two-cell cycle"),
+    ("E4", "#CYCLE!", "the other cell of the cycle"),
+    ("D5", "#CYCLE!", "a cell that depends on a cycle"),
+    ("D6", "big", "IF does not evaluate the branch it does not take"),
+    ("D7", "0.667", "ROUND to three digits"),
+    ("D8", "270", "SUMIF with a >= criterion"),
+    ("D9", "1", "COUNTIF compares text ignoring case"),
+    ("D10", "#NAME?", "an unknown function"),
+    ("D11", "#ERROR!", "a formula that does not parse"),
+    ("D12", "x120y", "& joins text"),
+    ("D13", "4", "unary minus binds tighter than ^"),
+    ("D14", "60", "a postfix %"),
+    ("D15", "6", "COUNT counts number cells only"),
+    ("D16", "0.3", "0.1 + 0.2 shows as 0.3"),
+    ("D17", "2", "MOD takes the sign of the divisor"),
+    ("D18", "#REF!", "a reference past the grid"),
+    ("D19", "none", "IFERROR catches an error"),
+    ("D20", "120", "MEDIAN"),
+    ("D21", "0", "a formula over an empty cell is 0"),
+    ("D22", "=1+1", "a leading ' keeps text as it is"),
+    ("D23", "1/3", "text that is not a number stays text"),
+    ("D24", "FALSE", "comparison"),
+    ("D25", "TRUE", "text equality ignores case"),
+    ("D26", "60", "MAX - MIN"),
+    ("D27", "3E+20", "large numbers use an exponent"),
+    ("D28", "0.12", "a literal percentage"),
+    ("D29", "#NUM!", "SQRT of a negative number"),
+    ("D30", "3FEB", "LEN and UPPER"),
+    ("D31", "#VALUE!", "adding text that is not a number"),
+    ("D32", "TRUE", "AND and OR"),
+    ("D33", "#ERROR!", "a missing )"),
+    ("D34", "0", "PI()") ]
+  let unimplemented := Sheet.Formula.catalogue.filter fun (name, _, _) =>
+    let probe := match name with
+      | "PI" => s!"={name}()"
+      | "IF" | "IFERROR" | "POWER" | "MOD" | "ROUNDUP" | "ROUNDDOWN" | "SUMIF" | "COUNTIF"
+      | "AVERAGEIF" | "LEFT" | "RIGHT" => s!"={name}(1, 1)"
+      | _ => s!"={name}(1)"
+    Sheet.Formula.valueOf [("A1", probe)] "A1" |>.toText == "#NAME?"
+  return group "Sheet formulas" (
+    (cases.map fun (r, want, name) => it s!"{r}: {name}" (v r == want) s!"got {v r}") ++
+    [it "every function in the editor's list is implemented" unimplemented.isEmpty
+      s!"{unimplemented.map (·.1)}",
+     it "numbers print without float noise"
+      ([Sheet.Formula.fmtNum 2.5, Sheet.Formula.fmtNum 1234567.891, Sheet.Formula.fmtNum (-0.000012345),
+        Sheet.Formula.fmtNum 100] == ["2.5", "1234567.891", "-0.000012345", "100"])])
+
+end SheetFormulaGroup
+
+/-! ## Sheet editing, charts and the saved form -/
+
+namespace SheetEditGroup
+
+open Sheet in
+def run : IO LSpec := do
+  let base : Model := { cells := [("A1", "Item"), ("B1", "Qty"), ("A2", "pen"), ("B2", "3"),
+                                  ("A3", "ink"), ("B3", "5")] }
+  let steps (m : Model) (msgs : List String) : Model :=
+    msgs.foldl (fun m s => match decodeMsg s with | some msg => update msg m | none => m) m
+  let typed := steps { } ["set:ref=A1&formula=%3D1%2B1&move=down", "set:ref=A2&formula=x&move=right"]
+  let moved := steps { selected := "B2" } ["move:up", "move:up", "move:left", "grow:down", "grow:right"]
+  let summed := steps base ["select:B4", "autosum"]
+  let summedRange := steps base ["range:B2:B3", "autosum"]
+  let pasted := steps { selected := "C5" } [s!"paste:{LeanTea.Auth.urlEncode "a	b
+1	2
+"}"]
+  let cleared := steps base ["range:A2:B3", "clear"]
+  let charted := steps base ["range:A1:B3", "chart:bar", "select:A1", "chart:pie", "chart-kind:0:line", "chart-del:1"]
+  let data := Chart.dataOf (rangeValues (Formula.evalAll (Std.HashMap.ofList base.cells)) "A1:B3")
+  let svg := (Chart.render .bar data).render
+  let pie := (Chart.render .pie data).render
+  let withAll : Model := { charted with extent := "C9" }
+  let dir := (← IO.currentDir) / ".lake" / "pure-spec-sheet-edit"
+  try IO.FS.removeDirAll dir catch _ => pure ()
+  Sheet.Store.save dir withAll
+  let (loaded, _) ← Sheet.Store.load dir
+  let page := (view charted).render
+  return group "Sheet editing, charts and the saved form" [
+    it "Enter writes the cell and moves down, Tab moves right"
+      (typed.cells == [("A1", "=1+1"), ("A2", "x")] && typed.selected == "B2") s!"{typed.selected}",
+    it "arrows stop at the edge; shift+arrows grow a range"
+      (moved.selected == "A1" && moved.extent == "B2" && moved.rangeName == "A1:B2")
+      s!"{moved.selected} {moved.extent}",
+    it "Σ under a column sums the numbers above"
+      (summed.formulaOf "B4" == "=SUM(B2:B3)") (summed.formulaOf "B4"),
+    it "Σ on a range writes a sum under it"
+      (summedRange.formulaOf "B4" == "=SUM(B2:B3)") (summedRange.formulaOf "B4"),
+    it "paste writes rows from the active cell and selects them"
+      (pasted.cells == [("C5", "a"), ("D5", "b"), ("C6", "1"), ("D6", "2")] && pasted.rangeName == "C5:D6")
+      s!"{pasted.cells} {pasted.rangeName}",
+    it "clear empties the selected range only"
+      (cleared.cells == [("A1", "Item"), ("B1", "Qty")]) s!"{cleared.cells}",
+    it "charts are added for the selection, change kind and are removed"
+      (charted.charts == [{ kind := .line, range := "A1:B3" }]) s!"{repr charted.charts}",
+    it "chart data: text column as labels, text row as series names"
+      (data.labels == ["pen", "ink"] && data.series.map (·.1) == ["Qty"] &&
+       data.series.map (·.2) == [[3, 5]]) s!"{repr data}",
+    it "a bar chart draws one bar per value" ((svg.splitOn "<rect").length - 1 == 2) svg,
+    it "a pie chart labels its slices with percentages"
+      (pie.contains "pen · 37.5%" ∧ pie.contains "ink · 62.5%"),
+    it "a range and charts round-trip through the header and the file"
+      (SheetGroup.roundTrips withAll && (loaded.map encodeModel) == some (encodeModel withAll))
+      (encodeModel withAll),
+    it "a sheet saved before ranges and charts still loads"
+      ((Sheet.Store.parse "leantea-sheet 1\nB2/A1:42\n").map (·.cells) == some [("A1", "42")]),
+    it "the page shows values, not formulas, with numbers marked for right alignment"
+      ((view typed).render.contains "data-r=\"A1\" class=\"num\">2<"),
+    it "the page has no title banner, a formula bar and a chart panel"
+      (!page.contains "<h1" && page.contains "id=\"fx-input\"" && page.contains "class=\"chart-svg\"")
+  ]
+
+end SheetEditGroup
 
 /-! ## Wake (a counter its waiters sleep on) -/
 
@@ -600,9 +743,11 @@ def main : IO Unit := do
   let h ← HardeningGroup.run
   let sh ← SheetGroup.run
   let ss ← SheetStoreGroup.run
+  let sf ← SheetFormulaGroup.run
+  let se ← SheetEditGroup.run
   let pm ← PrometheusGroup.run
   let wk ← WakeGroup.run
   let ma ← McpArgsGroup.run
-  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, pm, wk, ma]
+  let tree := group "LeanTEA pure-Lean subsystems" [t, c, h, sh, ss, sf, se, pm, wk, ma]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8

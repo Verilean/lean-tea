@@ -11,7 +11,8 @@ The framework has *two* ways to produce browser JavaScript:
 
 Both lower through the same renderer (`LeanTea.Js.render`). You can
 mix them in one app. CounterWeb is pure Elm-style (no JS); Sheet
-mixes typed DSL + a `.leanjs` runtime; Reversi ships a single
+renders on the server and adds a small page script for keys and
+dragging; Reversi ships a single
 `.leanjs` file that's the whole client.
 
 Detailed reference: [`LeanJs/README.md`](../LeanJs/README.md).

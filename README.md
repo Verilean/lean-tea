@@ -300,19 +300,32 @@ LLM-generated `Where.eq "email" userInput` is a compile error.
 
 ## Sheet app + MCP server
 
-`examples/Sheet/` is a small functional spreadsheet:
+`examples/Sheet/` is a spreadsheet written in Lean:
 
 ```sh
 lake build sheet_serve
-./.lake/build/bin/sheet_serve --port 8002 --db ../.leantea-state/sheet.sqlite
-open http://127.0.0.1:8002/
+./.lake/build/bin/sheet_serve --port 8003 --data ~/.local/share/sheet
+open http://127.0.0.1:8003/
 ```
 
-- SVG rendering for rect / ellipse / text / sticky / freehand pen
-- Click to select, drag to move, drag corner handles to resize,
-  double-click for in-place text editing (foreignObject editor),
-  separate ✏️ Pen tool, color picker and W / H inputs
-- State lives in SQLite (`cells` table)
+- A 26 × 50 grid with column letters, row numbers, a name box and a
+  formula bar; numbers align right, errors show as `#DIV/0!`,
+  `#VALUE!`, `#NAME?`, `#REF!`, `#CYCLE!`
+- Formulas start with `=`: ranges (`A1:C5`), `+ - * / ^ & %`,
+  comparisons, and functions such as `SUM`, `AVERAGE`, `MIN`, `MAX`,
+  `COUNT`, `IF`, `IFERROR`, `SUMIF`, `COUNTIF`, `ROUND`, `CONCAT`
+  (`Sheet.Formula`, evaluated once per render with memoisation)
+- Arrow keys, typing into a cell, Enter / Tab to commit and move,
+  shift+arrows or dragging for a range, F2 or double-click to edit,
+  clicking cells while writing a formula inserts their references,
+  function suggestions while typing, copy / cut / paste as
+  tab-separated rows
+- `Σ` sums the numbers above or under a range; the status bar shows
+  the sum, average and count of a selected range
+- Bar, line and pie charts of the selected range, drawn as SVG on the
+  server (`Sheet.Chart`)
+- `--data DIR` keeps the sheet, its selection and its charts in
+  `DIR/sheet.model` across restarts
 
 ### MCP (Model Context Protocol) support
 
