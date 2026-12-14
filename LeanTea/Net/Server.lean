@@ -76,10 +76,24 @@ private inductive Recv where
 private def maxHeaderBytes : Nat := 64 * 1024
 private def maxRequestBytes : Nat := 8 * 1024 * 1024
 
+/-- Bounds a server puts on its clients, so that one client (or many
+    from one place) cannot hold every thread, descriptor or byte of
+    memory the server has. -/
+structure Limits where
+  /-- Connections served at once. One more is answered `503` and closed. -/
+  maxConnections : Nat := 1024
+  /-- A send the client does not take in within this many ms ends the
+      connection (a client that stops reading a response). 0: no limit. -/
+  sendTimeoutMs : Nat := 30000
+  /-- Largest request, head and body, read before the handler runs; a
+      larger `Content-Length` is answered `413` before its body is read. -/
+  maxRequestBytes : Nat := maxRequestBytes
+  deriving Inhabited
+
 /-- Read until `acc` holds one whole request. The deadline is absolute:
     a client that trickles bytes cannot hold the connection past it. -/
 private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (deadline : Nat)
-    : IO Recv := do
+    (maxRequest : Nat := maxRequestBytes) : IO Recv := do
   match splitHeaders acc with
   | some (headersStr, bodySoFar) =>
     let headBytes := headersStr.toUTF8
@@ -87,7 +101,7 @@ private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (dea
     match requestBodyLength headersStr with
     | .error status => return .refuse status
     | .ok cl =>
-    if headBytes.size + 4 + cl > maxRequestBytes then return .refuse 413
+    if headBytes.size + 4 + cl > maxRequest then return .refuse 413
     if bodySoFar.size ≥ cl then
       -- We have this request. Split: headers + first `cl` body bytes → reqBytes;
       -- the rest → leftover for the next iteration.
@@ -95,14 +109,14 @@ private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (dea
       return .request { reqBytes := acc.extract 0 reqEnd, leftover := acc.extract reqEnd acc.size }
     else
       match ← client.recv deadline with
-      | some b => recvUntilRequest client (acc ++ b) deadline
+      | some b => recvUntilRequest client (acc ++ b) deadline maxRequest
       | none   => return .closed  -- EOF or deadline mid-request → give up
   | none =>
     -- Bound the header wait so a client that never sends "\r\n\r\n"
     -- can't grow `acc` without limit (slowloris).
     if acc.size > maxHeaderBytes then return .refuse 431
     match ← client.recv deadline with
-    | some b => recvUntilRequest client (acc ++ b) deadline
+    | some b => recvUntilRequest client (acc ++ b) deadline maxRequest
     | none   => return .closed
 
 /-- HTTP/1.1 default is keep-alive; HTTP/1.0 default is close; a
@@ -143,10 +157,10 @@ def Takeover.none : Takeover := fun _ => pure Option.none
 
 private partial def handleConnLoop (handler : Handler) (ws : WebSocketServer.Router)
     (takeover : Takeover) (client : Transport) (leftover : ByteArray) (requestTimeoutMs : Nat)
-    : IO Unit := do
+    (limits : Limits := {}) : IO Unit := do
   -- 0 means the default, as in `ReactorServer` (not "close at once").
   let deadline := (← IO.monoMsNow) + (if requestTimeoutMs == 0 then 30000 else requestTimeoutMs)
-  match ← recvUntilRequest client leftover deadline with
+  match ← recvUntilRequest client leftover deadline limits.maxRequestBytes with
   | .closed => pure ()
   | .refuse status =>
     client.send (annotateConnection (Response.framingError status) true).toBytes
@@ -188,18 +202,36 @@ private partial def handleConnLoop (handler : Handler) (ws : WebSocketServer.Rou
     let resp := annotateConnection resp close
     client.send resp.toBytes
     unless close do
-      handleConnLoop handler ws takeover client next requestTimeoutMs
+      handleConnLoop handler ws takeover client next requestTimeoutMs limits
 
 private def handleConn (handler : Handler) (ws : WebSocketServer.Router) (takeover : Takeover)
-    (client : Transport) (requestTimeoutMs : Nat) : IO Unit := do
+    (client : Transport) (requestTimeoutMs : Nat) (limits : Limits := {}) : IO Unit := do
   try
-    handleConnLoop handler ws takeover client .empty requestTimeoutMs
+    client.setSendTimeout limits.sendTimeoutMs
+    handleConnLoop handler ws takeover client .empty requestTimeoutMs limits
   catch e =>
     IO.eprintln s!"conn error: {e}"
   finally
     client.close
 
 /-! ## Accept loops -/
+
+/-- Serve `conn` on a task from `spawn`, counting it in `active`; when
+    `limits.maxConnections` are being served already, answer `503` and
+    close it instead. The answer fits a socket buffer, so sending it
+    does not hold the accept loop. -/
+private def admit (active : IO.Ref Nat) (limits : Limits) (conn : Transport)
+    (spawn : IO Unit → IO Unit) (serve : IO Unit) : IO Unit := do
+  let n ← active.modifyGet fun n => (n, n + 1)
+  if n ≥ limits.maxConnections then
+    active.modify (· - 1)
+    try
+      conn.setSendTimeout 1000
+      conn.send (annotateConnection { status := 503, body := "server busy\n".toUTF8 } true).toBytes
+    catch _ => pure ()
+    conn.close
+  else
+    spawn (try serve finally active.modify (· - 1))
 
 /-- The next connection, or `none` after logging an accept error (out of
     descriptors and the like) and waiting a little: one failed accept
@@ -214,10 +246,11 @@ def acceptOrWait (server : Socket.Server) : IO (Option Socket.Client) := do
 
 partial def serveLoop (server : Socket.Server) (handler : Handler)
     (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) : IO Unit := do
   if let some client ← acceptOrWait server then
-    handleConn handler ws takeover (← Transport.ofTcp client) requestTimeoutMs
-  serveLoop server handler ws requestTimeoutMs takeover
+    handleConn handler ws takeover (← Transport.ofTcp client) requestTimeoutMs limits
+  serveLoop server handler ws requestTimeoutMs takeover limits
 
 /-- Concurrent variant: each accepted connection is handled in its
     own `IO.asTask` so a long-running handler doesn't stall the rest
@@ -228,11 +261,16 @@ partial def serveLoop (server : Socket.Server) (handler : Handler)
     no task-spawn overhead. See `docs/BENCHMARKS.md` for numbers. -/
 partial def serveLoopConcurrent (server : Socket.Server) (handler : Handler)
     (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) (active : Option (IO.Ref Nat) := none) : IO Unit := do
+  let active ← match active with
+    | some a => pure a
+    | none => IO.mkRef 0
   if let some client ← acceptOrWait server then
     let conn ← Transport.ofTcp client
-    let _ ← IO.asTask (handleConn handler ws takeover conn requestTimeoutMs)
-  serveLoopConcurrent server handler ws requestTimeoutMs takeover
+    admit active limits conn (fun t => discard (IO.asTask t))
+      (handleConn handler ws takeover conn requestTimeoutMs limits)
+  serveLoopConcurrent server handler ws requestTimeoutMs takeover limits (some active)
 
 /-- A dotted IPv4 address (four decimal octets, each 0–255), or
     `localhost` as 127.0.0.1. `none` for anything else — the caller must
@@ -267,7 +305,8 @@ def parseIPv4 (s : String) : IPv4Addr :=
     event that has to be resolved via another HTTP request. -/
 def serveConcurrent (port : UInt16 := 8001) (host : String := "0.0.0.0")
     (handler : Handler) (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) : IO Unit := do
   let server ← Socket.Server.mk
   let addr : SocketAddress := .v4 {
     addr := (← listenAddress host),
@@ -279,7 +318,7 @@ def serveConcurrent (port : UInt16 := 8001) (host : String := "0.0.0.0")
   try server.noDelay catch _ => pure ()
   server.listen 128
   IO.eprintln s!"serving (concurrent, keep-alive) on http://{host}:{port}/"
-  serveLoopConcurrent server handler ws requestTimeoutMs takeover
+  serveLoopConcurrent server handler ws requestTimeoutMs takeover limits
 
 /-- Sequential accept loop. A WebSocket session (`ws`) holds the loop for
     its whole lifetime, so servers with WebSockets want `serveConcurrent`.
@@ -287,13 +326,13 @@ def serveConcurrent (port : UInt16 := 8001) (host : String := "0.0.0.0")
     `requestTimeoutMs` (0 = the default 30 s) bounds how long one request
     may take to arrive, counted from when the server starts waiting for
     it (so it also closes idle keep-alive connections). Trickling bytes
-    does not extend it. It does not bound sending the response: on this
-    loop a client that stops reading a large response, like one that
-    stalls its request for up to the timeout, holds every other client.
-    `serveConcurrent` does not have that problem. -/
+    does not extend it. `limits.sendTimeoutMs` bounds sending the
+    response. On this loop one client still holds every other one for as
+    long as those allow; `serveConcurrent` does not have that problem. -/
 def serve (port : UInt16 := 8001) (host : String := "0.0.0.0")
     (handler : Handler) (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) : IO Unit := do
   let server ← Socket.Server.mk
   let addr : SocketAddress := .v4 {
     addr := (← listenAddress host),
@@ -303,17 +342,19 @@ def serve (port : UInt16 := 8001) (host : String := "0.0.0.0")
   try server.noDelay catch _ => pure ()
   server.listen 128
   IO.eprintln s!"serving (keep-alive) on http://{host}:{port}/"
-  serveLoop server handler ws requestTimeoutMs takeover
+  serveLoop server handler ws requestTimeoutMs takeover limits
 
 /-- Accept on a listening descriptor forever, each connection on its own
     dedicated thread. -/
 private partial def serveFd (listener : UInt32) (handler : Handler) (ws : WebSocketServer.Router)
-    (requestTimeoutMs : Nat) (takeover : Takeover) : IO Unit := do
+    (requestTimeoutMs : Nat) (takeover : Takeover) (limits : Limits) : IO Unit := do
+  let active ← IO.mkRef 0
   let rec loop : IO Unit := do
     match ← (Sock.accept listener).toBaseIO with
     | .ok fd =>
       let conn ← Transport.ofFd fd
-      let _ ← IO.asTask (prio := .dedicated) (handleConn handler ws takeover conn requestTimeoutMs)
+      admit active limits conn (fun t => discard (IO.asTask (prio := .dedicated) t))
+        (handleConn handler ws takeover conn requestTimeoutMs limits)
     | .error e =>
       -- Out of descriptors and the like: wait a little rather than spin.
       IO.eprintln s!"accept: {e}"
@@ -335,10 +376,11 @@ private partial def serveFd (listener : UInt32) (handler : Handler) (ws : WebSoc
     may take to arrive, as on the TCP servers. -/
 def serveUnix (path : String) (mode : UInt32 := 0o660)
     (handler : Handler) (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) : IO Unit := do
   let listener ← Sock.listenUnix path mode
   IO.eprintln s!"serving (concurrent, keep-alive) on unix:{path}"
-  serveFd listener handler ws requestTimeoutMs takeover
+  serveFd listener handler ws requestTimeoutMs takeover limits
 
 /-- `serveConcurrent` with plain TCP descriptors and one dedicated thread
     per connection instead of libuv. Closing a connection then also ends a
@@ -347,10 +389,11 @@ def serveUnix (path : String) (mode : UInt32 := 0o660)
     `localhost`. -/
 def serveThreads (port : UInt16 := 8001) (host : String := "127.0.0.1")
     (handler : Handler) (ws : WebSocketServer.Router := WebSocketServer.Router.none)
-    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
+    (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none)
+    (limits : Limits := {}) : IO Unit := do
   let _ ← listenAddress host  -- refuses anything but an IPv4 address
   let listener ← Sock.listenTcp (if host == "localhost" then "127.0.0.1" else host) port
   IO.eprintln s!"serving (threads, keep-alive) on http://{host}:{port}/"
-  serveFd listener handler ws requestTimeoutMs takeover
+  serveFd listener handler ws requestTimeoutMs takeover limits
 
 end LeanTea.Net.Server

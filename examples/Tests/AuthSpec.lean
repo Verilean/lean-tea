@@ -830,9 +830,10 @@ def upgradeRequest : Request := {
     and how long the relay took to end after `act` (at most 3 s). -/
 def tunnelEnds (g : GateConfig) (aSock : System.FilePath) (ours srv : Transport)
     (act : IO Unit) (cfg : LeanTea.Auth.Proxy.Config := { routes := [] }) (req := upgradeRequest)
-    (expect := "101") : IO (Bool × Nat) := do
+    (expect := "101") (alive : IO Bool := pure true) : IO (Bool × Nat) := do
   let r ← IO.asTask (prio := .dedicated)
-    (relay cfg g (some (userOf "alice@example.com")) (.unix aSock.toString) req srv .empty)
+    (relay cfg g (some (userOf "alice@example.com")) (.unix aSock.toString) req srv .empty
+      (alive := alive))
   let head ← ours.recv ((← IO.monoMsNow) + 3000)
   let ok := (String.fromUTF8? (head.getD .empty)).any (fun h => (h.splitOn s!" {expect} ").length > 1)
   act
@@ -955,6 +956,13 @@ def run : IO LSpec := do
   let floodReq : Request := { method := "GET", path := "/flood", query := "", body := .empty,
                               headers := #[("host", "127.0.0.1")], version := "HTTP/1.1" }
   let (up5, stalledStream) ← tunnelEnds g aSock o5 p5 (pure ()) quick floodReq "200"
+  -- A tunnel nobody uses ends after the idle time; one whose session is
+  -- gone (signed out, expired, taken off the list) ends at the next check.
+  let (o6, p6) ← tcpPair 18788
+  let (up6, idleEnds) ← tunnelEnds g aSock o6 p6 (pure ()) { routes := [], tunnelIdleMs := 300 }
+  let (o7, p7) ← tcpPair 18789
+  let (up7, goneEnds) ← tunnelEnds g aSock o7 p7 (pure ()) { routes := [], tunnelCheckMs := 200 }
+    (alive := pure false)
   -- No send timeout, and a client that never takes data in: its `send`
   -- blocks until the connection is closed. When the client stops sending,
   -- only the end of that direction can free the other.
@@ -1031,6 +1039,10 @@ def run : IO LSpec := do
     it s!"a libuv close does not wait for a blocked send ({uvCloseMs} ms)" (uvBlocked && uvCloseMs < 300),
     it s!"a tunnel to a client that reads nothing ends after the send timeout ({stalledTunnel} ms)"
       (up4 && stalledTunnel < 2500),
+    it s!"a tunnel on which nothing moves ends after the idle time ({idleEnds} ms)"
+      (up6 && idleEnds < 2000),
+    it s!"a tunnel whose session is gone ends at the next check ({goneEnds} ms)"
+      (up7 && goneEnds < 2000),
     it s!"a streamed response to a client that reads nothing ends too ({stalledStream} ms)"
       (up5 && stalledStream < 2500),
     it s!"with no send timeout, a client that stops sending ends the tunnel though it reads nothing ({halfClosed} ms)"

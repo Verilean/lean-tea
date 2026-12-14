@@ -31,7 +31,8 @@ structure Transport where
   /-- The user id of the peer, on a Unix socket. -/
   peerUid  : Option Nat := none
   /-- Make a `send` the peer does not take in for this many ms fail
-      (0: no limit). Only descriptors support it; libuv sockets ignore it. -/
+      (0: no limit). On a libuv socket the send that timed out keeps its
+      buffer until the socket goes, but the caller is free to close. -/
   setSendTimeout : Nat → IO Unit := fun _ => pure ()
 
 namespace Transport
@@ -47,6 +48,7 @@ namespace Transport
     Use `ofFd` where that matters. -/
 def ofTcp (client : Socket.Client) : IO Transport := do
   let closed ← Std.CancellationToken.new
+  let sendLimitMs ← IO.mkRef (0 : Nat)
   return {
     recv := fun deadline => do
       if ← closed.isCancelled then return none
@@ -66,7 +68,13 @@ def ofTcp (client : Socket.Client) : IO Transport := do
       catch _ => return none
     send := fun b => do
       if ← closed.isCancelled then throw (IO.userError "send: connection closed")
-      (client.send b).block
+      let ms ← sendLimitMs.get
+      if ms == 0 then (client.send b).block
+      else
+        let sent ← (Async.race (do client.send b; pure true)
+          (do Std.Async.sleep (Std.Time.Millisecond.Offset.ofNat ms); pure false)).block
+        unless sent do throw (IO.userError s!"send: the peer took nothing in for {ms} ms")
+    setSendTimeout := fun ms => sendLimitMs.set ms
     shutdownWrite := try (client.shutdown).block catch _ => pure ()
     close := do
       if ← closed.isCancelled then return

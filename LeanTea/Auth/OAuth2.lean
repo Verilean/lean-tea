@@ -196,11 +196,43 @@ structure UserInfo where
   /-- The user name: GitHub's `login`, OIDC's `preferred_username`,
       else the email. `gate`'s allow-list matches this. -/
   login   : String := ""
+  /-- The address, only when the provider says it checked it (OIDC
+      `email_verified`); empty otherwise. The gate passes it on as
+      `X-Forwarded-Email`, and an app may key accounts on it, so an
+      address anyone could type into their profile must not get there.
+      GitHub's `/user` has no such flag, so its address is not used.
+      The unchecked value stays in `raw`. -/
   email   : String
   name    : String
   picture : String
   raw     : String := ""
   deriving Inhabited, Repr
+
+/-- A provider's userinfo JSON as a `UserInfo`; `raw` is the body it came from. -/
+def userInfoOfJson (j : Json) (raw : String := "") : UserInfo :=
+  let email := jStr j "email"
+  let sub :=
+    let s := jStr j "sub"
+    if !s.isEmpty then s
+    else
+      -- GitHub uses `id` (numeric) instead of `sub`.
+      let i := jNat j "id"
+      if i > 0 then toString i else email
+  -- GitHub's `name` field is `name`; picture is `avatar_url`.
+  let picture :=
+    let p := jStr j "picture"
+    if !p.isEmpty then p else jStr j "avatar_url"
+  -- The address counts only when the provider says it checked it (OIDC
+  -- `email_verified`): otherwise anyone could sign up with someone
+  -- else's address and be let in under it, or be passed on as its owner.
+  let verified := match j.getObjVal? "email_verified" with
+    | .ok (.bool b) => b
+    | .ok (.str s) => s == "true"
+    | _ => false
+  let login :=
+    [jStr j "login", jStr j "preferred_username", if verified then email else ""].find?
+      (!·.isEmpty) |>.getD ""
+  { sub, login, email := if verified then email else "", name := jStr j "name", picture, raw }
 
 /-- Hit the provider's userinfo endpoint with the access token. -/
 def fetchUserInfo (cfg : Config) (accessToken : String)
@@ -213,30 +245,7 @@ def fetchUserInfo (cfg : Config) (accessToken : String)
     return .error s!"{cfg.provider.name} userinfo: HTTP {resp.status}: {resp.body}"
   match Json.parse resp.body with
   | .error e => return .error s!"userinfo JSON parse: {e}"
-  | .ok j    =>
-    let email := jStr j "email"
-    let sub :=
-      let s := jStr j "sub"
-      if !s.isEmpty then s
-      else
-        -- GitHub uses `id` (numeric) instead of `sub`.
-        let i := jNat j "id"
-        if i > 0 then toString i else email
-    -- GitHub's `name` field is `name`; picture is `avatar_url`.
-    let picture :=
-      let p := jStr j "picture"
-      if !p.isEmpty then p else jStr j "avatar_url"
-    -- The address stands in for a user name only when the provider says
-    -- it checked it (OIDC `email_verified`): otherwise anyone could sign
-    -- up with someone else's address and be let in under it.
-    let verified := match j.getObjVal? "email_verified" with
-      | .ok (.bool b) => b
-      | .ok (.str s) => s == "true"
-      | _ => false
-    let login :=
-      [jStr j "login", jStr j "preferred_username", if verified then email else ""].find?
-        (!·.isEmpty) |>.getD ""
-    return .ok { sub, login, email, name := jStr j "name", picture, raw := resp.body }
+  | .ok j    => return .ok (userInfoOfJson j resp.body)
 
 /-! ## Gate: sign-in in front of a `Handler`
 

@@ -271,6 +271,13 @@ structure Config where
   origins       : List String := []
   /-- How long the upstream may take to send its response head. -/
   headTimeoutMs : Nat := 30000
+  /-- A tunnel (a WebSocket after `101`) on which neither side has sent
+      anything for this many ms is closed (0: never). -/
+  tunnelIdleMs  : Nat := 10 * 60 * 1000
+  /-- How often an open tunnel checks that the session that opened it is
+      still signed in and allowed (sign-out, expiry, removal from the
+      allow list end it). -/
+  tunnelCheckMs : Nat := 60 * 1000
   /-- How long either side may leave the relay's data unread before the
       relay gives up on it (0: forever). -/
   sendTimeoutMs : Nat := 60000
@@ -331,6 +338,32 @@ private partial def finalHead (up client : LeanTea.Net.Transport) (upgrade : Boo
   | some next => finalHead up client upgrade deadline next
   | none => return none
 
+/-- One direction of a tunnel: copy from `src` to `dst` until `src` ends
+    or `dst` goes away. `lastSeen` (monotonic ms) is shared by both
+    directions, so the tunnel ends once neither has carried a byte for
+    `idleMs` (0: never); every `checkMs` it also asks `alive` whether the
+    session that opened it still holds. -/
+private partial def tunnelPump (src dst : LeanTea.Net.Transport) (lastSeen : IO.Ref Nat)
+    (idleMs checkMs : Nat) (alive : IO Bool) (nextCheck : Nat) : IO Unit := do
+  let now ← IO.monoMsNow
+  let last ← lastSeen.get
+  if idleMs != 0 && now ≥ last + idleMs then return
+  let mut nextCheck := nextCheck
+  if now ≥ nextCheck then
+    unless ← alive do return
+    nextCheck := now + checkMs
+  let deadline := if idleMs == 0 then nextCheck else min (last + idleMs) nextCheck
+  match ← src.recv deadline with
+  | some b =>
+    lastSeen.set (← IO.monoMsNow)
+    let ok ← try dst.send b; pure true catch _ => pure false
+    if ok then tunnelPump src dst lastSeen idleMs checkMs alive nextCheck
+  | none =>
+    -- The deadline (go round: the other direction may have moved
+    -- `lastSeen`, or it is time to check), or the end of `src`.
+    if (← IO.monoMsNow) ≥ deadline then
+      tunnelPump src dst lastSeen idleMs checkMs alive nextCheck
+
 /-- Copy from `src` to `dst` until `src` ends (or `limit` bytes, when
     given). Stops quietly when `dst` goes away. -/
 private partial def pump (src dst : LeanTea.Net.Transport) (limit : Option Nat) : IO Unit := do
@@ -353,7 +386,7 @@ private def answer (client : LeanTea.Net.Transport) (r : Response) : IO Unit :=
     until either side closes. -/
 def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target) (req : Request)
     (client : LeanTea.Net.Transport) (leftover : ByteArray) (strip : Option String := none)
-    : IO Unit := do
+    (alive : IO Bool := pure true) : IO Unit := do
   if req.body.size > cfg.maxBody then
     return ← answer client (Response.text 413 s!"request body over {cfg.maxBody} bytes\n")
   let upgrade := LeanTea.Net.WebSocketServer.isUpgrade req
@@ -401,11 +434,13 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
       -- send the other side left unread past the timeout) closes both
       -- connections, which wakes the other direction whether it waits
       -- to receive or to send.
+      let lastSeen ← IO.mkRef (← IO.monoMsNow)
+      let firstCheck := (← IO.monoMsNow) + cfg.tunnelCheckMs
       let back ← IO.asTask (prio := .dedicated) do
-        pump client up none
+        tunnelPump client up lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
         up.close
         client.close
-      pump up client none
+      tunnelPump up client lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
       up.close
       client.close
       let _ ← IO.wait back
@@ -457,7 +492,11 @@ def takeover (cfg : Config) (g : GateConfig) (sessions : Sessions)
     if (LeanTea.Net.WebSocketServer.isUpgrade req || unsafeMethod req.method) && !originOk cfg g req then
       return respond (Response.text 403 "cross-origin request refused\n")
     let strip := if r.strip && normPrefix r.pathPrefix != "/" then some r.pathPrefix else none
-    return some fun c leftover => relay cfg g user r.target req c leftover strip
+    -- A tunnel lives on only while the session that opened it does.
+    let alive : IO Bool := match user with
+      | some u => return (← LeanTea.Auth.OAuth2.currentUser g sessions req).any (·.login == u.login)
+      | none => pure true
+    return some fun c leftover => relay cfg g user r.target req c leftover strip alive
   | none, .error ans => return respond ans  -- signing in may open a route
   | none, .ok _ => return respond (Response.text 403 "not allowed here\n")
 

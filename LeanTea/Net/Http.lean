@@ -379,4 +379,32 @@ def Response.toBytes (r : Response) : ByteArray := Id.run do
 
 abbrev Handler := Request → IO Response
 
+/-- The names a server listening on loopback is reached under. -/
+def loopbackHosts : List String := ["localhost", "127.0.0.1", "[::1]"]
+
+/-- The host of a `Host` header, lower-cased and without its port:
+    `Example.com:80` is `example.com`, `[::1]:8080` is `[::1]`. -/
+def hostName (h : String) : String :=
+  let h := h.trimAscii.toString.toLower
+  if h.startsWith "[" then
+    match h.splitOn "]" with
+    | v :: _ => v ++ "]"
+    | [] => h
+  else (h.splitOn ":").headD h
+
+/-- `handler`, for requests whose `Host` names one of `hosts` (compared
+    as `hostName`); anything else gets `421 Misdirected Request`.
+
+    Against DNS rebinding: a server with no sign-in that relies on
+    listening on loopback is still reachable from a web page whose own
+    name is made to resolve to 127.0.0.1, and that page's requests carry
+    its name in `Host`. -/
+def allowHosts (hosts : List String) (handler : Handler) : Handler := fun req =>
+  let allowed := hosts.map hostName
+  match req.header? "host" with
+  | some h =>
+    if allowed.contains (hostName h) then handler req
+    else pure { status := 421, body := s!"unknown host {hostName h}\n".toUTF8 }
+  | none => pure { status := 421, body := "no Host header\n".toUTF8 }
+
 end LeanTea.Net.Http

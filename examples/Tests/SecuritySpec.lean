@@ -647,6 +647,63 @@ def audit20261214Spec : IO LSpec := do
     ]
   ]
 
+/-! ## Limits, Host names and checked e-mail (audit 2026-12-14, D1–D3) -/
+
+open LeanTea.Net LeanTea.Net.Http in
+def auditBSpec : IO LSpec := do
+  /- D1: one connection at a time, 400 ms to take a send in, 2000 bytes
+     a request. -/
+  let port : UInt16 := 18796
+  let big := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 120)
+  let handler : Handler := fun req =>
+    pure (if req.path == "/big" then { status := 200, body := big } else Response.text 200 "ok")
+  let _ ← IO.asTask (prio := .dedicated) (Server.serveThreads port "127.0.0.1" handler
+    (limits := { maxConnections := 1, sendTimeoutMs := 400, maxRequestBytes := 2000 }))
+  IO.sleep 300
+  let ask (raw : String) : IO String := do
+    let t ← Transport.connectTcp "127.0.0.1" port
+    t.send raw.toUTF8
+    let r ← t.recv ((← IO.monoMsNow) + 3000)
+    t.close
+    pure ((String.fromUTF8? (r.getD .empty)).getD "")
+  let status (head : String) : String := ((head.splitOn " ").getD 1 "")
+  let tooBig ← ask "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5000\r\n\r\n"
+  IO.sleep 100
+  -- `a` takes the only place and reads none of its 32 MiB answer.
+  let a ← Transport.connectTcp "127.0.0.1" port
+  a.send "GET /big HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
+  IO.sleep 200
+  let busy ← ask "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+  IO.sleep 1500
+  let freed ← ask "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+  a.close
+  /- D3: a Host the server was not told about gets 421. -/
+  let req (host : Option String) : Request :=
+    { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
+      headers := match host with | some h => #[("host", h)] | none => #[] }
+  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text 200 "dav"))
+  let st (h : Option String) : IO Nat := return (← dav (req h)).status
+  let hosts ← [some "127.0.0.1:8021", some "LOCALHOST", some "[::1]:80", some "evil.test:8021",
+               some "127.0.0.1.evil.test", none].mapM st
+  /- D2: an address the provider did not say it checked is not passed on. -/
+  let info (j : String) : LeanTea.Auth.OAuth2.UserInfo :=
+    LeanTea.Auth.OAuth2.userInfoOfJson ((Lean.Json.parse j).toOption.getD .null)
+  let checked := info "{\"sub\":\"1\",\"preferred_username\":\"al\",\"email\":\"al@x.test\",\"email_verified\":true}"
+  let unchecked := info "{\"sub\":\"2\",\"preferred_username\":\"eve\",\"email\":\"boss@x.test\",\"email_verified\":false}"
+  let github := info "{\"id\":3,\"login\":\"octo\",\"email\":\"boss@x.test\"}"
+  return group "Audit 2026-12-14 (limits, Host, e-mail)" [
+    it "a Content-Length over the limit is refused before its body" (status tooBig == "413") tooBig,
+    it "a connection over the limit gets 503" (status busy == "503") busy,
+    it "a client that reads nothing frees its place after the send timeout" (status freed == "200") freed,
+    it "loopback names pass, others and a missing Host get 421"
+      (hosts == [200, 200, 200, 421, 421, 421]) s!"{hosts}",
+    it "hostName drops the port and case" (hostName "Example.COM:80" == "example.com" && hostName "[::1]:8080" == "[::1]"),
+    it "a checked address is kept" (checked.email == "al@x.test" && checked.login == "al"),
+    it "an unchecked address is dropped, the user name stays"
+      (unchecked.email == "" && unchecked.login == "eve") s!"{repr unchecked}",
+    it "GitHub's /user address (no flag) is dropped" (github.email == "" && github.login == "octo")
+  ]
+
 def allSpecs : LSpec := group "LeanTEA construction-time security" [
   safeHtmlSpec,
   safePathSpec,
@@ -664,6 +721,7 @@ def main : IO Unit := do
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
   let au ← audit20261214Spec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au])
+  let ab ← auditBSpec
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8
