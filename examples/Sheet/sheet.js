@@ -7,9 +7,22 @@
 'use strict'
 let queue = Promise.resolve()
 // Messages go one at a time, in order; `reveal` scrolls the active cell
-// into view once this message's page is in.
+// into view once this message's page is in. While any is on its way the
+// page shows an older sheet, so keys typed meanwhile wait in `held` and
+// are replayed, in order, on the page that comes back.
+let pending = 0
+const held = []
 function send(msg, reveal){
-  queue = queue.then(() => window.leanTeaStep(msg)).then(() => { if (reveal) revealCell(activeTd()) })
+  pending++
+  queue = queue.then(() => window.leanTeaStep(msg))
+    .then(() => { if (reveal) revealCell(activeTd()) })
+    .finally(() => { pending--; if (pending === 0) replay() })
+}
+function busy(){ return pending > 0 || held.length > 0 }
+// For browser tests: true once every message sent has its page in.
+window.sheetIdle = () => !busy()
+function replay(){
+  while (held.length && pending === 0) applyKey(held.shift())
 }
 
 const $ = id => document.getElementById(id)
@@ -216,6 +229,35 @@ function insertFunction(name){
 
 // ── Keyboard ──
 const DIRS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
+const GRID_KEYS = ['Enter', 'Tab', 'F2', 'Delete', 'Backspace', 'Escape']
+
+// A key on the grid, with no editor open.
+function gridKey(k){
+  if (DIRS[k.key]) { send((k.shift ? 'grow:' : 'move:') + DIRS[k.key], true); return }
+  if (k.key === 'Enter') { send('move:' + (k.shift ? 'up' : 'down'), true); return }
+  if (k.key === 'Tab') { send('move:' + (k.shift ? 'left' : 'right'), true); return }
+  if (k.key === 'F2') { startEdit(null); return }
+  if (k.key === 'Delete' || k.key === 'Backspace') { send('clear'); return }
+  if (k.key === 'Escape') { hideMenu(); return }
+  if (k.key === '__bar') { const fx = fxInput(); if (fx) fx.focus(); return }
+  if (k.key.length === 1) startEdit(k.key)
+}
+
+// A held key, replayed: into the open editor, or onto the grid.
+function applyKey(k){
+  if (!editing) { gridKey(k); return }
+  const i = editing.input
+  if (k.key.length === 1) {
+    i.setRangeText(k.key, i.selectionStart, i.selectionEnd, 'end')
+    editing.pick = null; syncFromEditor(); suggest()
+  } else if (k.key === 'Backspace') {
+    const at = i.selectionStart
+    if (at > 0) { i.setRangeText('', at - 1, at, 'end'); syncFromEditor(); suggest() }
+  } else if (k.key === 'Enter') commit(k.shift ? 'up' : 'down')
+  else if (k.key === 'Tab') commit(k.shift ? 'left' : 'right')
+  else if (k.key === 'Escape') cancel()
+  else if (DIRS[k.key] && editing.inCell && !i.value.startsWith('=')) commit(DIRS[k.key])
+}
 
 document.addEventListener('keydown', e => {
   if (editing && e.target === editing.input) {
@@ -237,13 +279,11 @@ document.addEventListener('keydown', e => {
   const t = e.target
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
   if (e.ctrlKey || e.metaKey || e.altKey) return
-  if (DIRS[e.key]) { e.preventDefault(); send((e.shiftKey ? 'grow:' : 'move:') + DIRS[e.key], true); return }
-  if (e.key === 'Enter') { e.preventDefault(); send('move:' + (e.shiftKey ? 'up' : 'down'), true); return }
-  if (e.key === 'Tab') { e.preventDefault(); send('move:' + (e.shiftKey ? 'left' : 'right'), true); return }
-  if (e.key === 'F2') { e.preventDefault(); startEdit(null); return }
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); send('clear'); return }
-  if (e.key === 'Escape') { hideMenu(); return }
-  if (e.key.length === 1) { e.preventDefault(); startEdit(e.key) }
+  if (!DIRS[e.key] && !GRID_KEYS.includes(e.key) && e.key.length !== 1) return
+  if (e.key !== 'Escape') e.preventDefault()
+  const k = { key: e.key, shift: e.shiftKey }
+  if (busy()) held.push(k)
+  else gridKey(k)
 }, true)
 
 document.addEventListener('input', e => {
@@ -261,6 +301,22 @@ document.addEventListener('focusout', e => {
     if (editing && document.activeElement !== editing.input) commit(null)
   }, 0)
 })
+
+// ── Buttons ──
+// The runtime would send a data-msg click or a form submit itself; take
+// them here first so they queue behind edits and moves already sent.
+document.addEventListener('click', e => {
+  const a = e.target.closest('#app [data-msg]')
+  if (!a || a.tagName === 'FORM') return
+  e.preventDefault(); e.stopPropagation()
+  if (editing) commit(null)
+  send(a.dataset.msg)
+}, true)
+document.addEventListener('submit', e => {
+  if (!e.target.closest('#app form[data-msg]')) return
+  e.preventDefault(); e.stopPropagation()
+  if (editing) commit(null)
+}, true)
 
 // ── Mouse ──
 let drag = null          // { anchor, end } while selecting a range
@@ -292,6 +348,9 @@ document.addEventListener('mousedown', e => {
     return
   }
   if (menuOpen() && !e.target.closest('#fn-menu')) hideMenu()
+  if (e.target.id === 'fx-input' && !editing && busy()) {
+    e.preventDefault(); held.push({ key: '__bar', shift: false }); return
+  }
   const td = e.target.closest('.grid td[data-r]')
   const th = e.target.closest('.grid th[data-range]')
   if (!td && !th) return

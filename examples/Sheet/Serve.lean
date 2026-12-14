@@ -118,7 +118,7 @@ def serveMain (args : List String) : IO Unit := do
     IO.println s!"sheet_serve: saving to {Sheet.Store.path d}"
   let store : Store := { model := ← Std.Mutex.new init, dir }
   IO.println s!"sheet_serve: http://{a.host}:{a.port}/"
-  serve a.port a.host (handler store)
+  serveConcurrent a.port a.host (handler store)
 
 end SheetServe
 

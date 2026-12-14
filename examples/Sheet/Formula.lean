@@ -369,6 +369,13 @@ def toBool : Value → Except String Bool
 
 def numResult (x : Float) : Value := if x.isNaN || x.isInf then .err "#NUM!" else .num x
 
+/-- Keep the invariant that every number a cell or an expression yields
+    is finite: an overflow or a NaN becomes `#NUM!`, an error value that
+    `IFERROR`, references and comparisons see as one. -/
+def finite : Value → Value
+  | .num x => numResult x
+  | v => v
+
 /-- Order across types: numbers < text < booleans; text ignores case. -/
 def compare (a b : Value) : Except String Ordering := do
   let rank : Value → Nat
@@ -436,6 +443,10 @@ def numbersOf (args : List Arg) : Except String (List Float) := do
 
 /-- Round half away from zero to `n` decimals (`n` may be negative). -/
 def roundTo (x : Float) (n : Int) (mode : String := "half") : Float :=
+  /- A double holds about 16 significant digits, so more decimals than
+     that leave `x` as it is; and 10^n must not overflow. -/
+  if n > 15 then x else
+  if n < -308 then 0 else
   let p := Float.pow 10 (Float.ofInt n)
   let a := x.abs * p
   let r := match mode with
@@ -457,7 +468,10 @@ def meets (crit : Value) (v : Value) : Bool :=
       | none => ("=", match parseNumber s with | some x => .num x | none => .text s)
     | c => ("=", c)
   match v, rhs with
-  | .empty, _ => op == "<>" && !(match rhs with | .text "" => true | _ => false)
+  /- An empty cell equals the empty criterion `""` (or `"="`) and differs
+     from everything else. -/
+  | .empty, .text "" => op == "="
+  | .empty, _ => op == "<>"
   | .text _, .num _ => op == "<>"
   | .num _, .text _ => op == "<>"
   | _, _ =>
@@ -504,6 +518,19 @@ def ifPairs (range : Arg) (other : Option Arg) : List (Value × Value) :=
     | some a => a.values
     | none => tested
   tested.zip taken
+
+/-- The numbers taken where the criterion holds. An error taken on a row
+    that matches is the result; text and blanks are skipped, and rows
+    that do not match are not looked at. -/
+def matchedNumbers (crit : Value) (pairs : List (Value × Value)) : Except String (List Float) := do
+  let mut out := #[]
+  for (t, v) in pairs do
+    if meets crit t then
+      match v with
+      | .num x => out := out.push x
+      | .err e => throw e
+      | _ => pure ()
+  return out.toList
 
 def countBy (args : List Arg) (f : Arg → Nat) : Nat := args.foldl (fun n a => n + f a) 0
 
@@ -573,13 +600,14 @@ def callFn (name : String) (args : List Arg) : Value :=
   | "RIGHT", [s, n] => withText s fun t => withNum n fun k =>
       if k < 0 then .err "#VALUE!" else .text (t.drop (t.length - k.toUInt64.toNat)).toString
   | "SUMIF", r :: c :: rest =>
-    let pairs := ifPairs r rest.head?
-    numResult (sumF (pairs.filterMap fun (t, v) =>
-      if meets (single c) t then match v with | .num x => some x | _ => none else none))
+    match matchedNumbers (single c) (ifPairs r rest.head?) with
+    | .ok xs => numResult (sumF xs)
+    | .error e => .err e
   | "AVERAGEIF", r :: c :: rest =>
-    let xs := (ifPairs r rest.head?).filterMap fun (t, v) =>
-      if meets (single c) t then match v with | .num x => some x | _ => none else none
-    if xs.isEmpty then .err "#DIV/0!" else numResult (sumF xs / xs.length.toFloat)
+    match matchedNumbers (single c) (ifPairs r rest.head?) with
+    | .ok [] => .err "#DIV/0!"
+    | .ok xs => numResult (sumF xs / xs.length.toFloat)
+    | .error e => .err e
   | "COUNTIF", [r, c] => .num (r.values.filter (meets (single c))).length.toFloat
   | _, _ =>
     if ["SUM", "PRODUCT", "AVERAGE", "MIN", "MAX", "MEDIAN", "COUNT", "COUNTA",
@@ -641,7 +669,7 @@ def literal (s : String) : Value :=
   if t.isEmpty then .empty
   else if t.startsWith "'" then .text (t.drop 1).toString
   else match parseNumber t with
-    | some x => .num x
+    | some x => numResult x
     | none =>
       let u := t.toUpper
       if u == "TRUE" then .bool true else if u == "FALSE" then .bool false else .text s
@@ -675,7 +703,7 @@ mutual
     | e => return .one (← eval src e)
 
   partial def eval (src : Sources) : Expr → EvalM Value
-    | .num x => return .num x
+    | .num x => return numResult x
     | .str s => return .text s
     | .bool b => return .bool b
     | .bad c => return .err c
@@ -683,11 +711,11 @@ mutual
     | .range _ _ => return .err "#VALUE!"
     | .neg e => do
       match toNum (← eval src e) with
-      | .ok x => return .num (-x)
+      | .ok x => return numResult (-x)
       | .error c => return .err c
     | .pct e => do
       match toNum (← eval src e) with
-      | .ok x => return .num (x / 100)
+      | .ok x => return numResult (x / 100)
       | .error c => return .err c
     | .bin op a b => do return binop op (← eval src a) (← eval src b)
     | .call "IF" args => do
@@ -707,7 +735,7 @@ mutual
         let x ← eval src v
         if x.isErr then eval src alt else return x
       | _ => return .err "#VALUE!"
-    | .call f args => do return callFn f (← args.mapM (evalArg src))
+    | .call f args => do return finite (callFn f (← args.mapM (evalArg src)))
 end
 
 /-- Evaluate every cell in `src`. -/

@@ -476,6 +476,12 @@ safequery) are consolidated into `persist_spec` — see further below.
 The construction-time security smokes (safehtml / safepath / safecmd /
 safeheader / saferedirect) are consolidated into `security_spec`. -/
 
+/-- Sheet in a real browser over CDP; needs `sheet_serve` and a
+    headless Chrome (see the module doc). -/
+lean_exe sheet_browser_spec where
+  srcDir := "examples"
+  root := `Sheet.BrowserSpec
+
 /-- WebSpec end-to-end smoke against `counter_web`. Skipped in CI
     because it needs a live Chrome (`--remote-debugging-port=9222`)
     and a live LeanTEA app. See `examples/Smoke/WebSpec.lean` for

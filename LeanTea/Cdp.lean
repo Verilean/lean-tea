@@ -21,17 +21,20 @@ open Lean (Json)
 
 /-! ## REST + WebSocket plumbing -/
 
-/-- GET the URL and parse the body as JSON. -/
-def httpGetJson (url : String) : IO Json := do
+/-- Send `method` to the URL and parse the body as JSON. -/
+def httpJson (method : String) (url : String) : IO Json := do
   let parsed ← match LeanTea.Net.HttpClient.parseUrl url with
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
-  let resp ← LeanTea.Net.HttpClient.request "GET" parsed
+  let resp ← LeanTea.Net.HttpClient.request method parsed
   if resp.status >= 400 then
-    throw <| IO.userError s!"cdp GET {url}: {resp.status}\n{resp.bodyText}"
+    throw <| IO.userError s!"cdp {method} {url}: {resp.status}\n{resp.bodyText}"
   match Json.parse resp.bodyText with
   | .ok j    => return j
   | .error e => throw <| IO.userError s!"cdp: bad JSON from {url}: {e}"
+
+/-- GET the URL and parse the body as JSON. -/
+def httpGetJson (url : String) : IO Json := httpJson "GET" url
 
 /-- Look up the `webSocketDebuggerUrl` for `targetId` by hitting
     `/json` and finding the matching record. -/
@@ -103,13 +106,22 @@ def findTargetByUrl (base : String) (substr : String) : IO TargetInfo := do
   | some t => return t
   | none   => throw <| IO.userError s!"cdp: no tab matches URL substring '{substr}'"
 
-/-- Open a new tab via the `/json/new?url=…` REST endpoint. -/
+/-- Open a new tab via the `/json/new?url=…` REST endpoint. Current
+    Chrome accepts only PUT there; older versions only GET. -/
 def newTarget (base : String) (url : String) : IO TargetInfo := do
-  let j ← httpGetJson s!"{base}/json/new?{url}"
+  let j ← try httpJson "PUT" s!"{base}/json/new?{url}"
+    catch _ => httpGetJson s!"{base}/json/new?{url}"
   return targetOfJson j
 
-/-- Close the tab via `/json/close/<id>`. -/
+/-- Close the tab via `/json/close/<id>`. The reply is plain text
+    ("Target is closing"), not JSON. -/
 def closeTarget (base : String) (targetId : String) : IO Unit := do
-  let _ ← httpGetJson s!"{base}/json/close/{targetId}"
+  let url := s!"{base}/json/close/{targetId}"
+  let parsed ← match LeanTea.Net.HttpClient.parseUrl url with
+    | some u => pure u
+    | none => throw <| IO.userError s!"cdp: bad URL: {url}"
+  let resp ← LeanTea.Net.HttpClient.request "GET" parsed
+  if resp.status >= 400 then
+    throw <| IO.userError s!"cdp GET {url}: {resp.status}\n{resp.bodyText}"
 
 end LeanTea.Cdp

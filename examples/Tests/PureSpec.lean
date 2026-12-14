@@ -488,8 +488,39 @@ def run : IO LSpec := do
       | "AVERAGEIF" | "LEFT" | "RIGHT" => s!"={name}(1, 1)"
       | _ => s!"={name}(1)"
     Sheet.Formula.valueOf [("A1", probe)] "A1" |>.toText == "#NAME?"
+  /- Small sheets of their own: (cells, cell to read, expected, name). -/
+  let one (f : String) : List (String × String) := [("A1", f)]
+  let ifs : List (String × String) :=
+    [("A1", "1"), ("A2", "2"), ("B1", "=1/0"), ("B2", "5")]
+  let blanks : List (String × String) :=
+    [("A1", "x"), ("A3", "=\"\""), ("A4", "0")]
+  let extra : List (List (String × String) × String × String × String) := [
+    (one "=IFERROR(1e309, 42)", "A1", "42", "an overflowing literal in a formula is an error IFERROR sees"),
+    ([("A1", "1e309"), ("B1", "=IFERROR(A1, 42)")], "B1", "42", "an overflowing literal cell is an error"),
+    ([("A1", "1e309"), ("B1", "=A1>0")], "B1", "#NUM!", "and comparing with it is an error"),
+    (one "=10^400", "A1", "#NUM!", "an overflowing power"),
+    (one "=IFERROR(MAX(1e308, 1)*10, 42)", "A1", "42", "an overflowing product of a function result"),
+    (one "=ROUND(1, 400)", "A1", "1", "ROUND to more digits than a double holds keeps the number"),
+    (one "=IFERROR(ROUND(1e308*10, 2), 42)", "A1", "42", "ROUND of an overflow is an error"),
+    (ifs ++ [("C1", "=SUMIF(A1:A2, \">0\", B1:B2)")], "C1", "#DIV/0!", "SUMIF: an error on a matching row is the result"),
+    (ifs ++ [("C1", "=SUMIF(A1:A2, \">1\", B1:B2)")], "C1", "5", "SUMIF: an error on a row that does not match is ignored"),
+    (ifs ++ [("C1", "=AVERAGEIF(A1:A2, \">0\", B1:B2)")], "C1", "#DIV/0!", "AVERAGEIF: an error on a matching row is the result"),
+    (ifs ++ [("C1", "=AVERAGEIF(A1:A2, \">1\", B1:B2)")], "C1", "5", "AVERAGEIF: an error on a row that does not match is ignored"),
+    (one "=COUNTIF(B1:B2, \"\")", "A1", "2", "COUNTIF \"\" counts empty cells"),
+    (blanks ++ [("C1", "=COUNTIF(A1:A4, \"\")")], "C1", "2", "COUNTIF \"\": an empty cell and a formula giving \"\", not x or 0"),
+    (blanks ++ [("C1", "=COUNTIF(A1:A4, \"<>\")")], "C1", "2", "COUNTIF \"<>\": x and 0, not the empty cell"),
+    (blanks ++ [("C1", "=COUNTIF(A1:A4, \"<>x\")")], "C1", "3", "COUNTIF \"<>x\" counts blanks too"),
+    (blanks ++ [("C1", "=COUNTIF(A1:A4, 0)")], "C1", "1", "COUNTIF 0 does not count blanks") ]
+  let finiteOk := [one "1e309", one "=1e309", one "=10^400", one "=-1e308*10", one "=ROUND(1e308*10, 0)"].all
+    fun cs => match Sheet.Formula.valueOf cs "A1" with
+      | .num x => !(x.isNaN || x.isInf)
+      | _ => true
   return group "Sheet formulas" (
     (cases.map fun (r, want, name) => it s!"{r}: {name}" (v r == want) s!"got {v r}") ++
+    (extra.map fun (cs, r, want, name) =>
+      let got := (Sheet.Formula.valueOf cs r).toText
+      it name (got == want) s!"got {got}") ++
+    [it "no cell ever holds an infinite or NaN number" finiteOk] ++
     [it "every function in the editor's list is implemented" unimplemented.isEmpty
       s!"{unimplemented.map (·.1)}",
      it "numbers print without float noise"
