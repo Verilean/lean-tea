@@ -201,11 +201,22 @@ private def handleConn (handler : Handler) (ws : WebSocketServer.Router) (takeov
 
 /-! ## Accept loops -/
 
+/-- The next connection, or `none` after logging an accept error (out of
+    descriptors and the like) and waiting a little: one failed accept
+    must not end the loop, and so the server. -/
+def acceptOrWait (server : Socket.Server) : IO (Option Socket.Client) := do
+  match ← (server.accept).block.toBaseIO with
+  | .ok c => return some c
+  | .error e =>
+    IO.eprintln s!"accept: {e}"
+    IO.sleep 100
+    return none
+
 partial def serveLoop (server : Socket.Server) (handler : Handler)
     (ws : WebSocketServer.Router := WebSocketServer.Router.none)
     (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
-  let client ← (server.accept).block
-  handleConn handler ws takeover (← Transport.ofTcp client) requestTimeoutMs
+  if let some client ← acceptOrWait server then
+    handleConn handler ws takeover (← Transport.ofTcp client) requestTimeoutMs
   serveLoop server handler ws requestTimeoutMs takeover
 
 /-- Concurrent variant: each accepted connection is handled in its
@@ -218,9 +229,9 @@ partial def serveLoop (server : Socket.Server) (handler : Handler)
 partial def serveLoopConcurrent (server : Socket.Server) (handler : Handler)
     (ws : WebSocketServer.Router := WebSocketServer.Router.none)
     (requestTimeoutMs : Nat := 30000) (takeover : Takeover := Takeover.none) : IO Unit := do
-  let client ← (server.accept).block
-  let conn ← Transport.ofTcp client
-  let _ ← IO.asTask (handleConn handler ws takeover conn requestTimeoutMs)
+  if let some client ← acceptOrWait server then
+    let conn ← Transport.ofTcp client
+    let _ ← IO.asTask (handleConn handler ws takeover conn requestTimeoutMs)
   serveLoopConcurrent server handler ws requestTimeoutMs takeover
 
 /-- A dotted IPv4 address (four decimal octets, each 0–255), or

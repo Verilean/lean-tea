@@ -178,6 +178,39 @@ private def parseHead (head : String) : Nat × Array (String × String) :=
 `request` below drives these over `Std.Async.TCP`; `LeanTea.Net.TlsClient`
 drives the exact same build/parse over an OpenSSL socket. -/
 
+/-- Percent-encode everything but RFC 3986 unreserved characters, for a
+    value placed in a query or path segment. -/
+def queryEncode (s : String) : String := Id.run do
+  let hex := "0123456789ABCDEF".toList.toArray
+  let mut out := ""
+  for b in s.toUTF8 do
+    let c := Char.ofNat b.toNat
+    if b < 128 && (c.isAlphanum || c == '-' || c == '_' || c == '.' || c == '~') then
+      out := out.push c
+    else
+      out := out.push '%' |>.push hex[b.toNat / 16]! |>.push hex[b.toNat % 16]!
+  return out
+
+/-- Why the request head cannot be sent as given, if it cannot: a method
+    or path with a space, control character or DEL, a host with one of
+    those or `/ ? # @`, or a header name or value with CR, LF or NUL.
+    Each of these would let a value taken from elsewhere (a file name, a
+    login) split the request line or add headers or a second request. -/
+def requestHeadError? (method host path : String) (headers : Array (String × String)) : Option String :=
+  let bad (c : Char) := c.toNat ≤ 0x20 || c.toNat == 0x7F
+  let breaks (s : String) := s.contains '\r' || s.contains '\n' || s.contains '\u0000'
+  if method.isEmpty || method.any bad then some s!"bad request method {repr method}"
+  else if path.isEmpty || path.any bad then some s!"bad request path {repr path}"
+  else if host.any (fun c => bad c || "/?#@".contains c) then some s!"bad host {repr host}"
+  else (headers.find? fun (k, v) => breaks k || breaks v || k.isEmpty || k.any bad).map
+    fun (k, _) => s!"bad header {repr k}"
+
+/-- `requestHeadError?` as an exception. -/
+def checkRequestHead (method host path : String) (headers : Array (String × String)) : IO Unit :=
+  match requestHeadError? method host path headers with
+  | some e => throw <| IO.userError s!"http client: {e}"
+  | none => pure ()
+
 /-- Build the raw HTTP/1.1 request bytes: request line + `Host` +
     `Connection: close` + `Content-Length` (when a body is present) +
     the caller's headers. `host` is used verbatim as the `Host:` value. -/
@@ -280,6 +313,7 @@ partial def drainResponse (recv : IO (Option ByteArray)) (acc : ByteArray := .em
 def request (method : String) (url : Url)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[]) : IO Response := do
+  checkRequestHead method url.host url.path headers
   let s ← connect url
   /- Compose request bytes. We pre-set `Host:` and `Connection:` plus
      `Content-Length:` when there's a body; the caller's headers are
@@ -309,6 +343,7 @@ def request (method : String) (url : Url)
 def requestUnix (socketPath method path : String)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[]) : IO Response := do
+  checkRequestHead method "localhost" path headers
   let t ← LeanTea.Net.Transport.connectUnix socketPath
   try
     t.send (buildRequest method "localhost" path body headers)

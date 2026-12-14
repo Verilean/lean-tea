@@ -70,9 +70,13 @@ static lean_external_class *get_conn_class(void) {
    seen. Returns NULL on OOM. */
 static char *rewrite_placeholders(const char *sql, size_t *out_count) {
   size_t sql_len = strlen(sql);
-  /* Worst case: every char is `?` → 4 bytes each ($10000). Reserve
-     a generous expansion factor. */
-  size_t cap = sql_len * 5 + 16;
+  /* Room for every `?` growing into `$N`: at most 21 bytes ("$" and 20
+     digits) in place of 1. Counting first makes the bound exact, so the
+     single-byte writes below cannot run past it (a fixed factor did, from
+     the 10000th `?` on). */
+  size_t qs = 0;
+  for (size_t i = 0; i < sql_len; i++) if (sql[i] == '?') qs++;
+  size_t cap = sql_len + qs * 20 + 1;
   char *out = (char *)malloc(cap);
   if (!out) return NULL;
   size_t oi = 0;

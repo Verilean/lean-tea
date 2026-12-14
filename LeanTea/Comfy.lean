@@ -155,7 +155,10 @@ def uploadImage (cfg : Config) (bytes : ByteArray) (filename : String) : IO Stri
 
 /-- Download an output PNG. ComfyUI's `/view` returns raw image bytes. -/
 def fetchImage (cfg : Config) (img : OutputImage) : IO ByteArray := do
-  let q := s!"filename={img.filename}&subfolder={img.subfolder}&type={img.type}"
+  -- The names come from the server's JSON: encode them, so a name with a
+  -- space or `&` stays one value (and cannot reach the request line).
+  let enc := LeanTea.Net.HttpClient.queryEncode
+  let q := s!"filename={enc img.filename}&subfolder={enc img.subfolder}&type={enc img.type}"
   let url : LeanTea.Net.HttpClient.Url ← match LeanTea.Net.HttpClient.parseUrl s!"{cfg.baseUrl}/view?{q}" with
     | some u => pure u
     | none   => throw <| IO.userError s!"comfy: bad baseUrl {cfg.baseUrl}"

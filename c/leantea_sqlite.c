@@ -145,7 +145,9 @@ static int bind_text_params(sqlite3_stmt *stmt, b_lean_obj_arg params_obj) {
   for (size_t i = 0; i < n; i++) {
     lean_object *p = lean_array_get_core(params_obj, i);
     const char *s = lean_string_cstr(p);
-    int rc = sqlite3_bind_text(stmt, (int)i + 1, s, -1, SQLITE_TRANSIENT);
+    /* The byte length, not -1: a value with a NUL is bound whole, not cut
+       at the NUL to something the Lean side never checked. */
+    int rc = sqlite3_bind_text(stmt, (int)i + 1, s, (int)(lean_string_size(p) - 1), SQLITE_TRANSIENT);
     if (rc != SQLITE_OK) return rc;
   }
   return SQLITE_OK;
@@ -153,12 +155,14 @@ static int bind_text_params(sqlite3_stmt *stmt, b_lean_obj_arg params_obj) {
 
 /* ---------- execp (with params, returns rows affected) ---------- */
 
-LEAN_EXPORT lean_obj_res leantea_sqlite_execp(
-    b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj,
-    b_lean_obj_arg params_obj, lean_obj_arg w) {
-  (void)w;
-  sqlite3 *db = db_handle(db_obj);
-  if (!db) return err_closed("sqlite_execp");
+/* One statement from prepare to finalize runs holding the connection's
+   mutex: with one connection shared by request threads, another thread's
+   statement could otherwise run between step and sqlite3_changes (so a
+   DELETE of nothing could report another thread's count) or replace the
+   error message before it is copied. The mutex is recursive, so the
+   sqlite3 calls inside take it again without blocking. */
+static lean_obj_res execp_locked(sqlite3 *db, b_lean_obj_arg sql_obj,
+                                 b_lean_obj_arg params_obj) {
   const char *sql = lean_string_cstr(sql_obj);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
@@ -182,14 +186,23 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_execp(
   return lean_io_result_mk_ok(lean_box(changes < 0 ? 0 : (unsigned)changes));
 }
 
-/* ---------- query (SELECT) ---------- */
-
-LEAN_EXPORT lean_obj_res leantea_sqlite_query(
+LEAN_EXPORT lean_obj_res leantea_sqlite_execp(
     b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj,
     b_lean_obj_arg params_obj, lean_obj_arg w) {
   (void)w;
   sqlite3 *db = db_handle(db_obj);
-  if (!db) return err_closed("sqlite_query");
+  if (!db) return err_closed("sqlite_execp");
+  sqlite3_mutex *mx = sqlite3_db_mutex(db);
+  sqlite3_mutex_enter(mx);
+  lean_obj_res r = execp_locked(db, sql_obj, params_obj);
+  sqlite3_mutex_leave(mx);
+  return r;
+}
+
+/* ---------- query (SELECT) ---------- */
+
+static lean_obj_res query_locked(sqlite3 *db, b_lean_obj_arg sql_obj,
+                                 b_lean_obj_arg params_obj) {
   const char *sql = lean_string_cstr(sql_obj);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
@@ -216,8 +229,22 @@ LEAN_EXPORT lean_obj_res leantea_sqlite_query(
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {
+    lean_dec(rows);
     return lean_io_result_mk_error(
         err_io("sqlite_step", sqlite3_errmsg(db)));
   }
   return lean_io_result_mk_ok(rows);
+}
+
+LEAN_EXPORT lean_obj_res leantea_sqlite_query(
+    b_lean_obj_arg db_obj, b_lean_obj_arg sql_obj,
+    b_lean_obj_arg params_obj, lean_obj_arg w) {
+  (void)w;
+  sqlite3 *db = db_handle(db_obj);
+  if (!db) return err_closed("sqlite_query");
+  sqlite3_mutex *mx = sqlite3_db_mutex(db);
+  sqlite3_mutex_enter(mx);
+  lean_obj_res r = query_locked(db, sql_obj, params_obj);
+  sqlite3_mutex_leave(mx);
+  return r;
 }

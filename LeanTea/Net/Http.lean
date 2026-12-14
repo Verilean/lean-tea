@@ -353,14 +353,28 @@ def Response.toBytes (r : Response) : ByteArray := Id.run do
   head := head ++ " "
   head := head ++ statusText r.status
   head := head ++ "\r\n"
+  /- The framing is the server's: one `content-length`, no
+     `transfer-encoding`. A handler's own `content-length` is kept only
+     for an empty body (a HEAD answer naming the GET's length); a header
+     with CR, LF or NUL, which would split the response, is dropped. -/
+  let own := r.headers.find? (·.1.toLower == "content-length")
+  let keepOwn := r.body.isEmpty && own.isSome
+  let mut lengthDone := false
   for (k, v) in r.headers do
+    let n := k.toLower
+    if n == "transfer-encoding" || hasHeaderInjection k || hasHeaderInjection v then continue
+    if n == "content-length" then
+      if !keepOwn || lengthDone then continue
+      lengthDone := true
     head := head ++ k
     head := head ++ ": "
     head := head ++ v
     head := head ++ "\r\n"
-  head := head ++ "content-length: "
-  head := head ++ toString r.body.size
-  head := head ++ "\r\n\r\n"
+  if !keepOwn then
+    head := head ++ "content-length: "
+    head := head ++ toString r.body.size
+    head := head ++ "\r\n"
+  head := head ++ "\r\n"
   return head.toUTF8 ++ r.body
 
 /-! ## Handler type -/

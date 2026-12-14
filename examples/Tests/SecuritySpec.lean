@@ -573,6 +573,73 @@ def privateFileSpec : IO LSpec := do
 
 /-! ## Aggregate tree + entry point -/
 
+/-! ## Findings of the 2026-12-14 audit -/
+
+open LeanTea.Auth.Proxy in
+def audit20261214Spec : IO LSpec := do
+  let routes := match parseRoutes "* / unix:/run/app.sock\n* /mcp deny\nmallory / deny\nalice,mallory /x deny\nbob /b unix:/run/b.sock" with
+    | .ok rs => rs
+    | .error _ => []
+  let head (r : LeanTea.Net.Http.Response) : String :=
+    (String.fromUTF8? r.toBytes).getD "" |>.splitOn "\r\n\r\n" |>.headD ""
+  let count (s sub : String) : Nat := (s.splitOn sub).length - 1
+  let withBody : LeanTea.Net.Http.Response :=
+    { status := 200, headers := #[("content-length", "999"), ("transfer-encoding", "chunked"),
+                                   ("x-bad", "a\r\nSet-Cookie: s=1")], body := "hello".toUTF8 }
+  let headLike : LeanTea.Net.Http.Response :=
+    { status := 200, headers := #[("content-length", "10"), ("Content-Length", "11")] }
+  let hErr := LeanTea.Net.HttpClient.requestHeadError?
+  /- An `Image` whose buffer is shorter than its size says: crop and
+     resize read nothing past it and see transparent black. -/
+  let lying : LeanTea.Vision.Image := { width := 64, height := 64, rgba := ByteArray.mk #[255, 255, 255, 255] }
+  let cropped := lying.crop 0 0 64 64
+  let resized := lying.resize 32 32
+  let zeros (b : ByteArray) := b.toList.all (· == 0)
+  return group "Audit 2026-12-14" [
+    group "auth_proxy" [
+      it "a raw # in the path is not a canonical path (400)" (LeanTea.Auth.OAuth2.canonicalPath? "/mcp#x" == none),
+      it "an encoded %23 is still fine" (LeanTea.Auth.OAuth2.canonicalPath? "/a%23b" == some "/a#b"),
+      it "a deny line covers the path in any letter case"
+        ((pick routes (some "alice") "/MCP") == some .deny && (pick routes (some "alice") "/Mcp/x") == some .deny),
+      it "other routes still match case-sensitively"
+        ((pick routes (some "bob") "/B") == some (.unix "/run/app.sock")),
+      it "a login named only on deny lines may not sign in"
+        (namedLogins routes == ["bob"]) s!"{namedLogins routes}",
+      it "public prefixes match by segment"
+        (LeanTea.Auth.OAuth2.prefixCoversPath "/static" "/static/x" &&
+          LeanTea.Auth.OAuth2.prefixCoversPath "/static/" "/static" &&
+          !LeanTea.Auth.OAuth2.prefixCoversPath "/static" "/static-admin")
+    ],
+    group "HTTP client request heads" [
+      it "CR/LF in a header value is refused" ((hErr "GET" "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
+      it "a space or newline in the path is refused"
+        ((hErr "GET" "h" "/a b" #[]).isSome && (hErr "GET" "h" "/a\r\nX: y" #[]).isSome),
+      it "a host with / or @ is refused" ((hErr "GET" "h/x" "/" #[]).isSome && (hErr "GET" "a@b" "/" #[]).isSome),
+      it "a method with a space is refused" ((hErr "GET /x" "h" "/" #[]).isSome),
+      it "an ordinary request passes" ((hErr "POST" "127.0.0.1" "/a?b=c%20d" #[("Content-Type", "x")]).isNone),
+      it "queryEncode keeps a name one value"
+        (LeanTea.Net.HttpClient.queryEncode "a b&c=d/é" == "a%20b%26c%3Dd%2F%C3%A9")
+    ],
+    group "Response framing" [
+      it "one content-length, the body's, when there is a body"
+        (count (head withBody).toLower "content-length:" == 1 && (head withBody).contains "content-length: 5")
+        (head withBody),
+      it "no transfer-encoding, no header that would split the response"
+        (!(head withBody).toLower.contains "transfer-encoding" && !(head withBody).contains "Set-Cookie")
+        (head withBody),
+      it "an empty body keeps the handler's one content-length (HEAD)"
+        (count (head headLike).toLower "content-length:" == 1 && (head headLike).contains "content-length: 10")
+        (head headLike)
+    ],
+    group "Image buffers" [
+      it "crop of an image whose buffer is too short reads no pixel"
+        (cropped.rgba.size == 64 * 64 * 4 && zeros cropped.rgba),
+      it "resize of it reads no pixel either" (resized.rgba.size == 32 * 32 * 4 && zeros resized.rgba),
+      it "a huge resize gives an empty buffer instead of aborting"
+        ((({ width := 1, height := 1, rgba := ByteArray.mk #[1, 2, 3, 4] } : LeanTea.Vision.Image).resize 100000 100000).rgba.size == 0)
+    ]
+  ]
+
 def allSpecs : LSpec := group "LeanTEA construction-time security" [
   safeHtmlSpec,
   safePathSpec,
@@ -589,6 +656,7 @@ def main : IO Unit := do
   let bridge ← mcpBridgeSpec
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf])
+  let au ← audit20261214Spec
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8
