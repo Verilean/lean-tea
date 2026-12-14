@@ -122,7 +122,7 @@ jobs:
       - name: Pure subsystems (Template + Crypto + JWT + SAML + Auth.Security, ~36 LSpec assertions)
         run: ./.lake/build/bin/pure_spec
 
-      - name: Sheet keeps its cells across a restart (sheet_serve --data)
+      - name: Sheet keeps its cells across a restart, and a step without its model saves nothing (sheet_serve --data)
         timeout-minutes: 2
         run: |
           d="$(mktemp -d)/sheet"
@@ -137,6 +137,8 @@ jobs:
           up
           curl -fsS -X POST -H 'x-model: A1/' --data 'ref=B2&formula=%3D6*7' \
             'http://127.0.0.1:8013/api/step?msg=set' > /dev/null
+          # A step without the page's model (a cross-site <img>, say) must not save.
+          curl -fsS 'http://127.0.0.1:8013/api/step?msg=clear%3AB2' > /dev/null
           kill "$pid"; wait "$pid" || true
           test "$(stat -c %a "$d/sheet.model")" = 600
           ./.lake/build/bin/sheet_serve --port 8013 --host 127.0.0.1 --data "$d" & pid=$!

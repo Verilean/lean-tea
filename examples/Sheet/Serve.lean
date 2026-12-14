@@ -10,6 +10,9 @@ swaps in the runtime + initial model on first paint, then handles
 
     sheet_serve [--port N] [--host ADDR] [--data DIR]
 
+It listens on 127.0.0.1 unless `--host` says otherwise; there is no
+sign-in, so put it behind `auth_proxy` before listening elsewhere.
+
 With `--data DIR` every step is saved to `DIR/sheet.model`
 (`Sheet.Store`) and read back at startup, so the sheet survives closing
 the page and restarting the server. Without it the sheet lives in
@@ -71,7 +74,12 @@ def handler (store : Store) (req : Request) : IO Response := do
   | "/sheet.js" => return asset "application/javascript" script
   | "/sheet.css" => return asset "text/css" styles
   | "/api/step" =>
-    let oldEnc := req.header? "x-model" |>.getD ""
+    /- Only a step that carries the page's model may change the saved
+       sheet. Without one, `WebApp.step` starts from an empty sheet, and a
+       cross-site `<img src=…/api/step>` (which cannot set this header)
+       would otherwise save that over the user's sheet. -/
+    let oldEnc? := req.header? "x-model" |>.filter (Sheet.app.decodeModel · |>.isSome)
+    let oldEnc := oldEnc?.getD ""
     let msgRaw := LeanTea.Rpc.lookupParam req.query "msg" |>.getD ""
     /- POST body for form submits comes through as `ref=…&formula=…`. -/
     let msg :=
@@ -81,9 +89,10 @@ def handler (store : Store) (req : Request) : IO Response := do
       else if msgRaw.isEmpty then ""
       else msgRaw
     let (encoded, html) := WebApp.step Sheet.app (some oldEnc) (some msg)
-    match Sheet.app.decodeModel encoded with
-    | some m => store.remember m
-    | none   => pure ()
+    if oldEnc?.isSome then
+      match Sheet.app.decodeModel encoded with
+      | some m => store.remember m
+      | none   => pure ()
     return {
       status := 200,
       headers := #[("content-type", "text/html"),
@@ -95,7 +104,7 @@ def handler (store : Store) (req : Request) : IO Response := do
 
 private structure Args where
   port : UInt16 := 8003
-  host : String := "0.0.0.0"
+  host : String := "127.0.0.1"
   data : Option String := none
 
 private partial def parseArgs (xs : List String) (a : Args) : Args :=

@@ -257,37 +257,48 @@ function gridKey(k){
   if (k.key.length === 1) startEdit(k.key)
 }
 
-// A held key, replayed: into the open editor, or onto the grid.
+// A key while an editor is open — typed, or replayed from `held`; both
+// mean the same. The function list, when open, takes Tab / Enter (insert),
+// the up and down arrows (choose) and Escape (close). Returns true when
+// the key was handled here and its default must not happen.
+function editorKey(k){
+  if (menuOpen() && menuWord) {
+    if (k.key === 'ArrowDown') { moveHi(1); return true }
+    if (k.key === 'ArrowUp') { moveHi(-1); return true }
+    if (k.key === 'Tab' || k.key === 'Enter') { insertFunction(menuItems[menuHi].dataset.fn); return true }
+    if (k.key === 'Escape') { hideMenu(); return true }
+  }
+  if (k.key === 'Enter') { commit(k.shift ? 'up' : 'down'); return true }
+  if (k.key === 'Tab') { commit(k.shift ? 'left' : 'right'); return true }
+  if (k.key === 'Escape') { cancel(); return true }
+  // Typed into the cell (not the formula bar) and not a formula: arrows move on.
+  if (DIRS[k.key] && editing.inCell && !editing.input.value.startsWith('=')) {
+    commit(DIRS[k.key]); return true
+  }
+  return false
+}
+
+// A held key, replayed: onto the grid, or into the open editor, doing by
+// hand what the browser does for a typed key that `editorKey` leaves alone.
 function applyKey(k){
   if (!editing) { gridKey(k); return }
+  if (editorKey(k)) return
   const i = editing.input
   if (k.key.length === 1) {
     i.setRangeText(k.key, i.selectionStart, i.selectionEnd, 'end')
     editing.pick = null; syncFromEditor(); suggest()
   } else if (k.key === 'Backspace') {
     const at = i.selectionStart
-    if (at > 0) { i.setRangeText('', at - 1, at, 'end'); syncFromEditor(); suggest() }
-  } else if (k.key === 'Enter') commit(k.shift ? 'up' : 'down')
-  else if (k.key === 'Tab') commit(k.shift ? 'left' : 'right')
-  else if (k.key === 'Escape') cancel()
-  else if (DIRS[k.key] && editing.inCell && !i.value.startsWith('=')) commit(DIRS[k.key])
+    if (at > 0) { i.setRangeText('', at - 1, at, 'end'); editing.pick = null; syncFromEditor(); suggest() }
+  } else if (k.key === 'ArrowLeft' || k.key === 'ArrowRight') {
+    const at = Math.max(0, Math.min(i.value.length, i.selectionStart + (k.key === 'ArrowLeft' ? -1 : 1)))
+    i.setSelectionRange(at, at); suggest()
+  }
 }
 
 document.addEventListener('keydown', e => {
   if (editing && e.target === editing.input) {
-    if (menuOpen() && menuWord) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); moveHi(1); return }
-      if (e.key === 'ArrowUp') { e.preventDefault(); moveHi(-1); return }
-      if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); insertFunction(menuItems[menuHi].dataset.fn); return }
-      if (e.key === 'Escape') { e.preventDefault(); hideMenu(); return }
-    }
-    if (e.key === 'Enter') { e.preventDefault(); commit(e.shiftKey ? 'up' : 'down'); return }
-    if (e.key === 'Tab') { e.preventDefault(); commit(e.shiftKey ? 'left' : 'right'); return }
-    if (e.key === 'Escape') { e.preventDefault(); cancel(); return }
-    // Typed into the cell (not the formula bar) and not a formula: arrows move on.
-    if (DIRS[e.key] && editing.inCell && !editing.input.value.startsWith('=')) {
-      e.preventDefault(); commit(DIRS[e.key]); return
-    }
+    if (editorKey({ key: e.key, shift: e.shiftKey })) e.preventDefault()
     return
   }
   const t = e.target

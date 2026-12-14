@@ -54,7 +54,8 @@ def typeText (s : String) : StepM Unit := do
 
 private def center (selector : String) : StepM (Float × Float) := do
   let v ← evaluate ("(() => { const e = document.querySelector(" ++ jsLit selector ++
-    "); if (!e) return null; const r = e.getBoundingClientRect();" ++
+    "); if (!e) return null; e.scrollIntoView({ block: 'center', inline: 'center' });" ++
+    " const r = e.getBoundingClientRect();" ++
     " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
   match v with
   | .arr #[.num x, .num y] => return (x.toFloat, y.toFloat)
@@ -227,6 +228,23 @@ def spec : Spec := group "Sheet in a browser" [
     press "a[data-msg=\"clear\"]"
     settled
     expectEq "M1:M3" (← ["M1", "M2", "M3"].mapM cell) ["7", "8", ""]
+  ,
+  it "function suggestions work the same for keys typed while a move is on its way" do
+    slowReplies "m => 0"
+    press (cellSel "Q1"); settled
+    typeText "1"; key "Enter"; typeText "2"; key "Enter"; settled
+    slowReplies "m => 300"
+    press (cellSel "R1"); settled
+    /- No waiting in between: everything after ArrowRight is held. -/
+    key "ArrowRight"; typeText "=SU"; key "Tab"; typeText "Q1:Q2)"; key "Enter"
+    typeText "=COU"; key "ArrowDown"; key "Enter"; typeText "Q1:Q2)"; key "Enter"
+    typeText "=MA"; key "Escape"; typeText "X(Q1:Q2)"; key "Enter"
+    settled
+    let m ← model
+    unless (m.splitOn "S1:%3DSUM%28Q1%3AQ2%29").length > 1 do throw s!"S1 formula: model {m}"
+    expectEq "S1:S3" (← ["S1", "S2", "S3"].mapM cell) ["3", "2", "2"]
+    expectEq "T1:T3 untouched" (← ["T1", "T2", "T3"].mapM cell) ["", "", ""]
+    expectEq "active" (← active) "S4"
 ]
 
 end SheetBrowserSpec
