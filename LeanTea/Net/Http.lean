@@ -182,6 +182,7 @@ private def statusText : Nat → String
   | 403 => "Forbidden" | 404 => "Not Found"
   | 405 => "Method Not Allowed" | 409 => "Conflict"
   | 413 => "Content Too Large" | 415 => "Unsupported Media Type"
+  | 421 => "Misdirected Request"
   | 431 => "Request Header Fields Too Large"
   | 500 => "Internal Server Error" | 501 => "Not Implemented"
   | 502 => "Bad Gateway" | 503 => "Service Unavailable"

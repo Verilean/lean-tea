@@ -8,10 +8,13 @@ Same shape as `counter_web`: serves a static HTML shell at `/`,
 swaps in the runtime + initial model on first paint, then handles
 `/api/step` for each `Msg`. The model rides in `X-Model`.
 
-    sheet_serve [--port N] [--host ADDR] [--data DIR]
+    sheet_serve [--port N] [--host ADDR] [--data DIR] [--allow-host NAME]...
 
 It listens on 127.0.0.1 unless `--host` says otherwise; there is no
-sign-in, so put it behind `auth_proxy` before listening elsewhere.
+sign-in, so put it behind `auth_proxy` before listening elsewhere. On a
+loopback address it answers only requests for `localhost`, `127.0.0.1`
+or `[::1]`, plus the names given with `--allow-host`; any other `Host`
+gets 421 (against DNS rebinding).
 
 With `--data DIR` every step is saved to `DIR/sheet.model`
 (`Sheet.Store`) and read back at startup, so the sheet survives closing
@@ -106,6 +109,7 @@ private structure Args where
   port : UInt16 := 8003
   host : String := "127.0.0.1"
   data : Option String := none
+  allowHosts : List String := []
 
 private partial def parseArgs (xs : List String) (a : Args) : Args :=
   match xs with
@@ -113,6 +117,7 @@ private partial def parseArgs (xs : List String) (a : Args) : Args :=
     parseArgs rest { a with port := (v.toNat?.getD 8003).toUInt16 }
   | "--host" :: v :: rest => parseArgs rest { a with host := v }
   | "--data" :: v :: rest => parseArgs rest { a with data := some v }
+  | "--allow-host" :: v :: rest => parseArgs rest { a with allowHosts := a.allowHosts ++ [v] }
   | _ :: rest => parseArgs rest a
   | []        => a
 
@@ -127,7 +132,14 @@ def serveMain (args : List String) : IO Unit := do
     IO.println s!"sheet_serve: saving to {Sheet.Store.path d}"
   let store : Store := { model := ← Std.Mutex.new init, dir }
   IO.println s!"sheet_serve: http://{a.host}:{a.port}/"
-  serveConcurrent a.port a.host (handler store)
+  /- On loopback, only loopback names (and `--allow-host` ones): a page
+     whose own name resolves to 127.0.0.1 (DNS rebinding) is refused. -/
+  let loopback := a.host == "localhost" || a.host.startsWith "127."
+  let h := handler store
+  let h := if loopback || !a.allowHosts.isEmpty then
+      allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
+    else h
+  serveConcurrent a.port a.host h
 
 end SheetServe
 
