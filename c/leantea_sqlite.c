@@ -222,7 +222,9 @@ static lean_obj_res query_locked(sqlite3 *db, b_lean_obj_arg sql_obj,
     lean_object *row = lean_alloc_array(0, 0);
     for (int c = 0; c < n_cols; c++) {
       const unsigned char *t = sqlite3_column_text(stmt, c);
-      lean_object *s = lean_mk_string(t ? (const char *)t : "");
+      /* By length, so a value with a NUL comes back whole, as bound. */
+      int len = t ? sqlite3_column_bytes(stmt, c) : 0;
+      lean_object *s = lean_mk_string_from_bytes(t ? (const char *)t : "", (size_t)len);
       row = lean_array_push(row, s);
     }
     rows = lean_array_push(rows, row);

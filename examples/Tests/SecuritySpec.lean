@@ -588,6 +588,8 @@ def audit20261214Spec : IO LSpec := do
                                    ("x-bad", "a\r\nSet-Cookie: s=1")], body := "hello".toUTF8 }
   let headLike : LeanTea.Net.Http.Response :=
     { status := 200, headers := #[("content-length", "10"), ("Content-Length", "11")] }
+  let badOwn : LeanTea.Net.Http.Response :=
+    { status := 200, headers := #[("content-length", "1\r\nX: y"), ("content-length", "abc")] }
   let hErr := LeanTea.Net.HttpClient.requestHeadError?
   /- An `Image` whose buffer is shorter than its size says: crop and
      resize read nothing past it and see transparent black. -/
@@ -608,7 +610,9 @@ def audit20261214Spec : IO LSpec := do
       it "public prefixes match by segment"
         (LeanTea.Auth.OAuth2.prefixCoversPath "/static" "/static/x" &&
           LeanTea.Auth.OAuth2.prefixCoversPath "/static/" "/static" &&
-          !LeanTea.Auth.OAuth2.prefixCoversPath "/static" "/static-admin")
+          !LeanTea.Auth.OAuth2.prefixCoversPath "/static" "/static-admin" &&
+          !LeanTea.Auth.OAuth2.prefixCoversPath "//" "/admin" &&
+          !LeanTea.Auth.OAuth2.prefixCoversPath "static" "/static/x")
     ],
     group "HTTP client request heads" [
       it "CR/LF in a header value is refused" ((hErr "GET" "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
@@ -629,7 +633,10 @@ def audit20261214Spec : IO LSpec := do
         (head withBody),
       it "an empty body keeps the handler's one content-length (HEAD)"
         (count (head headLike).toLower "content-length:" == 1 && (head headLike).contains "content-length: 10")
-        (head headLike)
+        (head headLike),
+      it "a handler's content-length that is not a number gives way to 0"
+        (count (head badOwn).toLower "content-length:" == 1 && (head badOwn).contains "content-length: 0")
+        (head badOwn)
     ],
     group "Image buffers" [
       it "crop of an image whose buffer is too short reads no pixel"

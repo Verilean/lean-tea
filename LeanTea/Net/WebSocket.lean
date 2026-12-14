@@ -123,6 +123,7 @@ def connect (rawUrl : String) (headers : Array (String × String) := #[]) : IO C
     | _ => zero
   let addr : SocketAddress := .v4 { addr := ip, port := url.port }
   (socket.connect addr).block
+  LeanTea.Net.HttpClient.checkRequestHead "GET" url.host url.path headers
   let key ← randomNonceB64
   let req :=
     s!"GET {url.path} HTTP/1.1\r\n" ++

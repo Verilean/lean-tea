@@ -544,9 +544,14 @@ def canonicalPath? (path : String) : Option String := do
 
 /-- Does the prefix cover `path` segment-wise: `/static` and `/static/`
     cover `/static` and `/static/x`, not `/static-admin`? -/
-def prefixCoversPath (pre path : String) : Bool :=
-  let p := if pre.length > 1 && pre.endsWith "/" then (pre.dropEnd 1).toString else pre
-  p == "/" || path == p || path.startsWith (p ++ "/")
+def prefixCoversPath (pre path : String) : Bool := Id.run do
+  -- A prefix that is not a plain path (no leading `/`, or an empty
+  -- segment such as `//`) covers nothing, rather than more than meant.
+  if !pre.startsWith "/" || (pre.splitOn "//").length > 1 then return false
+  let mut p := pre
+  while p.length > 1 && p.endsWith "/" do
+    p := (p.dropEnd 1).toString
+  return p == "/" || path == p || path.startsWith (p ++ "/")
 
 def GateConfig.isPublic (g : GateConfig) (path : String) : Bool :=
   match canonicalPath? path with

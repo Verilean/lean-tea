@@ -438,6 +438,52 @@ end CloseGroup
 
 /-! ## Entry point. -/
 
+/-! ## SQLite statements under concurrency, NUL bytes, failing steps -/
+
+namespace SqliteStatementGroup
+
+open LeanTea.Persist
+open LeanTea.Sqlite
+
+def run : IO LSpec := do
+  let path := "/tmp/leantea_persistspec_stmt.sqlite"
+  IO.FS.removeFile path |>.catchExceptions (fun _ => pure ())
+  let db ← Sqlite.open' path
+  exec db "CREATE TABLE t(x TEXT)"
+  /- A value with a NUL is bound and read back whole. -/
+  let withNul := "a" ++ Char.toString (Char.ofNat 0) ++ "b"
+  let _ ← execp db "INSERT INTO t(x) VALUES (?)" #[withNul]
+  let back ← query db "SELECT x, length(CAST(x AS BLOB)) FROM t" #[]
+  /- While other threads insert, a DELETE of nothing reports 0: the count
+     is read for this statement, not for whichever ran last. -/
+  let writers ← (List.range 4).mapM fun _ => IO.asTask (prio := .dedicated) do
+    for _ in [0:500] do
+      let _ ← execp db "INSERT INTO t(x) VALUES (?)" #["w"]
+  let mut wrong := 0
+  for _ in [0:2000] do
+    let n ← execp db "DELETE FROM t WHERE x = ?" #["no such row"]
+    if n != 0 then wrong := wrong + 1
+  for w in writers do discard (IO.wait w)
+  let inserted ← query db "SELECT count(*) FROM t WHERE x = 'w'" #[]
+  /- A query that fails part-way through its rows is an error, and the
+     connection is fine afterwards. -/
+  let failed ← try
+      let _ ← query db "SELECT abs(-9223372036854775807 - 1) FROM t" #[]
+      pure false
+    catch _ => pure true
+  let after ← query db "SELECT count(*) FROM t" #[]
+  close db
+  return group "SQLite statements" [
+    it "a value with a NUL is bound and read back whole"
+      (back == #[#[withNul, "3"]]) s!"{back}",
+    it "a DELETE of nothing reports 0 while other threads insert"
+      (wrong == 0 && inserted == #[#["2000"]]) s!"{wrong} wrong counts, {inserted}",
+    it "a query that fails in a step is an error, and the next one works"
+      (failed && after == #[#["2001"]]) s!"{failed} {after}"
+  ]
+
+end SqliteStatementGroup
+
 def main : IO Unit := do
   let s1 ← SqliteGroup.run
   let s2 ← QueryGroup.run
@@ -446,6 +492,7 @@ def main : IO Unit := do
   let s5 ← SafeQueryGroup.run
   let s6 ← GoogleLoginGroup.run
   let s7 ← CloseGroup.run
-  let tree := group "LeanTEA persistence integration" [s1, s2, s3, s4, s5, s6, s7]
+  let s8 ← SqliteStatementGroup.run
+  let tree := group "LeanTEA persistence integration" [s1, s2, s3, s4, s5, s6, s7, s8]
   let code ← lspecIO tree
   if code != 0 then IO.Process.exit code.toUInt8
