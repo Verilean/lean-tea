@@ -441,20 +441,43 @@ def numbersOf (args : List Arg) : Except String (List Float) := do
     | .one v => out := out.push (← toNum v)
   return out.toList
 
-/-- Round half away from zero to `n` decimals (`n` may be negative). -/
+/-- 10^k for an integer `k`, as a `Float`. -/
+def pow10 (k : Int) : Float := Float.pow 10 (Float.ofInt k)
+
+/-- Round `x` to `n` decimals (`n` may be negative): half away from zero,
+    or away from / toward zero for `mode` `"up"` / `"down"`.
+
+    `x = m · 10^e` with `1 ≤ m < 10`, so the result keeps `k = e + 1 + n`
+    significant digits. More than a double holds (17) leaves `x` as it
+    is, so `ROUND(1e308, 1)` does not overflow and `ROUND(1, 400)` is 1;
+    fewer than none rounds to 0 (or away from it, for `"up"`). Otherwise
+    `x · 10^n` is below 10^17 and is rounded directly, unless 10^n itself
+    would leave the range of a double (`ROUND(1.5E-320, 321)`); then the
+    mantissa is scaled by `10^(k-1)` instead. -/
 def roundTo (x : Float) (n : Int) (mode : String := "half") : Float :=
-  /- A double holds about 16 significant digits, so more decimals than
-     that leave `x` as it is; and 10^n must not overflow. -/
-  if n > 15 then x else
-  if n < -308 then 0 else
-  let p := Float.pow 10 (Float.ofInt n)
-  let a := x.abs * p
-  let r := match mode with
-    | "up"   => a.ceil
-    | "down" => a.floor
-    | _      => (a + 0.5).floor
-  let r := r / p
-  if x < 0 then -r else r
+  if x == 0 || x.isNaN || x.isInf then x else
+  let a := x.abs
+  let e : Int := a.log10.floor.toInt64.toInt
+  let k := e + 1 + n
+  let signed (r : Float) : Float := if x < 0 then -r else r
+  if k > 17 then x
+  else if k < -1 then signed (if mode == "up" then pow10 (-n) else 0)
+  else
+    let rnd (v : Float) : Float := match mode with
+      | "up"   => v.ceil
+      | "down" => v.floor
+      | _      => (v + 0.5).floor
+    if -300 ≤ n && n ≤ 300 then
+      /- `a · 10^n` stays below 10^17 here, and 10^n is a normal double. -/
+      let p := pow10 n
+      signed (rnd (a * p) / p)
+    else
+      /- 10^n itself would overflow or underflow: scale the mantissa
+         `a / 10^e` by 10^(k-1) (at most 10^16) instead, without forming
+         10^e below the smallest normal double. -/
+      let m := if e < -300 then a * 1e300 / pow10 (e + 300) else a / pow10 e
+      let back := rnd (m * pow10 (k - 1)) / pow10 (k - 1)
+      signed (if e < -300 then back * pow10 (e + 300) / 1e300 else back * pow10 e)
 
 /-- A criterion of `SUMIF` / `COUNTIF`: `5`, `">=5"`, `"<>x"`, `"apple"`. -/
 def meets (crit : Value) (v : Value) : Bool :=

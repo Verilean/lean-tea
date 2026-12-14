@@ -7,23 +7,37 @@
 'use strict'
 let queue = Promise.resolve()
 // Messages go one at a time, in order; `reveal` scrolls the active cell
-// into view once this message's page is in. While any is on its way the
-// page shows an older sheet, so keys typed meanwhile wait in `held` and
-// are replayed, in order, on the page that comes back.
+// into view once this message's page is in.
 let pending = 0
-const held = []
 function send(msg, reveal){
   pending++
   queue = queue.then(() => window.leanTeaStep(msg))
     .then(() => { if (reveal) revealCell(activeTd()) })
     .finally(() => { pending--; if (pending === 0) replay() })
 }
-function busy(){ return pending > 0 || held.length > 0 }
-// For browser tests: true once every message sent has its page in.
-window.sheetIdle = () => !busy()
-function replay(){
-  while (held.length && pending === 0) applyKey(held.shift())
+
+// Every user action goes through `act`, in the order it happened. A key,
+// or anything else that reads the page ({ fn }), needs the page as the
+// messages already sent leave it, so while one is on its way it waits in
+// `held`; a plain message ({ msg }) may go at once, but not ahead of an
+// action already waiting. `replay` runs the held actions in order on the
+// page that comes back, and stops again at the next message it sends.
+const held = []
+function act(a){
+  if (held.length || (!a.msg && pending > 0)) held.push(a)
+  else run(a)
 }
+function run(a){
+  if (a.msg) { if (editing) commit(null); send(a.msg, a.reveal) }
+  else if (a.fn) a.fn()
+  else applyKey(a)
+}
+function replay(){
+  while (held.length && pending === 0) run(held.shift())
+}
+function busy(){ return pending > 0 || held.length > 0 }
+// For browser tests: true once every action has run and its page is in.
+window.sheetIdle = () => !busy()
 
 const $ = id => document.getElementById(id)
 const fxInput = () => $('fx-input')
@@ -282,8 +296,7 @@ document.addEventListener('keydown', e => {
   if (!DIRS[e.key] && !GRID_KEYS.includes(e.key) && e.key.length !== 1) return
   if (e.key !== 'Escape') e.preventDefault()
   const k = { key: e.key, shift: e.shiftKey }
-  if (busy()) held.push(k)
-  else gridKey(k)
+  act(k)
 }, true)
 
 document.addEventListener('input', e => {
@@ -309,8 +322,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('#app [data-msg]')
   if (!a || a.tagName === 'FORM') return
   e.preventDefault(); e.stopPropagation()
-  if (editing) commit(null)
-  send(a.dataset.msg)
+  act({ msg: a.dataset.msg })
 }, true)
 document.addEventListener('submit', e => {
   if (!e.target.closest('#app form[data-msg]')) return
@@ -349,7 +361,7 @@ document.addEventListener('mousedown', e => {
   }
   if (menuOpen() && !e.target.closest('#fn-menu')) hideMenu()
   if (e.target.id === 'fx-input' && !editing && busy()) {
-    e.preventDefault(); held.push({ key: '__bar', shift: false }); return
+    e.preventDefault(); act({ key: '__bar', shift: false }); return
   }
   const td = e.target.closest('.grid td[data-r]')
   const th = e.target.closest('.grid th[data-range]')
@@ -371,7 +383,7 @@ document.addEventListener('mousedown', e => {
   }
   if (editing) commit(null)
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
-  if (th) { send('range:' + th.dataset.range); return }
+  if (th) { act({ msg: 'range:' + th.dataset.range }); return }
   const anchor = e.shiftKey ? activeRef() : td.dataset.r
   drag = { anchor, end: td.dataset.r, pick: false, shift: e.shiftKey }
   paintSelection(anchor, td.dataset.r)
@@ -393,15 +405,17 @@ document.addEventListener('mouseup', () => {
   const d = drag
   drag = null
   if (d.pick) return
-  send(d.anchor === d.end ? 'select:' + d.anchor : 'range:' + d.anchor + ':' + d.end)
+  // Shift+click extends from the active cell as it will be when this runs.
+  if (d.shift) act({ fn: () => send('range:' + activeRef() + ':' + d.end) })
+  else act({ msg: d.anchor === d.end ? 'select:' + d.anchor : 'range:' + d.anchor + ':' + d.end })
 })
 
 document.addEventListener('dblclick', e => {
   const td = e.target.closest('.grid td[data-r]')
   if (!td || editing) return
   e.preventDefault()
-  // The double click's first click is still on its way to the server.
-  queue.then(() => startEdit(null))
+  // After the double click's own clicks have selected the cell.
+  act({ fn: () => { if (!editing) startEdit(null) } })
 })
 
 // ── Clipboard: values as tab-separated rows ──
@@ -426,12 +440,12 @@ document.addEventListener('copy', e => {
 })
 document.addEventListener('cut', e => {
   if (editing || inField(e)) return
-  e.preventDefault(); e.clipboardData.setData('text/plain', selectedValues()); send('clear')
+  e.preventDefault(); e.clipboardData.setData('text/plain', selectedValues()); act({ msg: 'clear' })
 })
 document.addEventListener('paste', e => {
   if (editing || inField(e)) return
   const text = e.clipboardData.getData('text/plain')
   if (!text) return
-  e.preventDefault(); send('paste:' + enc(text))
+  e.preventDefault(); act({ msg: 'paste:' + enc(text) })
 })
 })()

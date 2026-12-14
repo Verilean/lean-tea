@@ -197,6 +197,36 @@ def spec : Spec := group "Sheet in a browser" [
     expectEq "G1, G2, H2" (← ["G1", "G2", "H2"].mapM cell) ["5", "x", "y"]
     expectEq "charts" (← js "String(document.querySelectorAll('.chart').length)") "0"
     expectEq "no failed step" (← js "String(document.body.textContent.includes('HTTP '))") "false"
+  ,
+  it "a paste after keys still waiting goes after them" do
+    slowReplies "m => 300"
+    press (cellSel "K1"); settled
+    typeText "5"; key "Enter"; typeText "6"; key "Enter"
+    paste "x"
+    settled
+    expectEq "K1:K3" (← ["K1", "K2", "K3"].mapM cell) ["5", "6", "x"]
+    expectEq "sent" (← js "window.__sent.slice(-3).map(s => s[0].split(':')[0]).join(',')") "set,set,paste"
+  ,
+  it "a chart button after keys still waiting charts the cell they lead to" do
+    press (cellSel "L1"); settled
+    typeText "3"; key "Enter"; typeText "4"; key "Enter"
+    press "a[data-msg=\"chart:bar\"]"
+    settled
+    expectEq "L1:L2" (← ["L1", "L2"].mapM cell) ["3", "4"]
+    let m ← model
+    expectEq "chart on L3" (m.endsWith "bar:L3") true
+    discard <| evaluate "window.leanTeaStep('chart-del:0')"
+  ,
+  it "Clear after keys still waiting clears the cell they lead to" do
+    slowReplies "m => 0"
+    press (cellSel "M3"); settled
+    typeText "z"; key "Enter"; settled
+    slowReplies "m => 300"
+    press (cellSel "M1"); settled
+    typeText "7"; key "Enter"; typeText "8"; key "Enter"
+    press "a[data-msg=\"clear\"]"
+    settled
+    expectEq "M1:M3" (← ["M1", "M2", "M3"].mapM cell) ["7", "8", ""]
 ]
 
 end SheetBrowserSpec
