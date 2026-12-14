@@ -80,8 +80,10 @@ def upstreamHeaders (g : GateConfig) (user : Option User) (req : Request)
   let passed := req.headers.filter fun (k, _) => !dropsRequestHeader k
   let cookie := (req.header? "cookie").bind (cookiesFor g)
   let who := match user with
-    | some u => #[("X-Forwarded-User", u.login), ("X-Forwarded-Email", u.email),
-                  ("X-Forwarded-Preferred-Username", u.login)]
+    | some u => #[("X-Forwarded-User", u.login), ("X-Forwarded-Preferred-Username", u.login)] ++
+      -- Only a checked address (see `UserInfo.email`); a client's own
+      -- X-Forwarded-* headers are dropped above, so none passes instead.
+      (if u.email.isEmpty then #[] else #[("X-Forwarded-Email", u.email)])
     | none => #[]
   passed
     ++ (cookie.map (fun c => #[("Cookie", c)])).getD #[]
@@ -349,10 +351,16 @@ private partial def tunnelPump (src dst : LeanTea.Net.Transport) (lastSeen : IO.
   let last ← lastSeen.get
   if idleMs != 0 && now ≥ last + idleMs then return
   let mut nextCheck := nextCheck
-  if now ≥ nextCheck then
-    unless ← alive do return
+  if checkMs != 0 && now ≥ nextCheck then
+    -- A session store that fails counts as no session.
+    unless ← (try alive catch _ => pure false) do return
     nextCheck := now + checkMs
-  let deadline := if idleMs == 0 then nextCheck else min (last + idleMs) nextCheck
+  let deadline :=
+    match idleMs != 0, checkMs != 0 with
+    | true, true => min (last + idleMs) nextCheck
+    | true, false => last + idleMs
+    | false, true => nextCheck
+    | false, false => 0
   match ← src.recv deadline with
   | some b =>
     lastSeen.set (← IO.monoMsNow)
@@ -361,7 +369,7 @@ private partial def tunnelPump (src dst : LeanTea.Net.Transport) (lastSeen : IO.
   | none =>
     -- The deadline (go round: the other direction may have moved
     -- `lastSeen`, or it is time to check), or the end of `src`.
-    if (← IO.monoMsNow) ≥ deadline then
+    if deadline != 0 && (← IO.monoMsNow) ≥ deadline then
       tunnelPump src dst lastSeen idleMs checkMs alive nextCheck
 
 /-- Copy from `src` to `dst` until `src` ends (or `limit` bytes, when
@@ -436,13 +444,17 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
       -- to receive or to send.
       let lastSeen ← IO.mkRef (← IO.monoMsNow)
       let firstCheck := (← IO.monoMsNow) + cfg.tunnelCheckMs
+      -- Whatever ends a direction (end of stream, a failed send, an
+      -- exception), both connections are closed, which ends the other.
       let back ← IO.asTask (prio := .dedicated) do
-        tunnelPump client up lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
+        try tunnelPump client up lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
+        finally
+          up.close
+          client.close
+      try tunnelPump up client lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
+      finally
         up.close
         client.close
-      tunnelPump up client lastSeen cfg.tunnelIdleMs cfg.tunnelCheckMs alive firstCheck
-      up.close
-      client.close
       let _ ← IO.wait back
     else
       let kept := h.lines.filter fun l => !["connection", "keep-alive"].contains (name l)
@@ -466,6 +478,15 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
       pump up client (limit.map (· - first.size))
   finally
     up.close
+
+/-- Whether the session `req` came with still belongs to `user` (signed
+    in, not expired, still allowed). Always true for a request made
+    without one (`-` routes). -/
+def sessionAlive (g : GateConfig) (sessions : Sessions) (req : Request) (user : Option User)
+    : IO Bool :=
+  match user with
+  | some u => return (← LeanTea.Auth.OAuth2.currentUser g sessions req).any (·.login == u.login)
+  | none => pure true
 
 /-- The proxy as a `Server.Takeover`: the gate's own routes and refusals,
     then `relay` to the upstream `pick` chooses (403 when it chooses none
@@ -493,9 +514,7 @@ def takeover (cfg : Config) (g : GateConfig) (sessions : Sessions)
       return respond (Response.text 403 "cross-origin request refused\n")
     let strip := if r.strip && normPrefix r.pathPrefix != "/" then some r.pathPrefix else none
     -- A tunnel lives on only while the session that opened it does.
-    let alive : IO Bool := match user with
-      | some u => return (← LeanTea.Auth.OAuth2.currentUser g sessions req).any (·.login == u.login)
-      | none => pure true
+    let alive := sessionAlive g sessions req user
     return some fun c leftover => relay cfg g user r.target req c leftover strip alive
   | none, .error ans => return respond ans  -- signing in may open a route
   | none, .ok _ => return respond (Response.text 403 "not allowed here\n")

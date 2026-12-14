@@ -71,9 +71,29 @@ def ofTcp (client : Socket.Client) : IO Transport := do
       let ms ← sendLimitMs.get
       if ms == 0 then (client.send b).block
       else
-        let sent ← (Async.race (do client.send b; pure true)
-          (do Std.Async.sleep (Std.Time.Millisecond.Offset.ofNat ms); pure false)).block
-        unless sent do throw (IO.userError s!"send: the peer took nothing in for {ms} ms")
+        /- "No progress for `ms`", as SO_SNDTIMEO on a descriptor, not "all
+           of `b` within `ms`": a large answer to a client that reads
+           steadily must not be cut off. So the bytes go in chunks, each
+           with its own limit. The send runs in the background and ends a
+           token; the select waits for the token or the timer, and drops
+           the timer when the send wins. -/
+        let chunk := 256 * 1024
+        let mut off := 0
+        while off < b.size do
+          let piece := b.extract off (off + chunk)
+          let failed ← IO.mkRef (none : Option IO.Error)
+          let sent : Async Bool := do
+            let done ← Std.CancellationToken.new
+            discard <| MonadAsync.async (t := AsyncTask) (do
+              try client.send piece catch e => failed.set (some e)
+              done.cancel)
+            let timer ← Selector.sleep (Std.Time.Millisecond.Offset.ofNat ms)
+            Selectable.one #[.case done.selector (fun _ => pure true),
+                             .case timer (fun _ => pure false)]
+          unless ← sent.block do
+            throw (IO.userError s!"send: the peer took nothing in for {ms} ms")
+          if let some e ← failed.get then throw e
+          off := off + chunk
     setSendTimeout := fun ms => sendLimitMs.set ms
     shutdownWrite := try (client.shutdown).block catch _ => pure ()
     close := do

@@ -211,17 +211,6 @@ structure UserInfo where
 /-- A provider's userinfo JSON as a `UserInfo`; `raw` is the body it came from. -/
 def userInfoOfJson (j : Json) (raw : String := "") : UserInfo :=
   let email := jStr j "email"
-  let sub :=
-    let s := jStr j "sub"
-    if !s.isEmpty then s
-    else
-      -- GitHub uses `id` (numeric) instead of `sub`.
-      let i := jNat j "id"
-      if i > 0 then toString i else email
-  -- GitHub's `name` field is `name`; picture is `avatar_url`.
-  let picture :=
-    let p := jStr j "picture"
-    if !p.isEmpty then p else jStr j "avatar_url"
   -- The address counts only when the provider says it checked it (OIDC
   -- `email_verified`): otherwise anyone could sign up with someone
   -- else's address and be let in under it, or be passed on as its owner.
@@ -229,6 +218,17 @@ def userInfoOfJson (j : Json) (raw : String := "") : UserInfo :=
     | .ok (.bool b) => b
     | .ok (.str s) => s == "true"
     | _ => false
+  let sub :=
+    let s := jStr j "sub"
+    if !s.isEmpty then s
+    else
+      -- GitHub uses `id` (numeric) instead of `sub`.
+      let i := jNat j "id"
+      if i > 0 then toString i else if verified then email else ""
+  -- GitHub's `name` field is `name`; picture is `avatar_url`.
+  let picture :=
+    let p := jStr j "picture"
+    if !p.isEmpty then p else jStr j "avatar_url"
   let login :=
     [jStr j "login", jStr j "preferred_username", if verified then email else ""].find?
       (!·.isEmpty) |>.getD ""

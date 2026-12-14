@@ -83,7 +83,14 @@ structure Limits where
   /-- Connections served at once. One more is answered `503` and closed. -/
   maxConnections : Nat := 1024
   /-- A send the client does not take in within this many ms ends the
-      connection (a client that stops reading a response). 0: no limit. -/
+      connection (a client that stops reading a response). It bounds the
+      time without progress, not the whole response. 0: no limit.
+
+      On libuv sockets (`serve`, `serveConcurrent`) the send that timed
+      out keeps its buffer and descriptor until the kernel gives up on
+      the peer, after the connection's place is free again; a server open
+      to clients that may stall on purpose wants `serveThreads`, whose
+      descriptors close at once. -/
   sendTimeoutMs : Nat := 30000
   /-- Largest request, head and body, read before the handler runs; a
       larger `Content-Length` is answered `413` before its body is read. -/

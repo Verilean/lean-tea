@@ -876,6 +876,16 @@ def run : IO LSpec := do
   let exp := (← wallSec) + 3600
   let alice ← sessions.create (userOf "alice@example.com") exp
   let bob ← sessions.create (userOf "bob@example.com") exp
+  -- The check an open tunnel repeats: the session it was opened with.
+  let withCookie (v : String) : Request :=
+    { method := "GET", path := "/stream", query := "", body := .empty, version := "HTTP/1.1",
+      headers := #[("host", "127.0.0.1"), ("cookie", s!"{g.cookieName}={v}")] }
+  let carol ← sessions.create (userOf "carol@example.com") exp
+  let aliveBefore ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
+  let otherUser ← sessionAlive g sessions (withCookie carol) (some (userOf "alice@example.com"))
+  sessions.drop carol
+  let aliveAfter ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
+  let guest ← sessionAlive g sessions (withCookie "nothing") none
   let carol ← sessions.create (userOf "carol@example.com") exp
   -- Apps under path prefixes, one sign-in for all of them.
   let mAlice ← ask "/manager/x" alice
@@ -963,6 +973,13 @@ def run : IO LSpec := do
   let (o7, p7) ← tcpPair 18789
   let (up7, goneEnds) ← tunnelEnds g aSock o7 p7 (pure ()) { routes := [], tunnelCheckMs := 200 }
     (alive := pure false)
+  -- Traffic keeps a tunnel open past the idle time: frames every 100 ms
+  -- for 900 ms with a 300 ms idle limit, then it ends about 300 ms on.
+  let (o8, p8) ← tcpPair 18797
+  let (up8, busyEnds) ← tunnelEnds g aSock o8 p8 (do
+      for _ in [0:9] do
+        o8.send (frame "tick")
+        IO.sleep 100) { routes := [], tunnelIdleMs := 300 }
   -- No send timeout, and a client that never takes data in: its `send`
   -- blocks until the connection is closed. When the client stops sending,
   -- only the end of that direction can free the other.
@@ -1008,6 +1025,8 @@ def run : IO LSpec := do
       (statusOf post == "403" && statusOf postSame == "200") s!"{post} / {postSame}",
     it s!"a response is relayed as it arrives (first part {firstMs} ms, all {allMs} ms)"
       (firstMs < 450 && allMs ≥ 550 && hasSubstr slowText "first\n" && hasSubstr slowText "second\n") slowText,
+    it "an open tunnel's session check: true while signed in as that user, false after sign-out"
+      (aliveBefore && !otherUser && !aliveAfter && guest),
     it "a WebSocket upgrade becomes a tunnel to the user's upstream"
       (hasSubstr (text (head.getD .empty)) "101 Switching Protocols" && echoed == "alice:hello") echoed,
     it "a cross-origin WebSocket upgrade is 403" (statusOf wsCross == "403") wsCross,
@@ -1040,9 +1059,11 @@ def run : IO LSpec := do
     it s!"a tunnel to a client that reads nothing ends after the send timeout ({stalledTunnel} ms)"
       (up4 && stalledTunnel < 2500),
     it s!"a tunnel on which nothing moves ends after the idle time ({idleEnds} ms)"
-      (up6 && idleEnds < 2000),
+      (up6 && idleEnds ≥ 200 && idleEnds < 2000),
     it s!"a tunnel whose session is gone ends at the next check ({goneEnds} ms)"
-      (up7 && goneEnds < 2000),
+      (up7 && goneEnds ≥ 100 && goneEnds < 2000),
+    it s!"traffic keeps a tunnel open past the idle time ({busyEnds} ms after the last frame)"
+      (up8 && busyEnds ≥ 100 && busyEnds < 2000),
     it s!"a streamed response to a client that reads nothing ends too ({stalledStream} ms)"
       (up5 && stalledStream < 2500),
     it s!"with no send timeout, a client that stops sending ends the tunnel though it reads nothing ({halfClosed} ms)"
