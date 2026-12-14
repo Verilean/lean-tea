@@ -139,6 +139,7 @@ jobs:
       - name: Sheet in a browser (sheet_browser_spec over CDP, slow replies included)
         timeout-minutes: 4
         run: |
+          google-chrome --version
           ./.lake/build/bin/sheet_serve --port 8014 --host 127.0.0.1 & srv=$!
           prof="$(mktemp -d)"
           google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9222 \

@@ -129,9 +129,18 @@ def paste (tsv : String) : StepM Unit :=
     " { clipboardData: dt, bubbles: true })) })()")
 
 def spec : Spec := group "Sheet in a browser" [
-  it "typing and Enter fill a column; a formula points at a dragged range" do
+  it "the page loads with its script, in the front tab" do
+    discard <| evaluate "window.__errors = []; window.addEventListener('error', e => window.__errors.push(e.message))"
     navigate "/"
     waitFor (cellSel "A1")
+    cdp "Page.bringToFront" (Json.mkObj [])
+    let state ← js ("JSON.stringify({ sheet: typeof window.sheetIdle, step: typeof window.leanTeaStep," ++
+      " focus: document.hasFocus(), visible: document.visibilityState, agent: navigator.userAgent," ++
+      " scripts: Array.from(document.scripts).map(s => s.src) })")
+    IO.println s!"    page: {state}"
+    expectEq "sheet.js running" (← js "typeof window.sheetIdle") "function"
+  ,
+  it "typing and Enter fill a column; a formula points at a dragged range" do
     press (cellSel "A1"); settled
     typeText "Item"; key "Enter"
     for v in ["10", "20", "30"] do typeText v; key "Enter"
