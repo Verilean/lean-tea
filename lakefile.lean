@@ -93,7 +93,7 @@ lean_lib LeanJs where
 lean_lib Examples where
   srcDir := "examples"
   roots := #[
-    `Sheet.App, `Sheet.Store,
+    `Sheet.Formula, `Sheet.Chart, `Sheet.App, `Sheet.Store,
     `Reversi.Game,
     `Breezehollow.Game,
     `Tools.GenSite, `Tools.StaticSite,
@@ -475,6 +475,12 @@ The Persist-related smokes (sqlite / query / migrate / auth_proof /
 safequery) are consolidated into `persist_spec` — see further below.
 The construction-time security smokes (safehtml / safepath / safecmd /
 safeheader / saferedirect) are consolidated into `security_spec`. -/
+
+/-- Sheet in a real browser over CDP; needs `sheet_serve` and a
+    headless Chrome (see the module doc). -/
+lean_exe sheet_browser_spec where
+  srcDir := "examples"
+  root := `Sheet.BrowserSpec
 
 /-- WebSpec end-to-end smoke against `counter_web`. Skipped in CI
     because it needs a live Chrome (`--remote-debugging-port=9222`)

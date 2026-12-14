@@ -106,7 +106,7 @@ Every example here is real and runnable:
 | Counter (TUI) | `lake exe counter` | `examples/Counter/` |
 | Quiz (TUI) | `lake exe quiz` | `examples/Quiz/` |
 | Counter (browser) | `lake exe counter_web` | `examples/CounterWeb/` |
-| Sheet (functional spreadsheet + MCP) | `lake exe sheet_serve` | `examples/Sheet/` |
+| Sheet (spreadsheet: formulas, charts) | `lake exe sheet_serve` | `examples/Sheet/` |
 | Reversi (server SPA) | `lake exe reversi_serve` | `examples/Reversi/` |
 | Chrome-CDP MCP | `lake exe chrome_cdp_mcp_serve` | `examples/ChromeCdpMcp/` |
 | Browser MCP (Playwright) | `lake exe browser_mcp_serve` | `examples/BrowserMcp/` |

@@ -46,9 +46,19 @@ window.speakLine = function(text, rate, liaison){
 }
 const root = document.getElementById('app')
 let model = root.dataset.model || ''
-async function step(msg, opts){
+// Steps run one at a time, in the order they were asked for, and each
+// sends the model the previous one left: two quick clicks must not both
+// start from the same model and have the later reply undo the earlier.
+let steps = Promise.resolve()
+function step(msg, opts){
+  const run = steps.then(() => runStep(msg, opts))
+  steps = run.catch(() => {})
+  return run
+}
+async function runStep(msg, opts){
   opts = opts || {}
-  root.style.opacity = 0.55
+  // Dim the app only when a step is slow, so quick steps do not flicker.
+  const dim = setTimeout(() => { root.style.opacity = 0.55 }, 150)
   try {
     const url = '/api/step' + (msg ? ('?msg=' + encodeURIComponent(msg)) : '')
     const r = await fetch(url, { headers: { 'X-Model': model }, cache:'no-store' })
@@ -56,6 +66,7 @@ async function step(msg, opts){
     model = r.headers.get('X-Model') || ''
     root.dataset.model = model
     root.innerHTML = await r.text()
+    document.dispatchEvent(new CustomEvent('leantea:render', { detail: { msg } }))
     /* History API: if the server sent an `X-Url` header, push it
        into the address bar so the Back button replays the right
        state. `opts.replace` skips pushState — used when handling a
@@ -65,8 +76,11 @@ async function step(msg, opts){
       try { history.pushState({ model }, '', newUrl) } catch(e){}
     }
   } catch(e){ root.innerHTML = '<p style="color:#fca5a5">通信エラー: '+escHtml(e.message)+'</p>' }
-  finally { root.style.opacity = 1 }
+  finally { clearTimeout(dim); root.style.opacity = 1 }
 }
+// For page scripts that send messages themselves (keyboard, drag); the
+// promise settles once this message's page is in.
+window.leanTeaStep = step
 
 // Restore state on Back / Forward — re-issue the step with the same
 // path so the server's `urlToMsg` derives the Msg fresh.
