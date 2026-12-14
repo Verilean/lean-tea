@@ -88,6 +88,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-lake-
 
+      # Lake does not track files read by include_str, so a cached module
+      # would keep an old copy of an asset it embeds (runtime.js, sheet.js).
+      - name: Rebuild modules that embed files with include_str
+        run: |
+          git grep -l 'include_str "' -- '*.lean' | while read -r f; do
+            m="${f#examples/}"; m="${m%.lean}"
+            rm -f .lake/build/lib/lean/"$m".* .lake/build/ir/"$m".*
+          done
+
       - name: Install libpq-dev, libssl-dev (LEANTEA_POSTGRES=1, LEANTEA_TLS=1 builds) and xmlsec1 (SAML signature tests)
         run: sudo apt-get update && sudo apt-get install -y libpq-dev libssl-dev pkg-config xmlsec1
 
