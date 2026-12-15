@@ -674,7 +674,7 @@ def audit20261214Spec : IO LSpec := do
     ]
   ]
 
-/-! ## Limits, Host names and checked e-mail (audit 2026-12-14, D1–D3) -/
+/-! ## Limits, Host names and checked e-mail (audit 2026-12-14, D1–D3, M11) -/
 
 open LeanTea.Net LeanTea.Net.Http in
 def auditBSpec : IO LSpec := do
@@ -694,6 +694,11 @@ def auditBSpec : IO LSpec := do
     t.close
     pure ((String.fromUTF8? (r.getD .empty)).getD "")
   let status (head : String) : String := ((head.splitOn " ").getD 1 "")
+  let ask' (p : UInt16) : IO String := do
+    let t ← Transport.connectTcp "127.0.0.1" p
+    t.send "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
+    let r ← t.recv ((← IO.monoMsNow) + 3000); t.close
+    pure ((String.fromUTF8? (r.getD .empty)).getD "")
   let tooBig ← ask "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5000\r\n\r\n"
   IO.sleep 100
   -- `a` takes the only place and reads none of its 32 MiB answer.
@@ -756,6 +761,24 @@ def auditBSpec : IO LSpec := do
     let r ← t.recv ((← IO.monoMsNow) + 3000); t.close
     pure ((String.fromUTF8? (r.getD .empty)).getD "")
   staller.close
+  /- M11: FastServer with one place and a 1 s send limit. A client that
+     asks for 32 MiB and reads none of it holds the place (the next one
+     gets 503), then loses it, and the server answers again. -/
+  let fastPort : UInt16 := 18801
+  let _ ← IO.asTask (prio := .dedicated) (FastServer.serve fastPort 1
+    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
+                      else Response.text 200 "ok"))
+    (maxConnections := 1) (sendTimeoutMs := 1000))
+  IO.sleep 300
+  let fastStaller ← Transport.connectTcp "127.0.0.1" fastPort
+  fastStaller.send "GET /big HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
+  IO.sleep 200
+  let fastBusy ← ask' fastPort
+  -- The first send returns what fit after the limit, the next one fails
+  -- after another: about two limits in all.
+  IO.sleep 4000
+  let fastFreed ← ask' fastPort
+  fastStaller.close
   /- D3: a Host the server was not told about gets 421. -/
   let req (host : Option String) : Request :=
     { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
@@ -781,6 +804,8 @@ def auditBSpec : IO LSpec := do
       ((tail.splitOn "again").length > 1) (tail.take 60).toString,
     it "libuv: a client that reads nothing holds its place, then loses it after the send limit"
       (status stallBusy == "503" && status stallFreed == "200") s!"{(stallBusy.take 12).toString} / {(stallFreed.take 12).toString}",
+    it "FastServer: a client that reads nothing holds the only place, then loses it after the send limit"
+      (status fastBusy == "503" && status fastFreed == "200") s!"{(fastBusy.take 12).toString} / {(fastFreed.take 12).toString}",
     it "loopback names pass, others and a missing Host get 421"
       (hosts == [200, 200, 200, 421, 421, 421]) s!"{hosts}",
     it "hostName drops the port and case" (hostName "Example.COM:80" == "example.com" && hostName "[::1]:8080" == "[::1]"),
