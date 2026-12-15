@@ -359,6 +359,10 @@ function paintSelection(a, b){
 
 document.addEventListener('mousedown', e => {
   if (e.button !== 0) return
+  // preventDefault below also stops the browser from moving the focus into
+  // this frame when the page is shown inside an iframe; take it here, or the
+  // keys typed next go to the outer page.
+  if (!document.hasFocus()) window.focus()
   const item = e.target.closest('.fn-item')
   if (item) { e.preventDefault(); insertFunction(item.dataset.fn); return }
   const fnButton = e.target.closest('[data-fn-menu]')
