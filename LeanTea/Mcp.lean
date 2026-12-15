@@ -405,11 +405,16 @@ newline-delimited JSON-RPC on its stdin/stdout. `stdioBridge` is that
 command for a server reached over HTTP: each line from stdin is POSTed
 to the server, and its reply is written to stdout as one line.
 
-* A notification (no `id`) never gets output, even when the POST fails.
-* A request whose POST fails (connection refused, a non-200 status, a
-  reply that is not JSON) gets a JSON-RPC error with code -32000 and
-  the request's `id`, so the client does not wait for an answer that
-  will never come.
+Whether there is output is decided by the message, not by the server's
+answer:
+
+* A notification (no `id`) never gets output: not when the POST fails,
+  and not when the server answers it with a JSON body anyway.
+* A request (an `id`) always gets exactly one line. When the POST does
+  not give a JSON reply (connection refused, a status other than 200,
+  `204 No Content`, a body that is not JSON), that line is a JSON-RPC
+  error with code -32000 and the request's `id`, so the client does not
+  wait for an answer that will never come.
 
 The bridge speaks plain HTTP (`LeanTea.Net.HttpClient`), so the token
 travels in clear text. Use it for a server on the same machine. -/
@@ -425,25 +430,36 @@ private def requestId? (msg : String) : Option Json :=
   | .error _ => none
 
 /-- Forward one JSON-RPC message to `url`. Returns the line to write
-    back, or `none` when there is nothing to write. Never throws. -/
+    back: `none` for a notification, whatever the server answered; for a
+    request, the server's JSON reply or an error with the request's `id`.
+    Never throws. -/
 def bridgeOnce (url : String) (token : Option String) (msg : String) : IO (Option String) := do
   let headers := match token with
     | some t => #[("Authorization", s!"Bearer {t}")]
     | none => #[]
-  let fail (why : String) : Option String :=
-    (requestId? msg).map fun id => (jsonErr id (-32000) s!"mcp bridge: {why}").compress
-  try
-    let r ← LeanTea.Net.HttpClient.postJsonUrl url msg.toUTF8 headers
-    if r.status == 204 then return none
-    let body := r.bodyText.trimAscii.toString
-    if r.status != 200 then
-      let detail := String.ofList (((body.splitOn "\n").head?.getD "").toList.take 200)
-      return fail s!"{url} answered HTTP {r.status}: {detail}"
-    match Json.parse body with
-    | .ok j => return some j.compress
-    | .error e => return fail s!"{url} sent a reply that is not JSON: {e}"
-  catch e =>
-    return fail s!"request to {url} failed: {e}"
+  let post : IO LeanTea.Net.HttpClient.Response :=
+    LeanTea.Net.HttpClient.postJsonUrl url msg.toUTF8 headers
+  match requestId? msg with
+  | none =>
+    -- A notification: delivered if the server takes it, never answered.
+    try discard post catch _ => pure ()
+    return none
+  | some id =>
+    let fail (why : String) : Option String :=
+      some (jsonErr id (-32000) s!"mcp bridge: {why}").compress
+    try
+      let r ← post
+      let body := r.bodyText.trimAscii.toString
+      if r.status == 204 then
+        return fail s!"{url} answered the request with no content (HTTP 204)"
+      if r.status != 200 then
+        let detail := String.ofList (((body.splitOn "\n").head?.getD "").toList.take 200)
+        return fail s!"{url} answered HTTP {r.status}: {detail}"
+      match Json.parse body with
+      | .ok j => return some j.compress
+      | .error e => return fail s!"{url} sent a reply that is not JSON: {e}"
+    catch e =>
+      return fail s!"request to {url} failed: {e}"
 
 /-- Run the bridge until stdin closes. `url` is the server's MCP
     endpoint (`http://127.0.0.1:PORT/mcp`); `token`, when given, is

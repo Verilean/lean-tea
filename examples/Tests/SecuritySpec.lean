@@ -395,6 +395,10 @@ def mcpAccessSpec : IO LSpec := do
 def bridgePort : UInt16 := 18790
 /-- Nothing listens here. -/
 def deadPort : UInt16 := 18791
+/-- A server that answers every POST with a JSON body. -/
+def chattyPort : UInt16 := 18792
+/-- A server that answers every POST with 204 No Content. -/
+def silentPort : UInt16 := 18793
 
 /-- The `(id, error code, error message)` of a reply line. -/
 def replyParts (line : Option String) : Option (Lean.Json × Int × String) := do
@@ -445,6 +449,20 @@ def mcpBridgeSpec : IO LSpec := do
   let outIds := outLines.filterMap fun l => (replyParts (some l)).map (·.1)
   let downOut ← runBridge dead none (strId ++ "\n" ++ note ++ "\n")
   let refused ← try let _ ← runBridge "https://127.0.0.1/mcp" none ""; pure false catch _ => pure true
+  /- Stubs that answer the wrong way for the message: output follows the
+     message (request or notification), not the server's answer. -/
+  let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve chattyPort "127.0.0.1"
+    (fun _ => pure { status := 200, headers := #[("content-type", "application/json")],
+                     body := "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}".toUTF8 }))
+  let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve silentPort "127.0.0.1"
+    (fun _ => pure { status := 204 }))
+  IO.sleep 200
+  let chatty := s!"http://127.0.0.1:{chattyPort}/mcp"
+  let silent := s!"http://127.0.0.1:{silentPort}/mcp"
+  let noteAnswered ← LeanTea.Mcp.bridgeOnce chatty none note
+  let callUnanswered ← LeanTea.Mcp.bridgeOnce silent none call
+  let noteSilent ← LeanTea.Mcp.bridgeOnce silent none note
+  let stubOut ← runBridge silent none (note ++ "\n" ++ strId ++ "\n")
   return group "MCP stdio bridge" [
     it "a request is answered with the server's reply and its id"
       (match replyParts good, good with
@@ -463,7 +481,16 @@ def mcpBridgeSpec : IO LSpec := do
       (outIds == [Lean.Json.num 1, Lean.Json.num 2] && outLines.length == 2) out,
     it "stdioBridge reports a dead server per request and stays up"
       (((downOut.splitOn "\n").filter (!·.isEmpty)).length == 1 && hasSub downOut "\"abc\"") downOut,
-    it "stdioBridge refuses a URL that is not http://" refused
+    it "stdioBridge refuses a URL that is not http://" refused,
+    it "a notification the server answers with JSON still gets no output"
+      noteAnswered.isNone s!"{noteAnswered}",
+    it "a request answered with 204 gets a JSON-RPC error with its id"
+      (match replyParts callUnanswered with
+       | some (id, code, msg) => id == Lean.Json.num 7 && code == -32000 && hasSub msg "204"
+       | none => false) s!"{callUnanswered}",
+    it "a notification answered with 204 gets no output" noteSilent.isNone,
+    it "stdioBridge against a 204 server: one error line, for the request only"
+      (((stubOut.splitOn "\n").filter (!·.isEmpty)).length == 1 && hasSub stubOut "\"abc\"") stubOut
   ]
 
 /-! ## WebSocket origin checks -/
