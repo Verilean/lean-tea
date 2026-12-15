@@ -674,6 +674,123 @@ def audit20261214Spec : IO LSpec := do
     ]
   ]
 
+/-! ## Limits, Host names and checked e-mail (audit 2026-12-14, D1–D3) -/
+
+open LeanTea.Net LeanTea.Net.Http in
+def auditBSpec : IO LSpec := do
+  /- D1: one connection at a time, 400 ms to take a send in, 2000 bytes
+     a request. -/
+  let port : UInt16 := 18796
+  let big := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 120)
+  let handler : Handler := fun req =>
+    pure (if req.path == "/big" then { status := 200, body := big } else Response.text 200 "ok")
+  let _ ← IO.asTask (prio := .dedicated) (Server.serveThreads port "127.0.0.1" handler
+    (limits := { maxConnections := 1, sendTimeoutMs := 400, maxRequestBytes := 2000 }))
+  IO.sleep 300
+  let ask (raw : String) : IO String := do
+    let t ← Transport.connectTcp "127.0.0.1" port
+    t.send raw.toUTF8
+    let r ← t.recv ((← IO.monoMsNow) + 3000)
+    t.close
+    pure ((String.fromUTF8? (r.getD .empty)).getD "")
+  let status (head : String) : String := ((head.splitOn " ").getD 1 "")
+  let tooBig ← ask "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5000\r\n\r\n"
+  IO.sleep 100
+  -- `a` takes the only place and reads none of its 32 MiB answer.
+  let a ← Transport.connectTcp "127.0.0.1" port
+  a.send "GET /big HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
+  IO.sleep 200
+  let busy ← ask "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+  IO.sleep 1500
+  let freed ← ask "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+  a.close
+  /- A libuv server with a 300 ms send limit, and a client that reads
+     32 MiB slowly but steadily (a receive every 5 ms, a few seconds;
+     more than the socket buffers hold): the limit is on time without
+     progress, so the whole body arrives and the connection is still
+     served afterwards (keep-alive: a second request on it is answered). -/
+  let slowPort : UInt16 := 18798
+  let body4 := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 121)
+  let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent slowPort "127.0.0.1"
+    (fun req => pure (if req.path == "/again" then Response.text 200 "again"
+                      else { status := 200, body := body4 }))
+    (limits := { sendTimeoutMs := 300 }))
+  IO.sleep 300
+  let slow ← Transport.connectTcp "127.0.0.1" slowPort
+  slow.send "GET / HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
+  let mut got := 0
+  let start ← IO.monoMsNow
+  while got < body4.size do
+    match ← slow.recv ((← IO.monoMsNow) + 5000) with
+    | some b => got := got + b.size; IO.sleep 5
+    | none => break
+  let slowMs := (← IO.monoMsNow) - start
+  slow.send "GET /again HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
+  let mut tail := ""
+  repeat
+    match ← slow.recv ((← IO.monoMsNow) + 3000) with
+    | some b => tail := tail ++ (String.fromUTF8? b).getD ""
+    | none => break
+  slow.close
+  /- The same server and a client that reads nothing at all: after the
+     send limit its connection is given up, so its place is free again
+     and the server still answers. -/
+  let stallPort : UInt16 := 18799
+  let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent stallPort "127.0.0.1"
+    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
+                      else Response.text 200 "ok"))
+    (limits := { sendTimeoutMs := 1000, maxConnections := 1 }))
+  IO.sleep 300
+  let staller ← Transport.connectTcp "127.0.0.1" stallPort
+  staller.send "GET /big HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
+  IO.sleep 200
+  let stallBusy ← do
+    let t ← Transport.connectTcp "127.0.0.1" stallPort
+    t.send "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
+    let r ← t.recv ((← IO.monoMsNow) + 3000); t.close
+    pure ((String.fromUTF8? (r.getD .empty)).getD "")
+  IO.sleep 2500
+  let stallFreed ← do
+    let t ← Transport.connectTcp "127.0.0.1" stallPort
+    t.send "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
+    let r ← t.recv ((← IO.monoMsNow) + 3000); t.close
+    pure ((String.fromUTF8? (r.getD .empty)).getD "")
+  staller.close
+  /- D3: a Host the server was not told about gets 421. -/
+  let req (host : Option String) : Request :=
+    { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
+      headers := match host with | some h => #[("host", h)] | none => #[] }
+  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text 200 "dav"))
+  let st (h : Option String) : IO Nat := return (← dav (req h)).status
+  let hosts ← [some "127.0.0.1:8021", some "LOCALHOST", some "[::1]:80", some "evil.test:8021",
+               some "127.0.0.1.evil.test", none].mapM st
+  /- D2: an address the provider did not say it checked is not passed on. -/
+  let info (j : String) : LeanTea.Auth.OAuth2.UserInfo :=
+    LeanTea.Auth.OAuth2.userInfoOfJson ((Lean.Json.parse j).toOption.getD .null)
+  let checked := info "{\"sub\":\"1\",\"preferred_username\":\"al\",\"email\":\"al@x.test\",\"email_verified\":true}"
+  let unchecked := info "{\"sub\":\"2\",\"preferred_username\":\"eve\",\"email\":\"boss@x.test\",\"email_verified\":false}"
+  let github := info "{\"id\":3,\"login\":\"octo\",\"email\":\"boss@x.test\"}"
+  let noSub := info "{\"preferred_username\":\"eve\",\"email\":\"boss@x.test\"}"
+  return group "Audit 2026-12-14 (limits, Host, e-mail)" [
+    it "a Content-Length over the limit is refused before its body" (status tooBig == "413") tooBig,
+    it "a connection over the limit gets 503" (status busy == "503") busy,
+    it "a client that reads nothing frees its place after the send timeout" (status freed == "200") freed,
+    it s!"a slow but steady reader gets a whole 32 MiB body from a libuv server ({got} bytes in {slowMs} ms)"
+      (got > 32 * 1024 * 1024 && slowMs > 600),
+    it "…and its keep-alive connection still answers the next request"
+      ((tail.splitOn "again").length > 1) (tail.take 60).toString,
+    it "libuv: a client that reads nothing holds its place, then loses it after the send limit"
+      (status stallBusy == "503" && status stallFreed == "200") s!"{(stallBusy.take 12).toString} / {(stallFreed.take 12).toString}",
+    it "loopback names pass, others and a missing Host get 421"
+      (hosts == [200, 200, 200, 421, 421, 421]) s!"{hosts}",
+    it "hostName drops the port and case" (hostName "Example.COM:80" == "example.com" && hostName "[::1]:8080" == "[::1]"),
+    it "a checked address is kept" (checked.email == "al@x.test" && checked.login == "al"),
+    it "an unchecked address is dropped, the user name stays"
+      (unchecked.email == "" && unchecked.login == "eve") s!"{repr unchecked}",
+    it "GitHub's /user address (no flag) is dropped" (github.email == "" && github.login == "octo"),
+    it "an unchecked address does not stand in for a missing sub" (noSub.sub == "" && noSub.email == "")
+  ]
+
 def allSpecs : LSpec := group "LeanTEA construction-time security" [
   safeHtmlSpec,
   safePathSpec,
@@ -691,6 +808,7 @@ def main : IO Unit := do
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
   let au ← audit20261214Spec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au])
+  let ab ← auditBSpec
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8

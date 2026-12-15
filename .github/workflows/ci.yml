@@ -142,6 +142,8 @@ jobs:
           up
           curl -fsS -X POST -H 'x-model: A1/' --data 'ref=B2&formula=%3D6*7' \
             'http://127.0.0.1:8013/api/step?msg=set' > /dev/null
+          # Another name for 127.0.0.1 (DNS rebinding) is refused.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.test:8013' http://127.0.0.1:8013/)" = 421
           # A step without the page's model (a cross-site <img>, say) must not save.
           curl -fsS 'http://127.0.0.1:8013/api/step?msg=clear%3AB2' > /dev/null
           kill "$pid"; wait "$pid" || true

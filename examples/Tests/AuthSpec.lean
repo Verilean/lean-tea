@@ -830,9 +830,10 @@ def upgradeRequest : Request := {
     and how long the relay took to end after `act` (at most 3 s). -/
 def tunnelEnds (g : GateConfig) (aSock : System.FilePath) (ours srv : Transport)
     (act : IO Unit) (cfg : LeanTea.Auth.Proxy.Config := { routes := [] }) (req := upgradeRequest)
-    (expect := "101") : IO (Bool × Nat) := do
+    (expect := "101") (alive : IO Bool := pure true) : IO (Bool × Nat) := do
   let r ← IO.asTask (prio := .dedicated)
-    (relay cfg g (some (userOf "alice@example.com")) (.unix aSock.toString) req srv .empty)
+    (relay cfg g (some (userOf "alice@example.com")) (.unix aSock.toString) req srv .empty
+      (alive := alive))
   let head ← ours.recv ((← IO.monoMsNow) + 3000)
   let ok := (String.fromUTF8? (head.getD .empty)).any (fun h => (h.splitOn s!" {expect} ").length > 1)
   act
@@ -875,6 +876,23 @@ def run : IO LSpec := do
   let exp := (← wallSec) + 3600
   let alice ← sessions.create (userOf "alice@example.com") exp
   let bob ← sessions.create (userOf "bob@example.com") exp
+  -- The check an open tunnel repeats: the session it was opened with.
+  let withCookie (v : String) : Request :=
+    { method := "GET", path := "/stream", query := "", body := .empty, version := "HTTP/1.1",
+      headers := #[("host", "127.0.0.1"), ("cookie", s!"{g.cookieName}={v}")] }
+  let carol ← sessions.create (userOf "carol@example.com") exp
+  let aliveBefore ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
+  let otherUser ← sessionAlive g sessions (withCookie carol) (some (userOf "alice@example.com"))
+  sessions.drop carol
+  let aliveAfter ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
+  let guest ← sessionAlive g sessions (withCookie "nothing") none
+  -- No checked address: no X-Forwarded-Email upstream, not even the client's own.
+  let noMail : User := { userOf "carol@example.com" with email := "" }
+  let spoofed : Request := { withCookie carol with
+    headers := #[("host", "127.0.0.1"), ("X-Forwarded-Email", "boss@example.com"),
+                 ("X_Forwarded_Email", "boss@example.com")] }
+  let sentNoMail := upstreamHeaders g (some noMail) spoofed
+  let sentMail := upstreamHeaders g (some (userOf "carol@example.com")) spoofed
   let carol ← sessions.create (userOf "carol@example.com") exp
   -- Apps under path prefixes, one sign-in for all of them.
   let mAlice ← ask "/manager/x" alice
@@ -955,6 +973,21 @@ def run : IO LSpec := do
   let floodReq : Request := { method := "GET", path := "/flood", query := "", body := .empty,
                               headers := #[("host", "127.0.0.1")], version := "HTTP/1.1" }
   let (up5, stalledStream) ← tunnelEnds g aSock o5 p5 (pure ()) quick floodReq "200"
+  -- A tunnel nobody uses ends after the idle time; one whose session is
+  -- gone (signed out, expired, taken off the list) ends at the next check.
+  let (o6, p6) ← tcpPair 18788
+  let (up6, idleEnds) ← tunnelEnds g aSock o6 p6 (pure ()) { routes := [], tunnelIdleMs := 300 }
+  let (o7, p7) ← tcpPair 18789
+  let (up7, goneEnds) ← tunnelEnds g aSock o7 p7 (pure ()) { routes := [], tunnelCheckMs := 200 }
+    (alive := pure false)
+  -- Traffic keeps a tunnel open past the idle time: frames every 100 ms
+  -- for 900 ms with a 300 ms idle limit, then it ends about 300 ms on.
+  let (o8, p8) ← tcpPair 18797
+  let (up8, busyEnds) ← tunnelEnds g aSock o8 p8 (do
+      for _ in [0:9] do
+        -- A tunnel closed too early must fail this check, not end the spec.
+        try o8.send (frame "tick") catch _ => pure ()
+        IO.sleep 100) { routes := [], tunnelIdleMs := 300 }
   -- No send timeout, and a client that never takes data in: its `send`
   -- blocks until the connection is closed. When the client stops sending,
   -- only the end of that direction can free the other.
@@ -1000,6 +1033,13 @@ def run : IO LSpec := do
       (statusOf post == "403" && statusOf postSame == "200") s!"{post} / {postSame}",
     it s!"a response is relayed as it arrives (first part {firstMs} ms, all {allMs} ms)"
       (firstMs < 450 && allMs ≥ 550 && hasSubstr slowText "first\n" && hasSubstr slowText "second\n") slowText,
+    it "an open tunnel's session check: true while signed in as that user, false after sign-out"
+      (aliveBefore && !otherUser && !aliveAfter && guest),
+    it "no checked address: no X-Forwarded-Email upstream, a spoofed one included"
+      (!sentNoMail.any (fun (k, _) => k.toLower.replace "_" "-" == "x-forwarded-email") &&
+        sentMail.any (·.1 == "X-Forwarded-Email") &&
+        (sentMail.filter (fun (k, _) => k.toLower.replace "_" "-" == "x-forwarded-email")).size == 1)
+      s!"{sentNoMail}",
     it "a WebSocket upgrade becomes a tunnel to the user's upstream"
       (hasSubstr (text (head.getD .empty)) "101 Switching Protocols" && echoed == "alice:hello") echoed,
     it "a cross-origin WebSocket upgrade is 403" (statusOf wsCross == "403") wsCross,
@@ -1031,6 +1071,12 @@ def run : IO LSpec := do
     it s!"a libuv close does not wait for a blocked send ({uvCloseMs} ms)" (uvBlocked && uvCloseMs < 300),
     it s!"a tunnel to a client that reads nothing ends after the send timeout ({stalledTunnel} ms)"
       (up4 && stalledTunnel < 2500),
+    it s!"a tunnel on which nothing moves ends after the idle time ({idleEnds} ms)"
+      (up6 && idleEnds ≥ 200 && idleEnds < 2000),
+    it s!"a tunnel whose session is gone ends at the next check ({goneEnds} ms)"
+      (up7 && goneEnds ≥ 100 && goneEnds < 2000),
+    it s!"traffic keeps a tunnel open past the idle time ({busyEnds} ms after the last frame)"
+      (up8 && busyEnds ≥ 100 && busyEnds < 2000),
     it s!"a streamed response to a client that reads nothing ends too ({stalledStream} ms)"
       (up5 && stalledStream < 2500),
     it s!"with no send timeout, a client that stops sending ends the tunnel though it reads nothing ({halfClosed} ms)"
