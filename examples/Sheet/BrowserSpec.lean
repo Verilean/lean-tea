@@ -8,7 +8,8 @@ and mouse events, so it covers `sheet.js` and the runtime as a user
 meets them: typing, Enter / Tab, arrows, pointing at cells while
 writing a formula, function suggestions, charts, paste, and — with the
 page's `fetch` replies held back on purpose — that nothing typed or
-clicked while a step is on its way is lost or undone.
+clicked while a step is on its way is lost or undone, and that a click
+inside an iframe takes the keys typed next.
 
     sheet_serve --port 8014 --host 127.0.0.1 &
     google-chrome --headless=new --remote-debugging-port=9222 \
@@ -245,6 +246,36 @@ def spec : Spec := group "Sheet in a browser" [
     expectEq "S1:S3" (← ["S1", "S2", "S3"].mapM cell) ["3", "2", "2"]
     expectEq "T1:T3 untouched" (← ["T1", "T2", "T3"].mapM cell) ["", "", ""]
     expectEq "active" (← active) "S4"
+  ,
+  it "inside an iframe, a click on a cell takes the keys typed next" do
+    /- A page on the same origin that holds the sheet in a frame, with
+       the focus left on the outer page: the click has to move it. -/
+    navigate "/frame-host"
+    discard <| evaluate ("(() => { document.body.innerHTML = '<input id=\"outer\">" ++
+      "<iframe id=\"f\" src=\"/\" style=\"width:900px;height:500px;border:0\"></iframe>' })()")
+    let ready ← js ("(async () => { for (let i = 0; i < 200; i++) {" ++
+      " const w = document.getElementById('f').contentWindow;" ++
+      " if (w && w.sheetIdle && w.document.querySelector('td[data-r=\"A1\"]')) return 'ready';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'missing'; })()")
+    expectEq "frame" ready "ready"
+    discard <| evaluate "document.getElementById('outer').focus()"
+    let pos ← evaluate ("(() => { const f = document.getElementById('f'), o = f.getBoundingClientRect();" ++
+      " const r = f.contentDocument.querySelector('td[data-r=\"A1\"]').getBoundingClientRect();" ++
+      " return [o.left + r.left + r.width / 2, o.top + r.top + r.height / 2]; })()")
+    let (x, y) ← match pos with
+      | .arr #[.num x, .num y] => pure (x.toFloat, y.toFloat)
+      | j => throw s!"A1 in the frame: {j.compress}"
+    mouse "mouseMoved" x y
+    mouse "mousePressed" x y 1
+    mouse "mouseReleased" x y
+    typeText "=6*7"; key "Enter"
+    let fr := "document.getElementById('f').contentWindow"
+    let idle ← js ("(async () => { const w = " ++ fr ++ "; for (let i = 0; i < 200; i++) {" ++
+      " await new Promise(r => setTimeout(r, 50)); if (w.sheetIdle()) return 'idle'; }" ++
+      " return 'busy'; })()")
+    expectEq "frame settled" idle "idle"
+    expectEq "A1 in the frame" (← js (fr ++ ".document.querySelector('td[data-r=\"A1\"]').textContent")) "42"
+    expectEq "active in the frame" (← js (fr ++ ".document.querySelector('td.active').dataset.r")) "A2"
 ]
 
 end SheetBrowserSpec
