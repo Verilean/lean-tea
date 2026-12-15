@@ -239,8 +239,11 @@ def run (args : List String) : IO Unit := do
   IO.eprintln s!"auth_proxy: {o.provider} sign-in for {allowed}, {routes.length} route(s)"
   -- Every request is answered by the proxy's takeover; the handler is
   -- never reached.
+  -- A body over `--max-body` is refused from its Content-Length, before
+  -- the server reads it (the head may take up to 64 KiB more).
   LeanTea.Net.Server.serveThreads lPort lHost (fun _ => pure LeanTea.Net.Http.Response.notFound)
     (takeover := LeanTea.Auth.Proxy.takeover cfg g sessions)
+    (limits := { maxRequestBytes := o.maxBody + 64 * 1024 })
 
 def main (args : List String) : IO UInt32 := do
   try

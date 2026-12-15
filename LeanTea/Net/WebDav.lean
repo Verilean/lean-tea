@@ -419,7 +419,7 @@ private def handlePropfind (cfg : Config) (req : Request) : IO Response := do
     ```lean
     let dav := WebDav.handler { workspace := "/srv/files",
                                  urlPrefix := "/dav" }
-    Server.serve port "0.0.0.0" dav
+    Server.serve port "127.0.0.1" (Http.allowHosts Http.loopbackHosts dav)
     ```
 
     Or chain with other routes:

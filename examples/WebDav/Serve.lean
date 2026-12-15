@@ -25,6 +25,12 @@ Args:
   --prefix    <PREFIX>      URL prefix the WebDAV tree is mounted
                             under (default `/dav`)
   --readonly                refuse PUT/DELETE/MKCOL
+  --allow-host <NAME>       a name this server may be reached under
+                            (repeatable). On a loopback address only
+                            localhost, 127.0.0.1 and [::1] are accepted
+                            unless more are given; any other `Host` gets
+                            421, so a page that makes its own name resolve
+                            to 127.0.0.1 (DNS rebinding) cannot use it.
 
 Env overrides:
   WEBDAV_PORT, WEBDAV_HOST, WEBDAV_WORKSPACE, WEBDAV_PREFIX,
@@ -44,6 +50,7 @@ private structure Args where
   workspace : String := ""
   pathPrefix : String := "/dav"
   readonly  : Bool   := false
+  allowHosts : List String := []
 
 private partial def parseArgs (xs : List String) (a : Args) : Args :=
   match xs with
@@ -53,6 +60,7 @@ private partial def parseArgs (xs : List String) (a : Args) : Args :=
   | "--workspace" :: v :: rest => parseArgs rest { a with workspace := v }
   | "--prefix"    :: v :: rest => parseArgs rest { a with pathPrefix := v }
   | "--readonly"  :: rest      => parseArgs rest { a with readonly := true }
+  | "--allow-host" :: v :: rest => parseArgs rest { a with allowHosts := a.allowHosts ++ [v] }
   | _ :: rest                  => parseArgs rest a
   | []                         => a
 
@@ -72,4 +80,10 @@ def main (args : List String) : IO Unit := do
     urlPrefix := a.pathPrefix,
     readonly  := a.readonly
   }
-  LeanTea.Net.Server.serve a.port a.host (WebDav.handler cfg)
+  let loopback := a.host == "localhost" || a.host.startsWith "127."
+  let handler := WebDav.handler cfg
+  let handler :=
+    if loopback || !a.allowHosts.isEmpty then
+      Http.allowHosts ((if loopback then Http.loopbackHosts else []) ++ a.allowHosts) handler
+    else handler
+  LeanTea.Net.Server.serve a.port a.host handler
