@@ -55,6 +55,11 @@ opaque recvBytes (fd : UInt32) (max : UInt32) : IO ByteArray
 @[extern "lean_ft_set_recv_timeout"]
 opaque setRecvTimeout (fd : UInt32) (milliseconds : UInt32) : IO Unit
 
+/-- Make a blocking `sendBytes` on `fd` fail when the client takes no
+    bytes for `milliseconds` (`SO_SNDTIMEO`; must be positive). -/
+@[extern "lean_ft_set_send_timeout"]
+opaque setSendTimeout (fd : UInt32) (milliseconds : UInt32) : IO Unit
+
 /-- Write-all: retries on partial write and EINTR. -/
 @[extern "lean_ft_send_bytes"]
 opaque sendBytes (fd : UInt32) (bytes : ByteArray) : IO Unit
@@ -163,8 +168,10 @@ private partial def handleConnLoop (handler : Handler) (fd : UInt32)
     if close then shutdownFd fd
     else handleConnLoop handler fd next requestTimeoutMs
 
-private def handleConn (handler : Handler) (fd : UInt32) (requestTimeoutMs : Nat) : IO Unit := do
+private def handleConn (handler : Handler) (fd : UInt32) (requestTimeoutMs : Nat)
+    (sendTimeoutMs : Nat) : IO Unit := do
   try
+    if sendTimeoutMs > 0 then setSendTimeout fd sendTimeoutMs.toUInt32
     handleConnLoop handler fd .empty requestTimeoutMs
   catch _ => pure ()
   closeFd fd
@@ -183,10 +190,35 @@ Two design points behind the loop shape below:
    also true of the async version; the difference is we avoid
    ~100-500 µs of scheduler overhead per syscall. -/
 
-private partial def acceptLoop (listener : UInt32) (handler : Handler) (requestTimeoutMs : Nat) : IO Unit := do
-  let client ← acceptOne listener
-  let _ ← IO.asTask (handleConn handler client requestTimeoutMs)
-  acceptLoop listener handler requestTimeoutMs
+/-- Hand `client` to its own dedicated thread, or — when `maxConnections`
+    are being served already, across all workers — answer `503` and close
+    it. The thread is dedicated because the connection blocks in `recv` /
+    `send`: on the shared task pool, a few hundred idle clients would take
+    every worker and stall the rest of the program. -/
+private def admit (active : IO.Ref Nat) (maxConnections : Nat)
+    (serveOne : IO Unit) (client : UInt32) : IO Unit := do
+  let n ← active.modifyGet fun n => (n, n + 1)
+  if n ≥ maxConnections then
+    active.modify (· - 1)
+    try
+      setSendTimeout client 1000
+      sendBytes client (annotateConnection { status := 503, body := "server busy\n".toUTF8 } true).toBytes
+      shutdownFd client
+    catch _ => pure ()
+    closeFd client
+  else
+    discard <| IO.asTask (prio := .dedicated) (try serveOne finally active.modify (· - 1))
+
+private partial def acceptLoop (listener : UInt32) (handler : Handler) (requestTimeoutMs : Nat)
+    (active : IO.Ref Nat) (maxConnections sendTimeoutMs : Nat) : IO Unit := do
+  -- A failed accept (out of descriptors, a connection reset while queued)
+  -- must not end the loop: wait a little and try again.
+  match ← (acceptOne listener).toBaseIO with
+  | .ok client =>
+    admit active maxConnections
+      (handleConn handler client requestTimeoutMs sendTimeoutMs) client
+  | .error _ => IO.sleep 50
+  acceptLoop listener handler requestTimeoutMs active maxConnections sendTimeoutMs
 
 /-- Serve `handler` on `port` with `workers` accept threads, each
     bound to the port via `SO_REUSEPORT`. The main thread parks on
@@ -199,18 +231,25 @@ private partial def acceptLoop (listener : UInt32) (handler : Handler) (requestT
 
     `requestTimeoutMs` (0 = the default 30 s) bounds how long one request may take to
     arrive, counted from when the worker starts waiting for it; trickling
-    bytes does not extend it. -/
+    bytes does not extend it.
+
+    At most `maxConnections` connections are served at once (all workers
+    together); one more is answered `503` and closed. A client that takes
+    no bytes of a response for `sendTimeoutMs` (0 = no limit) loses its
+    connection. -/
 def serve (port : UInt16 := 8001) (workers : Nat := 1) (handler : Handler)
-    (requestTimeoutMs : Nat := 30000)
+    (requestTimeoutMs : Nat := 30000) (maxConnections : Nat := 1024)
+    (sendTimeoutMs : Nat := 30000)
     : IO Unit := do
   IO.eprintln s!"fastserving on http://0.0.0.0:{port}/ (workers={workers})"
+  let active ← IO.mkRef 0
   -- Spawn (workers - 1) background workers, then run one on this thread.
   let tail : Nat := if workers == 0 then 0 else workers - 1
   for _ in [0:tail] do
-    let _ ← IO.asTask do
+    let _ ← IO.asTask (prio := .dedicated) do
       let listener ← bindReusePort port
-      acceptLoop listener handler requestTimeoutMs
+      acceptLoop listener handler requestTimeoutMs active maxConnections sendTimeoutMs
   let listener ← bindReusePort port
-  acceptLoop listener handler requestTimeoutMs
+  acceptLoop listener handler requestTimeoutMs active maxConnections sendTimeoutMs
 
 end LeanTea.Net.FastServer

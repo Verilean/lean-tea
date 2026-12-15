@@ -108,6 +108,18 @@ LEAN_EXPORT lean_obj_res lean_ft_set_recv_timeout(uint32_t fd, uint32_t ms, lean
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/* setSendTimeout(fd, ms) — SO_SNDTIMEO: a send that makes no progress
+   for `ms` fails, so a client that stops reading a response cannot hold
+   its connection (and the thread serving it) for ever. */
+LEAN_EXPORT lean_obj_res lean_ft_set_send_timeout(uint32_t fd, uint32_t ms, lean_object *w) {
+    (void)w;
+    if (ms == 0) { errno = EINVAL; return mk_io_error("send timeout must be positive"); }
+    struct timeval timeout = { .tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000 };
+    if (setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0)
+        return mk_io_error("setsockopt(SO_SNDTIMEO)");
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
 /* recvBytes(fd, max) — one blocking recv. Returns whatever the kernel
    hands over up to `max`. Empty ByteArray => EOF. */
 LEAN_EXPORT lean_obj_res lean_ft_recv_bytes(uint32_t fd, uint32_t max, lean_object *w) {
