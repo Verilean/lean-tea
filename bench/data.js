@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797310089158,
+  "lastUpdate": 1797310286879,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -4306,6 +4306,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 334921,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a4d0a4ed879a681836c9cab0cebe817967f0369b",
+          "message": "Merge pull request #76 from Verilean/fix/sheet-iframe-focus\n\nSheet: a click inside an iframe takes the focus for the keys typed next",
+          "timestamp": "2026-12-15T13:45:24+09:00",
+          "tree_id": "467aff2a4ad0cf8c78f2b89654f4079673a2177a",
+          "url": "https://github.com/Verilean/lean-tea/commit/a4d0a4ed879a681836c9cab0cebe817967f0369b"
+        },
+        "date": 1797310286098,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 1275,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 1292,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 1252,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 98757,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 99874,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 70848,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 118111,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 118048,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 88504,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 181950,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 184669,
             "unit": "RPS"
           }
         ]
