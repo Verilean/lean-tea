@@ -47,7 +47,10 @@ alice,bob              /manager  127.0.0.1:8080  strip
 *                      /mcp      deny
 ```
 
-Without `--allowed-users`, the logins named in the map may sign in.
+Without `--allowed-users`, the logins the map lets somewhere may sign in;
+a login named only on `deny` lines is not among them (the line keeps that
+person out, it does not invite them), so name such a login in
+`--allowed-users` if it should still reach the `*` routes.
 WebSocket upgrades and POST/PUT/PATCH/DELETE must come from the proxy's
 own origin (`Host`, and `https://` with Secure cookies) or one given
 with `--allow-origin https://host[:port]` (repeatable).
@@ -78,7 +81,8 @@ lakefile). Without it, sign-in fails with "TLS not enabled".
 Other flags: `--cookie-secure true|false` (default true; `false` only
 for plain-HTTP setups), `--cookie-name`, `--session-ttl SECONDS`
 (default 86400), `--public PATH` and `--public-prefix PREFIX` (reach the
-upstream without a session), `--api-prefix PREFIX`, `--max-body BYTES`
+upstream without a session; a prefix covers whole segments, so `/static`
+is not `/static-admin`), `--api-prefix PREFIX`, `--max-body BYTES`
 (default 1 MiB), `--scope`, and `--auth-url` / `--token-url` /
 `--userinfo-url` to point at another provider (the tests use a local
 one). -/

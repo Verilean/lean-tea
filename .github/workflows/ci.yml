@@ -74,6 +74,11 @@ jobs:
           lake --version
           node --version
 
+      - name: Postgres placeholder rewrite under AddressSanitizer
+        run: |
+          cc -fsanitize=address -g c/tests/pg_rewrite_test.c -o "$RUNNER_TEMP/pg_rewrite_test"
+          "$RUNNER_TEMP/pg_rewrite_test"
+
       - name: Hand-written JavaScript parses (node --check)
         run: |
           node --check LeanTea/assets/runtime.js

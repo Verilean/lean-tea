@@ -473,6 +473,8 @@ structure GateConfig where
   /-- Let every user of the provider in. -/
   allowAnyone    : Bool := false
   publicPaths    : List String := []
+  /-- Path prefixes reachable without a session, matched by segment:
+      `/static` covers `/static` and `/static/x`, not `/static-admin`. -/
   publicPrefixes : List String := []
   /-- Paths answered 401 instead of redirected to the login route. -/
   apiPrefixes    : List String := ["/api/"]
@@ -522,7 +524,9 @@ def canonicalPath? (path : String) : Option String := do
       out := out.push v
       i := i + 3
     else
-      if b == 92 || b < 32 || b == 127 then none
+      -- `#` never belongs in a request target; some servers drop it and
+      -- what follows, so `/mcp#x` would reach them as `/mcp`.
+      if b == 92 || b == 35 || b < 32 || b == 127 then none
       out := out.push b
       i := i + 1
   let decoded ← String.fromUTF8? out
@@ -538,9 +542,20 @@ def canonicalPath? (path : String) : Option String := do
   guard (!inner.any (·.isEmpty))
   return decoded
 
+/-- Does the prefix cover `path` segment-wise: `/static` and `/static/`
+    cover `/static` and `/static/x`, not `/static-admin`? -/
+def prefixCoversPath (pre path : String) : Bool := Id.run do
+  -- A prefix that is not a plain path (no leading `/`, or an empty
+  -- segment such as `//`) covers nothing, rather than more than meant.
+  if !pre.startsWith "/" || (pre.splitOn "//").length > 1 then return false
+  let mut p := pre
+  while p.length > 1 && p.endsWith "/" do
+    p := (p.dropEnd 1).toString
+  return p == "/" || path == p || path.startsWith (p ++ "/")
+
 def GateConfig.isPublic (g : GateConfig) (path : String) : Bool :=
   match canonicalPath? path with
-  | some p => g.publicPaths.contains p || g.publicPrefixes.any (p.startsWith ·)
+  | some p => g.publicPaths.contains p || g.publicPrefixes.any (prefixCoversPath · p)
   | none => false
 
 private def GateConfig.stateCookie (g : GateConfig) : String := g.cookieName ++ "_login"

@@ -309,7 +309,9 @@ private def firstImageOf (entry : Json) : Option (String × String × String) :=
 
 /-- Fetch a generated image as bytes via `/view`. -/
 def fetchImage (base filename subfolder type_ : String) : IO ByteArray := do
-  let url := s!"{base}/view?filename={filename}&subfolder={subfolder}&type={type_}"
+  -- The names come from the server's JSON: encode them, so each stays one value.
+  let enc := LeanTea.Net.HttpClient.queryEncode
+  let url := s!"{base}/view?filename={enc filename}&subfolder={enc subfolder}&type={enc type_}"
   let resp ← httpGet url
   if resp.status >= 400 then
     throw <| IO.userError s!"comfyui /view: {resp.status}"

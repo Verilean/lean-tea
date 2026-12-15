@@ -178,9 +178,12 @@ def Route.admits (r : Route) (login : Option String) : Bool :=
   r.login == "-" || r.login == "*" ||
     login.any fun l => (r.login.splitOn ",").any (·.trimAscii.toString.toLower == l.toLower)
 
-/-- The logins a table names (not `*` or `-`), for the sign-in allow list. -/
+/-- The logins a table lets somewhere (not `*` or `-`), for the sign-in
+    allow list. A login named only on `deny` lines is kept out: the line
+    was written to keep that person away, not to let them sign in (and
+    then reach the `*` routes). -/
 def namedLogins (routes : List Route) : List String :=
-  (routes.flatMap fun r => (r.login.splitOn ",").map (·.trimAscii.toString))
+  (routes.filter (·.target != .deny) |>.flatMap fun r => (r.login.splitOn ",").map (·.trimAscii.toString))
     |>.filter (fun l => !l.isEmpty && l != "*" && l != "-") |>.eraseDups
 
 /-- Parse a table: one route per line, `LOGIN PATH-PREFIX TARGET [strip]`
@@ -225,7 +228,12 @@ def prefixCovers (pre path : String) : Bool :=
     `path`: the longest covering prefix among the login's own lines and
     the `*` lines; on a tie, `deny` wins. `none` when nothing covers it. -/
 def pickRoute (routes : List Route) (login : Option String) (path : String) : Option Route :=
-  let mine := routes.filter fun r => r.admits login && prefixCovers r.pathPrefix path
+  /- A `deny` line also covers the path in any letter case: an upstream
+     that routes case-insensitively would serve `/ADMIN` as `/admin`. -/
+  let covers (r : Route) : Bool :=
+    prefixCovers r.pathPrefix path ||
+      (r.target == .deny && prefixCovers r.pathPrefix.toLower path.toLower)
+  let mine := routes.filter fun r => r.admits login && covers r
   -- Compared as normalised, as `prefixCovers` matches them.
   let len (r : Route) := (normPrefix r.pathPrefix).length
   let best := mine.foldl (fun (acc : Option Route) r =>

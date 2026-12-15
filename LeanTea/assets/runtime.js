@@ -75,7 +75,7 @@ async function runStep(msg, opts){
     if (newUrl && !opts.replace) {
       try { history.pushState({ model }, '', newUrl) } catch(e){}
     }
-  } catch(e){ root.innerHTML = '<p style="color:#fca5a5">通信エラー: '+e.message+'</p>' }
+  } catch(e){ root.innerHTML = '<p style="color:#fca5a5">通信エラー: '+escHtml(e.message)+'</p>' }
   finally { clearTimeout(dim); root.style.opacity = 1 }
 }
 // For page scripts that send messages themselves (keyboard, drag); the
@@ -115,6 +115,11 @@ function scoreUtterance(target, said){
   }
   return Math.round((correct + close * 0.5) / targetWords.length * 100)
 }
+// Text placed into innerHTML below: the words come from a data attribute,
+// which the browser has already unescaped.
+function escHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+}
 function renderColoredWords(target, said){
   const saidWords = normPron(said).split(' ')
   const targetTokens = target.split(' ')
@@ -126,7 +131,7 @@ function renderColoredWords(target, said){
     if (sw === w){ cls = '#34d399'; mark = '✓' }
     else if (strSim(sw, w) >= 0.6){ cls = '#fbbf24'; mark = '△' }
     else { cls = '#f87171'; mark = '✗' }
-    return `<span style="display:inline-block;padding:3px 7px;margin:3px;border-radius:6px;font-weight:600;background:${cls}22;border:1.5px solid ${cls};color:${cls}">${tok} <span style="font-size:0.75rem">${mark}</span></span>`
+    return `<span style="display:inline-block;padding:3px 7px;margin:3px;border-radius:6px;font-weight:600;background:${cls}22;border:1.5px solid ${cls};color:${cls}">${escHtml(tok)} <span style="font-size:0.75rem">${mark}</span></span>`
   }).join(' ')
 }
 function setMicState(btn, recording){

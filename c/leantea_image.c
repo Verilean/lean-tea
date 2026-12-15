@@ -33,6 +33,18 @@ static lean_object *mk_bytes(size_t n) {
   return arr;
 }
 
+/* An `Image` is a Lean structure with public fields, so its pixel buffer
+   may be shorter than width*height*4 says. Pixels are read only from a
+   buffer that holds them all; otherwise the source counts as transparent
+   black. */
+static int holds_pixels(b_lean_obj_arg rgba, uint32_t w, uint32_t h) {
+  return lean_sarray_size(rgba) / 4 / (w ? w : 1) >= (size_t)h || w == 0 || h == 0;
+}
+
+/* An output larger than this many pixels (1 GiB of RGBA) is refused:
+   the result is empty rather than an allocation that aborts. */
+#define MAX_OUT_PIXELS ((size_t)1 << 28)
+
 static void put_u32(uint8_t *p, uint32_t v) {
   p[0] = v & 0xff; p[1] = (v >> 8) & 0xff;
   p[2] = (v >> 16) & 0xff; p[3] = (v >> 24) & 0xff;
@@ -91,9 +103,11 @@ lean_obj_res leantea_image_encode_png(uint32_t w, uint32_t h,
    transparent black to stay memory-safe regardless. */
 lean_obj_res leantea_image_crop(uint32_t w, uint32_t h, b_lean_obj_arg rgba,
                                 uint32_t x, uint32_t y, uint32_t cw, uint32_t ch) {
+  if ((size_t)cw * ch > MAX_OUT_PIXELS) return mk_bytes(0);
   lean_object *out = mk_bytes((size_t)cw * ch * 4);
   uint8_t *dst = lean_sarray_cptr(out);
   const uint8_t *src = lean_sarray_cptr(rgba);
+  if (!holds_pixels(rgba, w, h)) w = h = 0;
   for (uint32_t j = 0; j < ch; j++) {
     for (uint32_t i = 0; i < cw; i++) {
       uint32_t sx = x + i, sy = y + j;
@@ -109,10 +123,11 @@ lean_obj_res leantea_image_crop(uint32_t w, uint32_t h, b_lean_obj_arg rgba,
    Bilinear, pixel-center aligned. Good enough for zoom-in crops. */
 lean_obj_res leantea_image_resize(uint32_t w, uint32_t h, b_lean_obj_arg rgba,
                                   uint32_t nw, uint32_t nh) {
+  if ((size_t)nw * nh > MAX_OUT_PIXELS) return mk_bytes(0);
   lean_object *out = mk_bytes((size_t)nw * nh * 4);
   uint8_t *dst = lean_sarray_cptr(out);
   const uint8_t *src = lean_sarray_cptr(rgba);
-  if (w == 0 || h == 0) { memset(dst, 0, (size_t)nw * nh * 4); return out; }
+  if (!holds_pixels(rgba, w, h) || w == 0 || h == 0) { memset(dst, 0, (size_t)nw * nh * 4); return out; }
   for (uint32_t j = 0; j < nh; j++) {
     float fy = ((float)j + 0.5f) * (float)h / (float)nh - 0.5f;
     if (fy < 0) fy = 0;

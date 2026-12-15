@@ -83,6 +83,7 @@ def request (method : String) (url : Url)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[])
     (timeoutMs : Nat := 10000) : IO Response := do
+  LeanTea.Net.HttpClient.checkRequestHead method url.host url.path headers
   let deadline := (← IO.monoMsNow) + timeoutMs
   let c ← connect url.host url.port timeoutMs.toUInt32
   let hostHdr := if url.port == 443 then url.host else s!"{url.host}:{url.port}"
