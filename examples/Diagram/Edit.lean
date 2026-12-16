@@ -779,11 +779,12 @@ private def setStyles (d : Doc) (g : Graph) (ids : Array String) (edges : Array 
 /-- After an edit, `linkStyle` numbers follow their links: each link of
     `old` is found again in `new` (same ends and kind, in order), and a
     style whose link is gone goes with it. `changed` names a link the
-    edit itself changed, with its ends and kind now: it stays at its
-    number when it is there, else it is the last such link (a link cut
-    out of `A & B --> C` is written at the end). -/
+    edit itself changed, with its ends and kind now, and whether the edit
+    cut it out of a statement such as `A & B --> C`: such a link is
+    written alone after every statement, so it is the last link; any
+    other stays at its number. -/
 private def renumberLinkStyles (old : Graph) (src : String)
-    (changed : Option (Nat × String × String × String)) : String := Id.run do
+    (changed : Option (Nat × String × String × String × Bool)) : String := Id.run do
   let d := parse src
   let neu := d.graph
   if old.edges.size == 0 then return src
@@ -793,10 +794,9 @@ private def renumberLinkStyles (old : Graph) (src : String)
   let key (e : Edge) := (e.src, e.dst, e.kind)
   let mut used : Std.HashSet Nat := {}
   let mut map : Std.HashMap Nat Nat := {}
-  if let some (j, a, b, k) := changed then
-    let want := (a, b, k)
-    let at? := if (neu.edges[j]?.map key) == some want then some j
-      else (List.range neu.edges.size).reverse.find? fun n => key neu.edges[n]! == want
+  if let some (j, a, b, k, cut) := changed then
+    let n := if cut then neu.edges.size - 1 else j
+    let at? := if (neu.edges[n]?.map key) == some (a, b, k) then some n else none
     if let some n := at? then
       used := used.insert n
       map := map.insert j n
@@ -833,9 +833,25 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     let old := (parse src).graph
     let (out, id) ← applyCore src op
     let edgeOf (i : Nat) := old.edges[i]?
+    /- Whether the edit wrote the link alone at the end (as `applyCore`
+       does when the link shares a statement with others). -/
+    let groupSizes (e : Edge) : Option (Array Nat × Nat) :=
+      match (parse src).lines[e.site.line]? with
+      | some { kind := .stmts ss, .. } =>
+        match ss[e.site.stmt]? with
+        | some (.chain c) => some (c.groups.map (·.size), e.site.link)
+        | _ => none
+      | _ => none
+    let sharesEnds (e : Edge) : Bool := match groupSizes e with
+      | some (gs, k) => gs.getD k 1 != 1 || gs.getD (k + 1) 1 != 1
+      | none => false
+    let notAlone (e : Edge) : Bool := match groupSizes e with
+      | some (gs, _) => !(gs.size == 2 && gs.all (· == 1))
+      | none => false
     let changed := match op with
-      | .reconnect i a b => (edgeOf i).map fun e => (i, a, b, e.kind)
-      | .setEdge i kind _ => (edgeOf i).map fun e => (i, e.src, e.dst, kind)
+      | .reconnect i a b => (edgeOf i).bind fun e =>
+        if a == e.src && b == e.dst then none else some (i, a, b, e.kind, notAlone e)
+      | .setEdge i kind _ => (edgeOf i).map fun e => (i, e.src, e.dst, kind, sharesEnds e)
       | _ => none
     return (renumberLinkStyles old out changed, id)
 

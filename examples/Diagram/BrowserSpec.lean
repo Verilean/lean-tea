@@ -550,6 +550,15 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     let t ← code
     expect "the copy has the icon and its form" ((t.splitOn "icon: \"infra:server\"").length == 3 && (t.splitOn "form: square").length == 3) t
+    /- The Mermaid text put on the clipboard says the same. -/
+    let clip ← js ("(async () => { let got = ''; const w = navigator.clipboard.writeText;" ++
+      " navigator.clipboard.writeText = async t => { got = t };" ++
+      " try { S.sel = new Set(['A']); copySel() } finally { navigator.clipboard.writeText = w }" ++
+      " const r = await fetch('/api/scene', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: got }) });" ++
+      " const n = (await r.json()).nodes.find(x => x.id === 'A');" ++
+      " return JSON.stringify({ got, icon: n && n.icon, form: n && n.form, label: n && n.label }) })()")
+    expect "the clipboard text keeps the icon, form and text"
+      (contains clip "\"icon\":\"infra:server\"" && contains clip "\"form\":\"square\"" && contains clip "\"label\":\"API\"") clip
   ,
   it "exporting a selected group takes what it holds; a selection exports as PNG too" do
     let svg ← js "(() => { S.sel = new Set(['g']); return window.__exportSvg(true) })()"

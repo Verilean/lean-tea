@@ -237,6 +237,14 @@ def editing : LSpec := group "Edits write only what they must" [
      let red := (List.range gg.edges.size).filter fun k => (out.splitOn s!"linkStyle {k} stroke:red").length > 1
      red.map (fun k => gg.edges[k]!.src ++ gg.edges[k]!.kind ++ gg.edges[k]!.dst) == ["A==>C"] &&
        (out.splitOn "stroke:blue").length == 2),
+  it "a link cut out of A & B --> C keeps its style beside a link like it already there"
+    (let t := "flowchart LR\n  A & B --> C\n  B ==>|Existing| C\n  linkStyle 1 stroke:red\n  linkStyle 2 stroke:blue\n"
+     let out := ok (apply t (.setEdge 1 "==>" (some "Changed")))
+     let gg := (parse out).graph
+     let styleOf (lab : String) := (List.range gg.edges.size).find? (fun k => gg.edges[k]!.label == some lab) |>.bind fun k =>
+       if (out.splitOn s!"linkStyle {k} stroke:red").length > 1 then some "red"
+       else if (out.splitOn s!"linkStyle {k} stroke:blue").length > 1 then some "blue" else none
+     styleOf "Changed" == some "red" && styleOf "Existing" == some "blue"),
   it "a link reconnected out of A & B --> C keeps its linkStyle"
     (let t := "flowchart LR\n  A & B --> C\n  D\n  linkStyle 1 stroke:red\n"
      let out := ok (apply t (.reconnect 1 "B" "D"))
