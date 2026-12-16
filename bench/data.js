@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797434752257,
+  "lastUpdate": 1797435915370,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -5333,6 +5333,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 251773,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ca55ff1b5fd90a006299c164175da6cdb3296e2b",
+          "message": "Merge pull request #85 from Verilean/feat/diagram-logic-align\n\nDiagram: digital logic symbols, text placement, finer formatting",
+          "timestamp": "2026-12-17T00:42:01+09:00",
+          "tree_id": "99c36e7ee56e4146ec1f87bb868d31ed1390b740",
+          "url": "https://github.com/Verilean/lean-tea/commit/ca55ff1b5fd90a006299c164175da6cdb3296e2b"
+        },
+        "date": 1797435914628,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 1265,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 1219,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 1193,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 96374,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 101557,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 71080,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 116369,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 117788,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 88072,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 181895,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 180936,
             "unit": "RPS"
           }
         ]
