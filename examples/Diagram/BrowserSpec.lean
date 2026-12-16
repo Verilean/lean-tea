@@ -288,6 +288,16 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     expectEq "drawn" (← js "getComputedStyle(document.querySelector('.node[data-id=\"B\"] .body')).fill") "rgb(255, 204, 0)"
   ,
+  it "double-clicking a box edits its text in place" do
+    let (nx, ny) ← center (nodeSel "n1")
+    doubleClickAt nx ny
+    waitFor ".inline-edit"
+    discard <| evaluate "document.querySelector('.inline-edit').select()"
+    typeText "Renamed"
+    key "Enter"
+    waitCode "n1[Renamed]"
+    settled
+  ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let src ← code

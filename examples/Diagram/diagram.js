@@ -196,7 +196,9 @@ function build () {
   // The picture is drawn again on every press, so the two presses of a
   // double click land on different elements and no dblclick comes:
   // count them on mousedown instead.
-  svg.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 2) onDouble(e) })
+  // preventDefault: the press would otherwise move the focus to the
+  // canvas after the text field opened, and close it at once.
+  svg.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 2) { e.preventDefault(); onDouble(e) } })
   svg.addEventListener('pointerleave', () => { if (!S.drag) setHover(null) })
   const wrap = $('wrap')
   wrap.addEventListener('keydown', onKey)
@@ -962,6 +964,9 @@ function onDown (e) {
   $('wrap').focus({ preventScroll: true })
   const p = toDiagram(e)
   const t = e.target
+  // The second press of a double click starts nothing here: the double
+  // click handler takes it (except on a bend, which it removes).
+  if (e.detail >= 2 && t.dataset.bend === undefined) return
   if (t.dataset.resize) {
     const n = boxOf(t.dataset.resize)
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
@@ -1143,11 +1148,19 @@ async function onUp (e) {
 
 function onDouble (e) {
   if (!S.scene || !S.scene.flowchart) return
-  const t = e.target
-  if (t.dataset.bend !== undefined || t.dataset.addbend !== undefined || t.dataset.end) return
+  // The first press captured the pointer for a drag, so the event may be
+  // aimed at the canvas: look at what is under the pointer instead.
+  const t = document.elementFromPoint(e.clientX, e.clientY) || e.target
+  if (t.dataset.bend !== undefined || t.dataset.end) return
   const p = toDiagram(e)
   const nodeEl = t.closest('.node')
-  const edgeEl = t.closest('[data-edge]')
+  let edgeEl = t.closest('[data-edge]')
+  // A double click on a link, even where a handle of the selected link
+  // lies on it, edits the link's text.
+  if (!nodeEl && (!edgeEl || t.dataset.addbend !== undefined)) {
+    const pt = new DOMPoint(p.x, p.y)
+    edgeEl = [...$('svg').querySelectorAll('.edge path.hit')].find(h => h.isPointInStroke(pt)) || null
+  }
   if (nodeEl) {
     const n = boxOf(nodeEl.dataset.id)
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
