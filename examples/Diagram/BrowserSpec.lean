@@ -383,7 +383,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     -- On a diagram of its own, so spec stays.
     discard <| js "(() => { location.hash = 'gone'; return 'ok' })()"
     let opened ← js ("(async () => { for (let i = 0; i < 100; i++) { const s = window.diagramState();" ++
-      " if (s.name === 'gone' && document.getElementById('code').value) return 'yes';" ++
+      " if (s.name === 'gone' && document.getElementById('code').value === 'flowchart TB\\n') return 'yes';" ++
       " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
     expectEq "opened" opened "yes"
     discard <| js ("(() => { const c = document.getElementById('code'); c.focus();" ++
