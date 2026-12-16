@@ -152,6 +152,18 @@ inductive Expr where
   /-- `try body catch e => handler finally fin` — a statement. At least
       one of `handler` / `fin` is present; the binder may be `_`. -/
   | tryE (body : Expr) (handler : Option (String × Expr)) (fin : Option Expr)
+  /-- `return e` / `return` — leaves the innermost function: a `def`,
+      `async def` or `fun` body, or a `do` block used as a value (which
+      lowers to its own function). Statement-only; `Check` enforces it. -/
+  | returnE (e : Option Expr)
+  /-- `break` — leaves the innermost `for` / `while`. Statement-only. -/
+  | breakE
+  /-- `continue` — next iteration of the innermost loop. Statement-only. -/
+  | continueE
+  /-- `throw e`. A statement; in expression position it runs in an IIFE. -/
+  | throwE (e : Expr)
+  /-- `/body/flags` — a regular-expression literal, kept as written. -/
+  | regexE (body flags : String)
 
 /-- One entry of an `objXE` literal. -/
 inductive ObjEntry where

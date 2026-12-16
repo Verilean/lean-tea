@@ -118,6 +118,7 @@ partial def emitExpr (cx : Ctx) (ind : Nat) : Ast.Expr → Except String String
     for (x, p) in xs.zip parts.tail do
       out := out ++ "{" ++ (← emitExpr cx ind x) ++ "}" ++ lit p
     .ok (out ++ "\"")
+  | .unopE "typeof" _ => .error "`typeof` is JavaScript only"
   | .unopE op e => do .ok s!"({op}{← emitExpr cx ind e})"
   | .letE n v b | .letMutE n v b => do
     -- one `let` per line, so an error points at the line it is about
@@ -156,6 +157,9 @@ partial def emitExpr (cx : Ctx) (ind : Nat) : Ast.Expr → Except String String
   | .spreadE _ => .error "`...` is JavaScript only"
   | .objXE _ => .error "an object literal with `...` or `[key]` is JavaScript only"
   | .tryE _ _ _ => .error "`try` is JavaScript only"
+  | .returnE _ | .breakE | .continueE => .error "`return`, `break` and `continue` are JavaScript only"
+  | .throwE _ => .error "`throw` is JavaScript only"
+  | .regexE _ _ => .error "a regex literal is JavaScript only"
 
 partial def fields (cx : Ctx) (ind : Nat) (fs : List (String × Ast.Expr)) : Except String String := do
   let kvs ← fs.mapM fun (k, v) => do .ok s!"{name k} := {← emitExpr cx ind v}"

@@ -72,6 +72,7 @@ partial def compileExpr : Ast.Expr → LeanTea.Js.Expr
   | .idxE e ix    => idx (compileExpr e) (compileExpr ix)
   | .nullE        => E.nul
   | .boolE b      => E.b b
+  | .unopE "typeof" e => E.raw ("(typeof " ++ LeanTea.Js.renderExpr (compileExpr e) ++ ")")
   | .unopE op e   => E.unop op (compileExpr e)
   | .newE cls xs  => E.new_ (compileExpr cls) (xs.map compileExpr)
   | .optDotE e f  => E.optDot (compileExpr e) f
@@ -119,6 +120,12 @@ partial def compileExpr : Ast.Expr → LeanTea.Js.Expr
       | .computed k v => "[" ++ LeanTea.Js.renderExpr (compileExpr k) ++ "]:" ++ LeanTea.Js.renderExpr (compileExpr v)
       | .spread e => "..." ++ LeanTea.Js.renderExpr (compileExpr e)
     E.raw ("({" ++ String.intercalate "," (entries.map one) ++ "})")
+  | .regexE body flags => E.raw ("/" ++ body ++ "/" ++ flags)
+  | e@(.throwE _) => call (arrow [] (compileStmts false e)) []
+  -- `Check` keeps these out of expression position; if one gets here
+  -- anyway (unchecked compile), fail loudly at run time.
+  | .returnE _ | .breakE | .continueE =>
+    E.raw "(()=>{throw new Error('return/break/continue used as a value')})()"
   | e@(.tryE _ _ _) =>
     -- `try` in expression position: run the statement in an IIFE
     -- whose result is the value of whichever block finishes.
@@ -219,6 +226,11 @@ partial def compileStmts (tail : Bool) : Ast.Expr → Block
       | some e => "finally" ++ blk false e
       | none => ""
     [.rawS ("try" ++ blk tail body ++ c ++ f)]
+  | .returnE none => [.rawS "return;"]
+  | .returnE (some e) => [retE (compileExpr e)]
+  | .breakE => [.rawS "break;"]
+  | .continueE => [.rawS "continue;"]
+  | .throwE e => [.rawS ("throw " ++ LeanTea.Js.renderExpr (compileExpr e) ++ ";")]
   | terminal =>
     if tail then [retE (compileExpr terminal)]
     else [doE (compileExpr terminal)]

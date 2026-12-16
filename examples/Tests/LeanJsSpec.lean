@@ -714,6 +714,78 @@ async def main := do
   let b := await get(Promise.reject(new Error("no")));
   `${a} ${b}`"#,
     expected := "1 no" },
+  { label := "break-continue", jsOnly := true, source :=
+      r#"def sumOdd(n) := do
+  let mut s := 0;
+  let mut i := 0;
+  while true do (
+    i += 1;
+    if i > n then break;
+    if i % 2 == 0 then continue;
+    s += i);
+  s
+def main := sumOdd(9)"#,
+    expected := "25" },
+  { label := "break-in-for-match", jsOnly := true, source :=
+      r#"def upTo(xs, stop) := do
+  let mut n := 0;
+  for x in xs do (match x with | "stop" => break | _ => (n += 1));
+  n
+def main := upTo(["a", "b", "stop", "c"], 0)"#,
+    expected := "2" },
+  { label := "compound-assignment", jsOnly := true, source :=
+      r#"def main := do
+  let o := {v: 10};
+  let a := [7, 9];
+  let mut x := 1;
+  x += 4; x *= 3; x -= 5; x /= 2; x %= 3;
+  o.v -= 3; o.v *= 2;
+  a[1] /= 3; a[0] %= 4;
+  `${x} ${o.v} ${a}`"#,
+    expected := "2 14 3,3" },
+  { label := "early-return", jsOnly := true, source :=
+      r#"def firstNeg(xs) := do
+  for x in xs do (if x < 0 then return x);
+  return 0
+def kind(x) := do
+  match x with
+    | 0 => return "zero"
+    | _ => null;
+  if x < 0 then return "neg";
+  "pos"
+async def find(xs) := do
+  for x in xs do (if x > 1 then return await Promise.resolve(x));
+  return
+async def main := do
+  let a := await find([1, 5, 7]);
+  let b := await find([0]);
+  `${firstNeg([3, -2, -5])} ${firstNeg([1])} ${kind(0)} ${kind(-1)} ${kind(2)} ${a} ${b}`"#,
+    expected := "-2 0 zero neg pos 5 undefined" },
+  { label := "return-from-do-value", jsOnly := true, source :=
+      r#"def f(x) := do
+  let v := (do if x then return 1; 2);
+  v * 10
+def main := f(true) + f(false)"#,
+    expected := "30" },
+  { label := "throw", jsOnly := true, source :=
+      r#"def div(a, b) := do
+  if b == 0 then throw new Error("by zero");
+  a / b
+def main := `${try div(1, 0) catch e => e.message} ${div(6, 3)}`"#,
+    expected := "by zero 2" },
+  { label := "typeof", source :=
+      r#"def main := `${typeof 1} ${typeof "s"} ${typeof true} ${typeof (fun (x) => x)}`"#,
+    expected := "number string boolean function" },
+  { label := "regex-literals", jsOnly := true, source :=
+      r#"def slug(s) := s.toLowerCase().replace(/[^a-z0-9\/]+/g, "-")
+def parts(s) := s.split(/\//)
+def half(x) := x / 2 / 2
+def main := `${slug("A b/C")} ${parts("x/y").length} ${half(8)} ${/^\d+$/.test("42")}`"#,
+    expected := "a-b/c 2 2 true" },
+  { label := "object-rest", jsOnly := true, source :=
+      r#"def strip({id, ...props}) := JSON.stringify(props)
+def main := let {a, "b-c": bc, ...others} := {a: 1, "b-c": 2, c: 3, d: 4}; `${a}${bc} ${JSON.stringify(others)} ${strip({id: 1, x: 2})}`"#,
+    expected := "12 {\"c\":3,\"d\":4} {\"x\":2}" },
   { label := "keyword-keys", jsOnly := true, source :=
       r#"def o := {catch: 1, finally: 2, x: 3}
 def x := 4
@@ -744,6 +816,22 @@ def coverageSpecs : LSpec := group "JavaScript coverage" [
      parseErr "def xs := [1]\ndef m := 1 + ...xs" != "<parsed>"),
   it "`===` is not read as `==` followed by `=`"
     (has (compiled "def m := 1 === 1") "(1===1)" && has (compiled "def m := 1 !== 2") "(1!==2)"),
+  it "`return` as a value is an error"
+    (has (compileErr "def g(v) := v\ndef f(x) := g(return x)") "are statements"),
+  it "`break` outside a loop is an error"
+    (has (compileErr "def f(x) := do\n  if x then break;\n  1") "`break` outside a `for` / `while` loop"),
+  it "a loop outside a `do` used as a value doesn't count"
+    (has (compileErr "def f(xs) := do\n  for x in xs do (let v := (do continue; 1); v);\n  0")
+      "`continue` outside"),
+  it "`return` in a fun body needs a `do`"
+    (has (compileErr "def f := fun (x) => return x") "are statements" &&
+     compileErr "def g(x) := x\ndef m := g(fun (x) => do (return x))" == "<compiled>"),
+  it "`a /= 2` and `a / 2` both parse"
+    (has (compiled "def f(a) := do\n  let mut b := a;\n  b /= 2;\n  b / 2") "b=(b/2);"),
+  it "a regex literal is emitted as written"
+    (has (compiled "def r := /a\\/b[/]c/gi") "/a\\/b[/]c/gi"),
+  it "`x / 2` is never taken as a regex, even with a later slash"
+    (has (compiled "def f(x, y) := x / 2 + y / 3") "((x/2)+(y/3))"),
   (let bad := coverageNodeCases.filterMap fun c =>
       match parseProgramString c.source with
       | .ok p => (match LeanJs.Check.check p with | .ok _ => none | .error e => some s!"{c.label}: {e}")
@@ -784,6 +872,8 @@ def typedSpecs : IO LSpec := do
       (has (← typedErr "def f(x : Float) : Array Float := [x, null]") "`null` has no type"),
     it "template literals and `===` elaborate"
       ((← typedErr "def f(x : Float) : String := if x === 1 then `one {${x}}` else `other`") == "<typed>"),
+    it "return / break / throw are refused, as JavaScript only"
+      (has (← typedErr "def f(xs : Array Float) : Float := do\n  for x in xs do (if x > 0 then break);\n  0") "JavaScript only"),
     it "spread is refused, as JavaScript only"
       (has (← typedErr "def f(xs : Array Float) : Array Float := [...xs]") "JavaScript only")
   ]

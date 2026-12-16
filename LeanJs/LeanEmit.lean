@@ -85,6 +85,7 @@ partial def emitExpr : Ast.Expr → String
   | .idxE e ix    => s!"(({emitExpr e}).get! {emitExpr ix})"
   | .nullE        => "(panic! \"null: unsupported in LeanEmit\")"
   | .boolE b      => if b then "true" else "false"
+  | .unopE "typeof" _ => "(panic! \"typeof: JS-only construct\")"
   | .unopE op e   => s!"({op}({emitExpr e}))"
   | .newE _ _     => "(panic! \"new: JS-only construct\")"
   | .optDotE _ _  => "(panic! \"?.: JS-only construct\")"
@@ -98,6 +99,9 @@ partial def emitExpr : Ast.Expr → String
   | .spreadE _    => "(panic! \"...: JS-only construct\")"
   | .objXE _      => "(panic! \"object literal: unsupported in LeanEmit\")"
   | .tryE _ _ _   => "(panic! \"try: JS-only construct\")"
+  | .returnE _ | .breakE | .continueE => "(panic! \"return/break/continue: JS-only construct\")"
+  | .throwE _     => "(panic! \"throw: JS-only construct\")"
+  | .regexE _ _   => "(panic! \"regex literal: JS-only construct\")"
   | .recordLitE cls fields =>
     /- `({ k1 := v1, k2 := v2 } : Cls)` — Lean record syntax with the
        expected-type annotation pinned outside the braces. -/

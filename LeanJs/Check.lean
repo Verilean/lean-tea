@@ -287,6 +287,9 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
     checkExpr t b
     if let some (_, h) := h then checkExpr t h
     if let some f := f then checkExpr t f
+  | .returnE e         => e.forM (checkExpr t)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e          => checkExpr t e
 
 /-- An element of an argument list or array literal, where `...e` is allowed. -/
 partial def checkElem (t : Tables) : Ast.Expr → Except String Unit
@@ -428,6 +431,9 @@ partial def checkNames (sc : Scope) : Ast.Expr → Except String Unit
     checkNames sc b
     if let some (x, h) := h then checkNames (if x == "_" then sc else sc.bind [x]) h
     if let some f := f then checkNames sc f
+  | .returnE e => e.forM (checkNames sc)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e => checkNames sc e
 
 def checkTopNames (sc : Scope) : TopDef → Except String Unit
   | .defE _ ps _ body | .asyncDefE _ ps body =>
@@ -522,6 +528,9 @@ partial def orderErr (idx : List (String × Nat)) (fns : List (String × List St
     go locals b
     if let some (x, h) := h then go (x :: locals) h
     if let some f := f then go locals f
+  | .returnE e => e.forM (go locals)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e => go locals e
 
 /-- The first use of a name before its definition, in code that runs
     as the module loads. -/
@@ -538,6 +547,69 @@ def checkOrderProgram (p : Program) : Except String Unit := do
       | .ok () => pure ()
       | .error e => throw (whereAt ++ e)
 
+/-! ## Where `return`, `break` and `continue` may go
+
+They are statements. `return` needs a statement position: a `do` block,
+an `async def` body, or a branch / arm / loop body inside one (`if`,
+`match`, `try`, a nested `do`). `break` / `continue` also need an
+enclosing `for` / `while` in the same function. A `do` block used as a
+value is its own function, so a loop outside it doesn't count. -/
+
+/-- The direct subexpressions, for walks that treat them all alike. -/
+def subExprs : Ast.Expr → List Ast.Expr
+  | .app f xs | .newE f xs => f :: xs
+  | .binop _ l r | .assignE l r | .seqE l r | .idxE l r | .whileE l r => [l, r]
+  | .letE _ v b | .letMutE _ v b | .forE _ v b => [v, b]
+  | .ifE c t e => [c, t, e]
+  | .fnE _ b | .dotE b _ | .optDotE b _ | .awaitE b | .unopE _ b | .doBlock b
+  | .spreadE b | .throwE b => [b]
+  | .matchE scr bs => scr :: bs.map (·.body)
+  | .arrE xs | .tmplE _ xs => xs
+  | .objE fs | .recordLitE _ fs => fs.map (·.2)
+  | .updE b fs => b :: fs.map (·.2)
+  | .objXE es => es.flatMap fun
+    | .field _ v => [v]
+    | .computed k v => [k, v]
+    | .spread e => [e]
+  | .tryE b h f => b :: (h.map (·.2)).toList ++ f.toList
+  | .returnE e => e.toList
+  | _ => []
+
+partial def checkJumps (stmt loop : Bool) (e : Ast.Expr) : Except String Unit := do
+  let expr := checkJumps false false
+  let here := checkJumps true loop
+  if stmt then
+    match e with
+    | .letE _ v b | .letMutE _ v b => do expr v; here b
+    | .seqE a b => do here a; here b
+    | .forE _ it b | .whileE it b => do expr it; checkJumps true true b
+    | .ifE c t f => do expr c; here t; here f
+    | .matchE scr bs => do expr scr; bs.forM (here ·.body)
+    | .doBlock b => here b
+    | .tryE b h f => do here b; h.forM (here ·.2); f.forM here
+    | .returnE v => v.forM expr
+    | .breakE | .continueE =>
+      if loop then pure ()
+      else throw s!"`{if e matches .breakE then "break" else "continue"}` outside a `for` / `while` loop"
+    | _ => checkJumps false false e
+  else
+    match e with
+    | .returnE _ | .breakE | .continueE =>
+      throw "`return`, `break` and `continue` are statements: use them in a `do` block (or an `async def` body), not as a value"
+    -- these run as their own function, whose body is a statement block
+    | .doBlock b => checkJumps true false b
+    | .tryE b h f => do
+      checkJumps true false b; h.forM (checkJumps true false ·.2); f.forM (checkJumps true false)
+    | .forE _ it b | .whileE it b => do expr it; checkJumps true true b
+    | _ => (subExprs e).forM expr
+
+def checkTopJumps : TopDef → Except String Unit
+  | .defE _ _ _ body => checkJumps false false body
+  | .asyncDefE _ _ body => checkJumps true false body
+  | .instE _ _ methods => methods.forM (checkJumps false false ·.2)
+  | .exprE e => checkJumps false false e
+  | _ => pure ()
+
 /-- Verify every direct application against the program's arity
     table, plus every record construction against its declared shape.
     Returns the program unchanged on success; the first mismatch
@@ -552,7 +624,7 @@ def check (p : Program) : Except String Program := do
       | .instE c ty _ => s!"in `instance {c} {ty}`: "
       | .exprE _ => "in a top-level expression: "
       | _ => ""
-    match checkTop t d *> checkTopNames sc d with
+    match checkTop t d *> checkTopNames sc d *> checkTopJumps d with
     | .ok () => pure ()
     | .error e => throw (whereAt ++ e)
   checkOrderProgram p

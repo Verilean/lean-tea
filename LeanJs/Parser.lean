@@ -150,7 +150,8 @@ private def reserved : List String :=
    "null", "new", "import", "from", "as", "include",
    "true", "false",
    "do", "for", "while", "mut",
-   "try", "catch", "finally"]
+   "try", "catch", "finally",
+   "return", "break", "continue", "throw", "typeof"]
 
 private def hexDigitValue (c : Char) : Nat :=
   if c.isDigit then c.toNat - '0'.toNat
@@ -243,14 +244,17 @@ private def parenExpr (parseExpr : Parser Expr) : Parser Expr := do
     hidden names destructuring introduces a spelling unique in the file. -/
 private def curPos : Parser Nat := fun it => .success it it.i
 
+/-- The character after the next one, without consuming anything. -/
+private def peek2 : Parser (Option Char) := fun it => .success it it.cs[it.i + 1]?
+
 /-- A destructuring pattern on the left of `let` or in a parameter:
     `x`, `{a, b: c, d = 0}`, `[x, _, y = 1, ...rest]`. Destructuring is
     sugar: the parser lowers it to ordinary `let`s (`desugarBind`), so
     every later pass (Check, Eval, Codegen, Typed) sees plain code. -/
 inductive BindPat where
   | name (n : String)
-  /-- fields: key, sub-pattern, default -/
-  | obj  (fields : List (String × BindPat × Option Expr))
+  /-- fields: key, sub-pattern, default; then the `...rest` name -/
+  | obj  (fields : List (String × BindPat × Option Expr)) (rest : Option String)
   /-- elements (`none` = a hole), then the `...rest` name -/
   | arr  (elems : List (Option (BindPat × Option Expr))) (rest : Option String)
   deriving Inhabited
@@ -270,7 +274,17 @@ private def withDefault (v : Expr) : Option Expr → Expr
 /-- The bindings a pattern makes from the value `src`, in order. -/
 partial def bindsOf (src : Expr) : BindPat → List (String × Expr)
   | .name n => [(n, src)]
-  | .obj fs => fs.flatMap fun (k, p, d) => bindsOf (withDefault (fieldOf src k) d) p
+  | .obj fs rest =>
+    fs.flatMap (fun (k, p, d) => bindsOf (withDefault (fieldOf src k) d) p)
+    ++ (match rest with
+      | some r =>
+        -- the other fields: Object.fromEntries(Object.entries(src)
+        --   .filter((kv) => !["a", …].includes(kv[0])))
+        let keys := Expr.arrE (fs.map fun (k, _, _) => .str k)
+        let keep := Expr.fnE ["__kv"] (.unopE "!" (.app (.dotE keys "includes") [.idxE (.var "__kv") (.num 0)]))
+        let entries := Expr.app (.dotE (.var "Object") "entries") [src]
+        [(r, .app (.dotE (.var "Object") "fromEntries") [.app (.dotE entries "filter") [keep]])]
+      | none => [])
   | .arr es rest =>
     let elems := es.zipIdx.flatMap fun
       | (some (p, d), k) => bindsOf (withDefault (.idxE src (.num k)) d) p
@@ -296,7 +310,7 @@ mutual
 
 partial def parseExpr : Parser Expr := do
   if let some _ ← peek? then
-    (parseDo <|> parseTry <|> parseLet <|> parseIf <|> parseFun <|> parseMatch
+    (parseDo <|> parseTry <|> parseJump <|> parseLet <|> parseIf <|> parseFun <|> parseMatch
       <|> parseAwait <|> parseAssign)
   else
     fail "empty expression"
@@ -311,6 +325,20 @@ partial def parseDo : Parser Expr := attempt do
   keyword "do"
   let body ← parseStmtSeq
   return .doBlock body
+
+/-- `return e` / `return`, `break`, `continue`, `throw e`. A bare
+    `return` is one followed by `;`, `)`, the end, or a new line at
+    column 0. -/
+partial def parseJump : Parser Expr :=
+  (attempt do
+    keyword "return"
+    if ← atLineStart then return .returnE none
+    match ← peek? with
+    | none | some ';' | some ')' => return .returnE none
+    | _ => return .returnE (some (← parseExpr)))
+  <|> (attempt do keyword "break"; return .breakE)
+  <|> (attempt do keyword "continue"; return .continueE)
+  <|> (attempt do keyword "throw"; return .throwE (← parseExpr))
 
 /-- `try body catch e => handler finally fin` (Lean's shape). Each part
     is a statement or a parenthesised `( a; b )` sequence; `catch` or
@@ -360,8 +388,12 @@ partial def parseBindPat : Parser BindPat :=
       let d ← parseBindDefault
       return (k, sub, d)
     let fs ← sepBy field (sym ",")
+    let rest ← optional (attempt do
+      if !fs.isEmpty then sym ","
+      sym "..."
+      ident)
     sym "}"
-    return .obj fs.toList)
+    return .obj fs.toList rest)
   <|> (attempt do
     sym "["
     let elem : Parser (Option (BindPat × Option Expr)) :=
@@ -444,7 +476,16 @@ partial def parseAssign : Parser Expr := do
   | some _ =>
     let rhs ← parseExpr
     return .assignE head rhs
-  | none   => return head
+  | none   =>
+    -- `x += e` (also `-=`, `*=`, `/=`, `%=`) is `x := x + e`
+    let op? ← optional (attempt do
+      let c ← satisfy (fun c => c == '+' || c == '-' || c == '*' || c == '/' || c == '%')
+      skipChar '='
+      whitespace
+      return String.singleton c)
+    match op? with
+    | some op => return .assignE head (.binop op head (← parseExpr))
+    | none => return head
 
 partial def parseAwait : Parser Expr := attempt do
   keyword "await"
@@ -494,7 +535,7 @@ partial def parseMatchBranch : Parser MatchBranch := attempt do
   sym "|"
   let pat ← parsePattern
   sym "=>"
-  let body ← parseAdd  -- nested `match` requires explicit parens
+  let body ← parseJump <|> parseAdd  -- nested `match` requires explicit parens
   return .mk pat body
 
 partial def parseLet : Parser Expr := attempt do
@@ -612,6 +653,8 @@ partial def parseAddSub : Parser Expr := do
   parseAddTail head
 
 partial def parseAddTail (acc : Expr) : Parser Expr := do
+  -- `+=` / `-=` belong to the assignment (`parseAssign`)
+  if (← peek2) == some '=' then return acc
   match ← peek? with
   | some '+' => let _ ← sym "+"; let rhs ← parseMul; parseAddTail (.binop "+" acc rhs)
   | some '-' => let _ ← sym "-"; let rhs ← parseMul; parseAddTail (.binop "-" acc rhs)
@@ -622,6 +665,7 @@ partial def parseMul : Parser Expr := do
   parseMulTail head
 
 partial def parseMulTail (acc : Expr) : Parser Expr := do
+  if (← peek2) == some '=' then return acc
   match ← peek? with
   | some '*' => let _ ← sym "*"; let rhs ← parseApp; parseMulTail (.binop "*" acc rhs)
   | some '/' => let _ ← sym "/"; let rhs ← parseApp; parseMulTail (.binop "/" acc rhs)
@@ -636,6 +680,9 @@ partial def parseApp : Parser Expr := do
   if (← optional (attempt (do skipChar '!'; whitespace))).isSome then
     let e ← parseApp
     return .unopE "!" e
+  if (← optional (keyword "typeof")).isSome then
+    let e ← parseApp
+    return .unopE "typeof" e
   -- Unary minus: `-x`, `-f(y)`. A `-` before a digit stays part of the
   -- number literal (`-7`), so constant folding / emitted text don't change.
   if (← optional (attempt (do
@@ -779,7 +826,7 @@ partial def parseSpaceApp (head : Expr) : Parser Expr := do
               `f (-1)` or `f(-1)`. -/
   let canStartArg ← (do
     match ← peek? with
-    | some c => return c != '[' && c != '-'
+    | some c => return c != '[' && c != '-' && c != '/'
     | none   => return false)
   if !canStartArg then return head
   /- A token at column 0 starts the next top-level form: `boot()` on
@@ -851,8 +898,35 @@ partial def parseRecordLit : Parser Expr := attempt do
 
 partial def parseAtom : Parser Expr :=
   parseNullLit <|> parseBoolLit <|> parseNew
-    <|> number <|> stringLit <|> templateLit <|> arrayLit <|> updateLit <|> objectLit
+    <|> number <|> stringLit <|> templateLit <|> regexLit <|> arrayLit <|> updateLit <|> objectLit
     <|> parenExpr parseStmtSeq <|> parseRecordLit <|> varExpr
+
+/-- `/body/flags`. Only an atom can start with `/` (division follows an
+    operand), so the literal is unambiguous; it may not span lines, and
+    `\/` or a `/` inside `[…]` doesn't end it. -/
+partial def regexLit : Parser Expr := attempt do
+  skipChar '/'
+  match ← peek? with
+  | some '/' | some '*' | some ' ' | some '\n' => fail "not a regex"
+  | _ => pure ()
+  let rec go (acc : String) (cls : Bool) : Parser String := do
+    match ← peek? with
+    | none | some '\n' => fail "unterminated regex literal"
+    | some '/' =>
+      if cls then do skipChar '/'; go (acc.push '/') cls
+      else do skipChar '/'; return acc
+    | some '\\' =>
+      skipChar '\\'
+      match ← peek? with
+      | none | some '\n' => fail "unterminated regex literal"
+      | some c => do let _ ← satisfy (fun _ => true); go ((acc.push '\\').push c) cls
+    | some c =>
+      let _ ← satisfy (fun _ => true)
+      go (acc.push c) (if c == '[' then true else if c == ']' then false else cls)
+  let body ← go "" false
+  let flags ← manyChars (satisfy (·.isAlpha))
+  whitespace
+  return .regexE body flags
 
 /-- An element of an argument list or array literal: `...e` or `e`. -/
 partial def parseArg : Parser Expr :=

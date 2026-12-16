@@ -251,6 +251,11 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
     match op, v with
     | "!", .bool b => .ok (.bool !b)
     | "-", .int n  => .ok (.int (-n))
+    | "typeof", .int _ => .ok (.str "number")
+    | "typeof", .str _ => .ok (.str "string")
+    | "typeof", .bool _ => .ok (.str "boolean")
+    | "typeof", .closure .. | "typeof", .ctorFn .. => .ok (.str "function")
+    | "typeof", _ => .ok (.str "object")
     | _, _         => .error s!"unop {op} on incompatible value"
   | .newE _ _    => .error "new is JS-only"
   | .optDotE _ _ => .error "?. is JS-only"
@@ -265,6 +270,9 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
     .ok (.str out)
   | .spreadE _ => .error "`...` outside a call, array or object"
   | .tryE _ _ _ => .error "try: JS-only construct"
+  | .returnE _ | .breakE | .continueE => .error "return/break/continue: JS-only construct"
+  | .throwE _ => .error "throw: JS-only construct"
+  | .regexE _ _ => .error "regex literal: JS-only construct"
   | .objXE entries => do
     let mut out : List (String × Value) := []
     for en in entries do
