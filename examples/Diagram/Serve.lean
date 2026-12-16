@@ -1,6 +1,7 @@
 import LeanTea
 import Diagram.Store
 import Diagram.Mcp
+import Diagram.Guard
 
 /-! # diagram_serve — a diagram editor where the text and the picture are one
 
@@ -22,6 +23,12 @@ or `[::1]`, plus the names given with `--allow-host` (421 otherwise).
 Requests that change something must be `application/json`, which a
 page on another site cannot send without asking first.
 
+With `LEANTEA_API_TOKEN` (or `LEANTEA_API_TOKEN_FILE`) set, every
+request but `/mcp` (the page, its script, styles and icons, and the
+API) must carry `Authorization: Bearer TOKEN`, or is answered 401
+(`Diagram.Guard`). The page is never given the token: a host that
+embeds the editor adds it to each request it forwards.
+
 With `--data DIR` each diagram is the file `DIR/NAME.mmd`. With
 `--icons DIR`, the icon packs there (Iconify JSON) join the built-in
 ones (`infra`, `circuit`); the page draws them with only plain shape
@@ -41,6 +48,15 @@ elements and attributes, so a pack cannot run script.
 * `POST /api/op {source, op}` or `{source, ops}` → `{source, scene, id, made}`:
   one edit, or several made as one change (`Diagram.applyOps`)
 * `POST /api/layout {source, fresh, ids?}` → `{source, scene}` (only `ids`, when given)
+
+## Who made a change
+
+Each revision keeps who made it: `page` or `mcp`. A host that signs
+people (or an AI's principal) in itself names them with the header
+`X-Diagram-Author: NAME` on the requests it forwards, and the revision
+says `page:NAME` or `mcp:NAME` (1 to 64 printable characters; anything
+else is left out). The header is taken as the host sends it, so a host
+that names authors removes any such header coming from the browser.
 
 ## MCP
 
@@ -116,10 +132,10 @@ def saveAnswer (r : SaveResult) (source : String) : Response :=
   | .conflict now => Response.json 409 (conflictJson now)
   | .refused why => Response.jsonError 400 why
 
-def handler (store : Store) (packs : List (String × String)) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Request) : IO Response := do
+def handler (store : Store) (packs : List (String × String)) (mcp : Option (String → LeanTea.Mcp.HttpHandler)) (req : Request) : IO Response := do
   if req.path == "/mcp" then
     match mcp with
-    | some h => return ← h req
+    | some h => return ← h (authorBy "mcp" (req.header? "x-diagram-author")) req
     | none => return Response.text 403 "mcp: not served on this address without a token\n"
   let isJson := (req.header? "content-type").any (·.startsWith "application/json")
   let body : Json :=
@@ -161,7 +177,8 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option Lean
     return Response.json 200 (Json.mkObj [("rev", rev)])
   | "POST", "/api/save" =>
     let source := jStr body "source"
-    return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev") "page") source
+    return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev")
+      (authorBy "page" (req.header? "x-diagram-author"))) source
   | "POST", "/api/remove" =>
     match ← store.remove (jStr body "name") (jNat body "baseRev") with
     | .saved _ => return Response.json 200 (Json.mkObj [("removed", true)])
@@ -219,15 +236,20 @@ def serveMain (args : List String) : IO Unit := do
   IO.println s!"diagram_serve: http://{a.host}:{a.port}/"
   let loopback := a.host == "localhost" || a.host.startsWith "127."
   let token ← LeanTea.Mcp.tokenFromEnv
-  let mcp : Option LeanTea.Mcp.HttpHandler :=
+  let mcp : Option (String → LeanTea.Mcp.HttpHandler) :=
     if loopback || token.isSome then
-      some (LeanTea.Mcp.httpHandler (McpTools.handler store)
-        { token, loopbackOnly := loopback && a.allowHosts.isEmpty })
+      some fun by_ => LeanTea.Mcp.httpHandler (McpTools.handler store by_)
+        { token, loopbackOnly := loopback && a.allowHosts.isEmpty }
     else none
   if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"
   else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
   let packs ← loadPacks (a.icons.map System.FilePath.mk)
+  let apiToken ← apiTokenFromEnv
   let h := handler store packs mcp
+  let h := match apiToken with
+    | some t => requireToken t h
+    | none => h
+  if apiToken.isSome then IO.println "diagram_serve: the page and its API need a token"
   let h := if loopback || !a.allowHosts.isEmpty then
       allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
     else h

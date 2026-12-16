@@ -1,6 +1,7 @@
 import LeanTea
 import Diagram.Layout
 import Diagram.Mcp
+import Diagram.Guard
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -404,7 +405,7 @@ def mcpText (j : Lean.Json) : String × Bool :=
 def mcp : IO LSpec := do
   let st ← Store.open none
   let call (tool : String) (args : List (String × Lean.Json)) :=
-    McpTools.callTool st tool (Lean.Json.mkObj args)
+    McpTools.callTool st "mcp" tool (Lean.Json.mkObj args)
   let (_, e0) := mcpText (← call "diagram_set" [("name", "m"), ("source", "flowchart TB\n  A --> B\n"), ("baseRev", 0)])
   let rev : Nat := ((← st.get? "m").map (·.rev)).getD 0
   let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "C"), ("x", 200), ("y", 40)],
@@ -419,6 +420,11 @@ def mcp : IO LSpec := do
   let (t4, _) := mcpText (← call "diagram_get" [("name", "m")])
   let by_ := ((← st.get? "m").map (·.by_)).getD ""
   let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  /- A host that names the AI: kept with the revision and in the history. -/
+  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" "diagram_set"
+    (Lean.Json.mkObj [("name", "m"), ("source", "flowchart TB\n  Z\n"), ("baseRev", (rev3 : Lean.Json))]))
+  let named := ((← st.get? "m").map (·.by_)).getD ""
+  let kept := ((← st.revisions "m").back?.map (·.by_)).getD ""
   return group "MCP" [
     it "diagram_set makes a diagram from revision 0" (!e0),
     it "diagram_edit makes the ops in order and names what it made"
@@ -426,7 +432,13 @@ def mcp : IO LSpec := do
     it "an edit from an old revision is refused" (e2 && contains' t2 "not") t2,
     it "an op that fails saves nothing" (e3 && contains' t3 "op 1" && rev3 == rev2) t3,
     it "diagram_get gives the text and the picture" (contains' t4 "\"picture\"" && contains' t4 "\"rev\""),
-    it "changes are recorded as made by mcp" (by_ == "mcp")
+    it "changes are recorded as made by mcp" (by_ == "mcp"),
+    it "or by the author the host names, in the history too" (!e5 && named == "mcp:agent-7" && kept == "mcp:agent-7"),
+    it "an author name: printable, 1 to 64 characters, else only the kind"
+      (authorBy "page" (some " alice@example ") == "page:alice@example" && authorBy "page" none == "page" &&
+       authorBy "page" (some "") == "page" && authorBy "page" (some "a\nb") == "page" &&
+       authorBy "mcp" (some (String.mk (List.replicate 65 'x'))) == "mcp" &&
+       authorBy "mcp" (some ":x") == "mcp" && authorBy "mcp" (some "日本語 ok") == "mcp:日本語 ok")
   ]
 where
   contains' (s part : String) : Bool := (s.splitOn part).length > 1
@@ -455,11 +467,46 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- With a token, only requests carrying it (and `/mcp`) reach the
+    handler; the refusal says nothing of the token. -/
+def guard : IO LSpec := do
+  let reached ← IO.mkRef (0 : Nat)
+  let h : LeanTea.Net.Http.Request → IO LeanTea.Net.Http.Response := fun _ => do
+    reached.modify (· + 1); return LeanTea.Net.Http.Response.text 200 "ok"
+  let req (path : String) (auth : Option String) : LeanTea.Net.Http.Request :=
+    { method := "GET", path, query := "", body := .empty,
+      headers := match auth with | some a => #[("authorization", a)] | none => #[] }
+  let g := requireToken "s3cret-token" h
+  let st (r : LeanTea.Net.Http.Request) : IO (Nat × String) := do
+    let resp ← g r
+    return (resp.status, String.fromUTF8! resp.body)
+  let page ← st (req "/" none)
+  let script ← st (req "/diagram.js" none)
+  let api ← st (req "/api/list" none)
+  let wrong ← st (req "/api/list" (some "Bearer s3cret-tokex"))
+  let short ← st (req "/api/wait" (some "Bearer s3cret"))
+  let basic ← st (req "/api/list" (some "Basic s3cret-token"))
+  let before ← reached.get
+  let good ← st (req "/api/list" (some "Bearer s3cret-token"))
+  let lower ← st (req "/" (some "bearer s3cret-token"))
+  let mcp ← st (req "/mcp" none)
+  let refusals := [page, script, api, wrong, short, basic]
+  return group "A token for the page and its API" [
+    it "without it, or with a wrong one, the page, its files and the API are 401"
+      (refusals.all (·.1 == 401) && before == 0),
+    it "the refusal names neither the token nor what was sent"
+      (refusals.all fun (_, b) => (b.splitOn "s3cret").length == 1),
+    it "with it (any case of Bearer) they are answered"
+      (good.1 == 200 && lower.1 == 200),
+    it "/mcp checks its own token" (mcp.1 == 200)
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k])
+    DiagramSpec.architecture, m, k, t])
   if code != 0 then IO.Process.exit code.toUInt8

@@ -70,6 +70,19 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
   | some sh => return sh
   | none => throw s!"unknown shape '{s}' (one of {", ".intercalate (Shape.all.map Shape.name)})"
 
+/-- Who made a change, as kept with its revision: `kind` (`page`, `mcp`)
+    and, when the host names the author (`X-Diagram-Author`), `kind:author`.
+    A name is 1 to 64 printable characters, with no `:` of its own at the
+    start; anything else is left out. -/
+def authorBy (kind : String) (author : Option String) : String :=
+  match author with
+  | some raw =>
+    let a : String := raw.trimAscii.toString
+    let bad : Bool := a.isEmpty || a.length > 64 || a.startsWith ":" ||
+      a.toList.any (fun c => c.toNat < 32 || c.toNat == 127)
+    if bad then kind else kind ++ ":" ++ a
+  | none => kind
+
 /-- Style properties an edit may set (Mermaid's CSS-like ones).
     `text-align` and `vertical-align` place a node's text in its box. -/
 def styleKeys : List String :=

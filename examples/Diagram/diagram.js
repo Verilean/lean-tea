@@ -111,6 +111,17 @@ function alignIcon (v) {
   return '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="currentColor" opacity=".5"/><path d="M4 ' + y + 'h8" stroke="currentColor" stroke-width="2"/></svg>'
 }
 
+// Light or dark to start with: what the host asks for (`?theme=dark`, for
+// a page embedded where nothing can be stored), else what this browser
+// chose last, else the system's preference. Without storage the choice
+// still holds while the page is open, as the clipboard of boxes does.
+function startTheme () {
+  const asked = new URLSearchParams(location.search).get('theme')
+  if (asked === 'dark' || asked === 'light') return asked
+  try { const t = localStorage.getItem('diagram-theme'); if (t === 'dark' || t === 'light') return t } catch (_) {}
+  return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
 async function api (path, body, signal) {
   const opts = body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -282,7 +293,7 @@ function build () {
     render()
   })
   $('history').addEventListener('click', toggleHistory)
-  try { const t = localStorage.getItem('diagram-theme'); if (t) document.documentElement.dataset.theme = t } catch (_) {}
+  document.documentElement.dataset.theme = startTheme()
   $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
