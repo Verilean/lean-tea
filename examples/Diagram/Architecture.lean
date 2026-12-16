@@ -495,6 +495,8 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     return (render (setMetaLine ls (fun k => match k with | .fold x => x == gid | _ => false)
       (if folded then some (.fold gid) else none)), none)
   | .setStyle .. => throw "architecture diagrams have no styles"
+  | .setLook .. => throw "architecture services are not turned, layered or shadowed"
+  | .addLine .. | .setLine .. => throw "architecture diagrams have no free lines"
 
 /-- Make `op` in an architecture diagram. -/
 def apply (src : String) (op : Op) : Except String (String × Option String) := do
