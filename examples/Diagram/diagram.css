@@ -189,3 +189,10 @@ body {
 .canvas .fold-toggle path { stroke: var(--group-stroke); stroke-width: 1.6; pointer-events: none; }
 .canvas .fold-count { font-size: 11px; fill: var(--muted); pointer-events: none; }
 .canvas .elabel { cursor: grab; }
+.canvas .fline path.line { fill: none; stroke: var(--node-stroke); stroke-width: 1.5; stroke-linejoin: round; }
+.canvas .fline path.hit { fill: none; stroke: transparent; stroke-width: 12; cursor: move; }
+.canvas .fline.sel path.line { filter: drop-shadow(0 0 2px var(--accent)); }
+.canvas .lvert { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: move; }
+.canvas .handle.pin { fill: #fff; stroke: #e8336b; }
+.canvas-wrap.drawing, .canvas-wrap.drawing .canvas * { cursor: crosshair !important; }
+.toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }

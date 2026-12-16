@@ -58,6 +58,15 @@ inductive Op where
   | setIcon (id icon : String) (form : Option String)
   /-- Show a group folded (one box) or open. -/
   | setFold (gid : String) (folded : Bool)
+  /-- Set how nodes are drawn beyond Mermaid (`%% @look`): `turn`
+      (0, 90, 180, 270), `flip` (`h`, `v`), `z` (drawn over lower ones),
+      `shadow` (`on`); an empty value removes the property. -/
+  | setLook (ids : Array String) (props : Array (String × String))
+  /-- A line on its own (`%% @line`), made with a new id. -/
+  | addLine (pts : Array (Int × Int)) (props : Array (String × String))
+  /-- Move a line's points (when given) and set its properties; an empty
+      value removes one. -/
+  | setLine (id : String) (pts : Option (Array (Int × Int))) (props : Array (String × String))
   /-- Where a link's text sits along it, in thousandths from its start
       (none: the middle). -/
   | setLabelAt (edge : Nat) (at_ : Option Nat)
@@ -131,6 +140,8 @@ private def dropPos (d : Doc) (ids : Std.HashSet String) : Doc :=
       | .route a b _ | .via a b _ | .port a b _ _ => !ids.contains a && !ids.contains b
       | .fold gid => !ids.contains gid
       | .labelAt a b _ => !ids.contains a && !ids.contains b
+      | .look i _ => !ids.contains i
+      | .line i _ _ => !ids.contains i
       | _ => true }
 
 /-- Replace the comment line `same` finds with `k`, or add `k` at the
@@ -161,9 +172,9 @@ private def setRouteLine (d : Doc) (a b st : String) : Doc :=
 /-- An unused id: `pfx1`, `pfx2`, … -/
 private def fresh (g : Graph) (pfx : String) : String := Id.run do
   let used : Std.HashSet String :=
-    (g.nodes.map (·.id) ++ g.groups.map (·.id)).foldl (fun s x => s.insert x) {}
+    (g.nodes.map (·.id) ++ g.groups.map (·.id) ++ g.lines.map (·.id)).foldl (fun s x => s.insert x) {}
   let mut k := 1
-  for _ in [0:g.nodes.size + g.groups.size + 2] do
+  for _ in [0:g.nodes.size + g.groups.size + g.lines.size + 2] do
     if !used.contains s!"{pfx}{k}" then break
     k := k + 1
   return s!"{pfx}{k}"
@@ -511,7 +522,9 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     return ((insertLines d (topEnd d) #[stmtLine (topIndent d) st]).render, none)
   | .delete ids edges =>
     let mut all : Std.HashSet String := {}
-    for id in ids do
+    let isLine (id : String) := g.lines.any (·.id == id)
+    for id in ids.filter isLine do all := all.insert id
+    for id in ids.filter (!isLine ·) do
       unless known g id do throw s!"no node {id}"
       all := all.insert id
       if (g.group? id).isSome then
@@ -564,7 +577,7 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     return ((setMeta d (isVia e.src e.dst) k).render, none)
   | .setPorts i o inn =>
     let some e := g.edges[i]? | throw s!"no edge {i}"
-    unless sides.contains o && sides.contains inn do throw s!"a side is one of {sides}"
+    unless isEnd o && isEnd inn do throw s!"a side is one of {sides}, or a pin p0, p1, …"
     let k := if o == "auto" && inn == "auto" then none else some (LineKind.port e.src e.dst o inn)
     return ((setMeta d (isPort e.src e.dst) k).render, none)
   | .reconnect i a b =>
@@ -614,6 +627,32 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     unless (g.group? gid).isSome do throw s!"no group {gid}"
     let k := if folded then some (LineKind.fold gid) else none
     return ((setMeta d (fun k => match k with | .fold x => x == gid | _ => false) k).render, none)
+  | .setLook ids props =>
+    let mut d := d
+    for id in ids do
+      let some n := g.node? id | throw s!"no node {id}"
+      let mut ps := n.look
+      for (k, v) in props do
+        ps := ps.filter (·.1 != k)
+        unless v.isEmpty do ps := ps.push (k, v)
+      ps := ps.qsort (fun a b => a.1 < b.1)
+      d := setMeta d (fun k => match k with | .look x _ => x == id | _ => false)
+        (if ps.isEmpty then none else some (LineKind.look id ps))
+    return (d.render, none)
+  | .addLine pts props =>
+    if pts.size < 2 then throw "a line has two points or more"
+    let id := fresh g "line"
+    return ((d.lines.push (mkLine "" (.line id pts props)) |> fun ls => { d with lines := ls }).render, some id)
+  | .setLine id pts props =>
+    let some l := g.lines.find? (·.id == id) | throw s!"no line {id}"
+    let pts := pts.getD l.pts
+    if pts.size < 2 then throw "a line has two points or more"
+    let mut ps := l.props
+    for (k, v) in props do
+      ps := ps.filter (·.1 != k)
+      unless v.isEmpty do ps := ps.push (k, v)
+    return ((setMeta d (fun k => match k with | .line x _ _ => x == id | _ => false)
+      (some (.line id pts ps))).render, none)
   | .moveToGroup ids target =>
     for id in ids do unless known g id do throw s!"no node {id}"
     match target with
