@@ -584,6 +584,37 @@ def spec : Spec := group "Diagram editor in a browser" [
     let got ← js "fetch('api/get?name=histnew').then(r => r.json()).then(j => j.source)"
     expectEq "the other diagram is unchanged" got other
   ,
+  it "centre wins over a class that places the text; italic and underline of a link turn off; opacity fades an icon too" do
+    settled
+    let src := "flowchart LR\n  A[Alpha]:::off --> B[Beta]:::off\n  I@{ icon: \"logic:and\", label: \"AND\" }\n  classDef off text-align:left,vertical-align:top\n"
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'fmtfix', source: " ++ jsLit src ++ ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "fmtfix" "classDef off"
+    let anchorOf (id : String) := js ("document.querySelector('.node[data-id=\"" ++ id ++ "\"] text').getAttribute('text-anchor')")
+    expectEq "the class places it at the left" (← anchorOf "A") "start"
+    discard <| js "(() => { S.sel = new Set(['A', 'B']); S.selEdges.clear(); render(); return 'ok' })()"
+    click "#f-center"; waitCode "style A text-align:center"; settled
+    click "#f-middle"; waitCode "vertical-align:middle"; settled
+    let t ← code
+    expect "both boxes written" (contains t "style B text-align:center,vertical-align:middle") t
+    expectEq "drawn in the centre" ((← anchorOf "A") ++ " " ++ (← anchorOf "B")) "middle middle"
+    /- The link alone: each toggle turns on, then off. -/
+    discard <| js "(() => { S.sel.clear(); S.selEdges = new Set([0]); render(); return 'ok' })()"
+    click "#f-italic"; waitCode "linkStyle 0 font-style:italic"; settled
+    discard <| js "(() => { S.sel.clear(); S.selEdges = new Set([0]); render(); return 'ok' })()"
+    click "#f-italic"; waitCode "linkStyle 0 font-style:normal"; settled
+    discard <| js "(() => { S.sel.clear(); S.selEdges = new Set([0]); render(); return 'ok' })()"
+    click "#f-under"; waitCode "text-decoration:underline"; settled
+    discard <| js "(() => { S.sel.clear(); S.selEdges = new Set([0]); render(); return 'ok' })()"
+    click "#f-under"; waitCode "text-decoration:none"; settled
+    /- An icon at half opacity: the picture fades with its text. -/
+    discard <| js "(() => { S.sel = new Set(['I']); S.selEdges.clear(); render(); return 'ok' })()"
+    discard <| evaluate "(() => { const c = document.getElementById('f-opacity'); c.value = '0.5'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "style I opacity:0.5"; settled
+    let faded ← js ("(() => { const g = document.querySelector('.node[data-id=\"I\"]');" ++
+      " return [getComputedStyle(g).opacity, !!g.querySelector('.icon path'), getComputedStyle(g.querySelector('text')).opacity].join(' ') })()")
+    expectEq "the whole box at half, not the text twice" faded "0.5 true 1"
+  ,
   it "copying a box with an icon keeps the icon" do
     settled
     discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++

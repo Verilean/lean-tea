@@ -236,14 +236,18 @@ function build () {
   $('f-noline').addEventListener('click', () => fmt({ stroke: 'none' }))
   $('f-opacity').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ opacity: v === '1' ? '' : v }) })
   $('f-font').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-family': v }) })
-  // A toggle turns off when the first selected box already has it.
-  const firstStyle = () => (S.scene && (boxOf([...S.sel][0] || '') || {}).style) || {}
-  $('f-italic').addEventListener('click', () => fmt({ 'font-style': firstStyle()['font-style'] === 'italic' ? '' : 'italic' }))
-  $('f-under').addEventListener('click', () => fmt({ 'text-decoration': firstStyle()['text-decoration'] === 'underline' ? '' : 'underline' }))
-  for (const [k, v] of ALIGN) {
-    const centre = v === 'center' || v === 'middle'
-    $('f-' + v).addEventListener('click', () => { if (S.sel.size) fmt({ [k]: centre ? '' : v }) })
+  // A toggle turns off when the first selected box, or else link, already has it.
+  const firstStyle = () => {
+    if (!S.scene) return {}
+    const b = boxOf([...S.sel][0] || '')
+    if (b) return b.style || {}
+    const ed = S.scene.edges[[...S.selEdges][0]]
+    return (ed && ed.style) || {}
   }
+  $('f-italic').addEventListener('click', () => fmt({ 'font-style': firstStyle()['font-style'] === 'italic' ? 'normal' : 'italic' }))
+  $('f-under').addEventListener('click', () => fmt({ 'text-decoration': firstStyle()['text-decoration'] === 'underline' ? 'none' : 'underline' }))
+  // Centre is written too, so it wins over a class that places the text.
+  for (const [k, v] of ALIGN) $('f-' + v).addEventListener('click', () => { if (S.sel.size) fmt({ [k]: v }) })
   $('f-stroke').addEventListener('change', e => fmt({ stroke: e.target.value }))
   $('f-color').addEventListener('change', e => fmt({ color: e.target.value }))
   $('f-width').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'stroke-width': v }) })
@@ -252,10 +256,7 @@ function build () {
     if (v) fmt({ 'stroke-dasharray': v === 'none' ? '' : v })
   })
   $('f-size').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-size': v }) })
-  $('f-bold').addEventListener('click', () => {
-    const first = S.scene && (boxOf([...S.sel][0] || '') || {}).style
-    fmt({ 'font-weight': first && first['font-weight'] === 'bold' ? '' : 'bold' })
-  })
+  $('f-bold').addEventListener('click', () => fmt({ 'font-weight': firstStyle()['font-weight'] === 'bold' ? 'normal' : 'bold' }))
   $('f-clear').addEventListener('click', () => fmt(Object.fromEntries(STYLE_KEYS.map(k => [k, '']))))
   $('arrange').addEventListener('change', e => {
     const v = e.target.value
@@ -1183,6 +1184,7 @@ function render () {
     const b = gb.get(g.id)
     const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
     const e = el('g', { class: cls, 'data-id': g.id }, layerG)
+    fade(e, g.style)
     paint(el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e), g.style)
     el('rect', { class: 'band', x: b.x, y: b.y, width: b.w, height: 28, 'data-band': g.id }, e)
     const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
@@ -1214,6 +1216,7 @@ function render () {
     const k = ed.kind
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
+    fade(e, ed.style)
     const line = el('path', { class: 'line', d }, e)
     paint(line, ed.style, true)
     // Text moved along the link sits there (thousandths of its length).
@@ -1241,6 +1244,7 @@ function render () {
     if (hidden.has(n.id)) continue
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
+    fade(e, n.style)
     if (n.icon || n.img) {
       // The picture above, the text under it; a form behind the picture.
       const size = Math.min(48, n.w - 16, n.h - 28)
@@ -1556,7 +1560,11 @@ function paint (node, st, line) {
   if (st.stroke) node.style.stroke = st.stroke
   if (st['stroke-width']) node.style.strokeWidth = parseFloat(st['stroke-width'])
   if (st['stroke-dasharray']) node.style.strokeDasharray = st['stroke-dasharray']
-  if (st.opacity) node.style.opacity = st.opacity
+}
+
+// Opacity on a whole box, group or link: its shape, picture and text.
+function fade (g, st) {
+  if (st && st.opacity) g.style.opacity = st.opacity
 }
 
 function paintText (t, st) {
@@ -1567,7 +1575,6 @@ function paintText (t, st) {
   if (st['font-style']) t.style.fontStyle = st['font-style']
   if (st['font-family']) t.style.fontFamily = st['font-family']
   if (st['text-decoration']) t.style.textDecoration = st['text-decoration']
-  if (st.opacity) t.style.opacity = st.opacity
 }
 
 // ── Selection and the mouse ──
