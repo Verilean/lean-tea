@@ -73,13 +73,26 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
 /-- Style properties an edit may set (Mermaid's CSS-like ones).
     `text-align` and `vertical-align` place a node's text in its box. -/
 def styleKeys : List String :=
-  ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "color", "font-size", "font-family",
+  ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "rx", "color", "font-size", "font-family",
    "font-weight", "font-style", "text-decoration", "text-align", "vertical-align"]
 
 /-- The values a property with a fixed set takes ("" removes it). -/
 def styleChoices : List (String × List String) :=
   [("text-align", ["left", "center", "right"]), ("vertical-align", ["top", "middle", "bottom"]),
-   ("text-decoration", ["underline", "line-through", "none"]), ("font-style", ["italic", "normal"])]
+   ("text-decoration", ["underline", "line-through", "none"]), ("font-style", ["italic", "normal"]),
+   ("rx", ["4px", "8px", "16px"])]
+
+/-- Properties of a line on its own (`%% @line`). -/
+def lineKeys : List String := ["stroke", "stroke-width", "stroke-dasharray", "opacity"]
+
+/-- `%% @look` properties and the values each takes; `z` is a whole
+    number. -/
+def lookChoices : List (String × List String) :=
+  [("turn", ["0", "90", "180", "270"]), ("flip", ["h", "v"]), ("shadow", ["on"])]
+
+private def isZ (v : String) : Bool :=
+  let digits := if v.startsWith "-" then (v.drop 1).toString else v
+  !digits.isEmpty && digits.length ≤ 6 && digits.all Char.isDigit
 
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
@@ -95,7 +108,9 @@ def styleChoices : List (String × List String) :=
     `{"type": "via", "index", "points": [{"x", "y"}]}`,
     `{"type": "ports", "index", "out"?, "in"?}`,
     `{"type": "reconnect", "index", "src", "dst"}`,
-    `{"type": "style", "ids"?, "edges"?, "props": {"fill": "#fde", …}}`. -/
+    `{"type": "style", "ids"?, "edges"?, "props": {"fill": "#fde", …}}`,
+    `{"type": "look", "ids", "props": {"turn": "90", "flip": "h", "z": "2", "shadow": "on"}}`,
+    `{"type": "line", "id"?, "points"?: [{"x", "y"}], "props"?: {"stroke", …}}` (no id: a new line). -/
 def opOfJson (j : Json) : Except String Op := do
   match ← str? j "type" with
   | "move" =>
@@ -156,6 +171,35 @@ def opOfJson (j : Json) : Except String Op := do
       if let some vs := styleChoices.lookup k then
         unless v.isEmpty || vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
     return .setStyle ((strs? j "ids").toOption.getD #[]) ((nats j "edges").toOption.getD #[]) props
+  | "line" =>
+    let pts ← match j.getObjVal? "points" with
+      | .ok (.arr ps) => (ps.mapM fun p => do return (← int? p "x", ← int? p "y")).map some
+      | _ => pure none
+    let props ← match j.getObjVal? "props" with
+      | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
+        | .str s => if lineKeys.contains k then pure (k, s) else throw s!"unknown line property '{k}'"
+        | _ => throw "line values are strings"
+      | _ => pure #[]
+    for (_, v) in props do
+      unless v.all (fun c => c.isAlphanum || c == '#' || c == '.' || c == ',' || c == '-') do
+        throw "a line value is letters, digits and # . , - only"
+    match strOpt j "id" with
+    | some id => return .setLine id pts props
+    | none => return .addLine (pts.getD #[]) props
+  | "look" =>
+    let props ← match j.getObjVal? "props" with
+      | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
+        | .str s => pure (k, s)
+        | _ => throw "look values are strings"
+      | _ => throw "'props' must be an object"
+    for (k, v) in props do
+      if v.isEmpty then continue
+      if k == "z" then
+        unless isZ v do throw "z is a whole number"
+      else match lookChoices.lookup k with
+        | some vs => unless vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
+        | none => throw s!"unknown look property '{k}'"
+    return .setLook (← strs? j "ids") props
   | t => throw s!"unknown edit '{t}'"
 
 /-- `"$k"` in an op stands for the id op `k` of the same list made. -/

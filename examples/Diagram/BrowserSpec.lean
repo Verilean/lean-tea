@@ -108,6 +108,15 @@ def dragFromTo (x0 y0 x1 y1 : Float) (mods : Nat := 0) : StepM Unit := do
 
 def nodeSel (id : String) : String := s!".node[data-id=\"{id}\"] .body"
 
+/-- A point of the diagram where it is on the screen; `expr` gives
+    `[x, y]` in the diagram's units. -/
+def onScreen (expr : String) : StepM (Float × Float) := do
+  let out ← js ("(() => { const q = " ++ expr ++ "; const m = document.getElementById('svg').getScreenCTM();" ++
+    " return Math.round(q[0] * m.a + m.e) + ' ' + Math.round(q[1] * m.d + m.f) })()")
+  match out.splitOn " " |>.map String.toNat? with
+  | [some x, some y] => return (x.toFloat, y.toFloat)
+  | _ => throw s!"not on the screen: {expr} → {out}"
+
 def code : StepM String := js "document.getElementById('code').value"
 
 /-- Wait until the page has saved everything (up to 10 s). -/
@@ -649,6 +658,97 @@ def spec : Spec := group "Diagram editor in a browser" [
       | [w, h] => (w.toNat?.getD 0, h.toNat?.getD 0) | _ => (0, 0)
     expect "the selection's PNG is smaller than the whole" ((size one).1 > 0 && (size one).1 < (size all).1) s!"{one} / {all}"
     discard <| js "(() => { S.sel.clear(); return 'ok' })()"
+  ,
+  it "a link dragged from a gate's pin to another's is glued to both pins and drawn from them" do
+    settled
+    let src := "flowchart LR\n  G1@{ icon: \"logic:and\", label: \"U1\" }\n  G2@{ icon: \"logic:not\", label: \"U2\" }\n%% @pos G1 40 40 100 80\n%% @pos G2 260 140 100 80\n"
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'pins', source: " ++ jsLit src ++ ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "pins" "logic:not"
+    let pinXY (id : String) (k : Nat) : StepM (Float × Float) :=
+      onScreen ("(p => [p.x, p.y])(pinsOf(boxOf('" ++ id ++ "'))[" ++ toString k ++ "])")
+    let (gx, gy) ← center ".node[data-id=\"G1\"] .hitbox"
+    mouse "mouseMoved" gx gy
+    let (x0, y0) ← pinXY "G1" 2
+    let (x1, y1) ← pinXY "G2" 0
+    dragFromTo x0 y0 x1 y1
+    try waitCode "%% @port G1 G2 p2 p0"
+    catch e => throw s!"{e}; {← code}"
+    settled
+    let starts ← js ("(() => { const p = S.plans.find(q => q.ed.src === 'G1'); const a = pinsOf(boxOf('G1'))[2]; const b = pinsOf(boxOf('G2'))[0];" ++
+      " const f = p.r.pts[0]; const l = p.r.pts[p.r.pts.length - 1];" ++
+      " return [Math.round(f[0] - a.x), Math.round(f[1] - a.y), Math.round(l[0] - b.x), Math.round(l[1] - b.y)].join(',') })()")
+    expectEq "from pin to pin" starts "0,0,0,0"
+  ,
+  it "turning and flipping a box turn its picture and its pins, as %% @look" do
+    discard <| js "(() => { S.sel = new Set(['G2']); S.selEdges.clear(); render(); return 'ok' })()"
+    click "#rotate"; waitCode "%% @look G2 turn:90"; settled
+    expectEq "the input pin now on top" (← js "pinsOf(boxOf('G2'))[0].side") "T"
+    discard <| js "(() => { S.sel = new Set(['G2']); render(); return 'ok' })()"
+    click "#flip-h"; waitCode "%% @look G2 flip:h turn:270"; settled
+    expectEq "a flip across keeps it on top" (← js "pinsOf(boxOf('G2'))[0].side") "T"
+    expect "the picture is turned" (contains (← js "document.querySelector('.node[data-id=\"G2\"] g[transform]').getAttribute('transform')") "rotate(270")
+    discard <| js "(() => { S.sel = new Set(['G2']); render(); return 'ok' })()"
+    /- Flipped across and then down is a half turn more: 90 + 180. -/
+    click "#flip-v"; waitCode "%% @look G2 turn:270\n"; settled
+    expect "both flips make a half turn" (!contains (← code) "flip:") (← code)
+  ,
+  it "front and back change which box is drawn over; shadow and rounded corners are drawn and saved" do
+    let order ← js "[...document.querySelectorAll('.node')].map(n => n.dataset.id).join(',')"
+    expectEq "as written" order "G1,G2"
+    discard <| js "(() => { S.sel = new Set(['G1']); render(); return 'ok' })()"
+    click "#front"; waitCode "%% @look G1 z:1"; settled
+    expectEq "G1 over G2" (← js "[...document.querySelectorAll('.node')].map(n => n.dataset.id).join(',')") "G2,G1"
+    discard <| js "(() => { S.sel = new Set(['G1']); render(); return 'ok' })()"
+    click "#back"; waitCode "%% @look G1 z:-1"; settled
+    expectEq "G1 under G2" (← js "[...document.querySelectorAll('.node')].map(n => n.dataset.id).join(',')") "G1,G2"
+    discard <| js "(() => { S.sel = new Set(['G2']); render(); return 'ok' })()"
+    click "#f-shadow"; waitCode "shadow:on"; settled
+    expect "a shadow" (contains (← js "getComputedStyle(document.querySelector('.node[data-id=\"G2\"]')).filter") "drop-shadow")
+    discard <| js "(() => { S.sel = new Set(['G2']); render(); return 'ok' })()"
+    click "#f-shadow"
+    let gone ← js ("(async () => { for (let i = 0; i < 100; i++) { if (!document.getElementById('code').value.includes('shadow')) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "and off again" gone "yes"
+    settled
+    discard <| js "fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'corners', source: 'flowchart LR\\n  R[Rounded]\\n', baseRev: 0 }) }).then(r => String(r.status))"
+    openAt "corners" "Rounded"
+    discard <| js "(() => { S.sel = new Set(['R']); render(); return 'ok' })()"
+    discard <| evaluate "(() => { const c = document.getElementById('f-corner'); c.value = '8px'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "style R rx:8px"; settled
+    expectEq "drawn rounded" (← js "getComputedStyle(document.querySelector('.node[data-id=\"R\"] .body')).rx") "8px"
+  ,
+  it "the line tool draws a line joining no boxes, straight across and down, which is moved, styled and deleted" do
+    let (bx, by_) ← center (nodeSel "R")
+    click "#tool-line"
+    let pt (dx dy : Float) := (bx + dx, by_ + dy)
+    for (x, y) in [pt 0 120, pt 40 124, pt 40 80, pt 120 84] do clickAt x y
+    let (ex, ey) := pt 160 80
+    doubleClickAt ex ey
+    try waitCode "%% @line line1 "
+    catch e => throw s!"{e}; {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let pts ← js "S.scene.lines[0].points.map(q => q.x + ',' + q.y).join(' ')"
+    let rows := (pts.splitOn " ").map fun p => p.splitOn ","
+    let straight := (List.range (rows.length - 1)).all fun i =>
+      rows[i]![0]! == rows[i + 1]![0]! || rows[i]![1]! == rows[i + 1]![1]!
+    expect "straight across or down, on the grid" (rows.length == 5 && straight) pts
+    expectEq "selected when drawn" (← js "JSON.stringify(window.diagramState().selLines)") "[\"line1\"]"
+    discard <| evaluate "(() => { const c = document.getElementById('f-dash'); c.value = '6 4'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "stroke-dasharray:6,4"; settled
+    let before ← js "S.scene.lines[0].points[0].x"
+    let (lx, ly) ← onScreen "(q => [(q[0].x + q[1].x) / 2, q[0].y])(S.scene.lines[0].points)"
+    dragFromTo lx ly (lx + 60) ly
+    let moved ← js ("(async () => { for (let i = 0; i < 100; i++) { const l = S.scene.lines[0]; if (l && String(l.points[0].x) !== '" ++ before ++ "') return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "moved by dragging it" moved "yes"
+    settled
+    discard <| js "(() => { clearSel(); S.selLines.add('line1'); render(); return 'ok' })()"
+    key "Delete"
+    let gone ← js ("(async () => { for (let i = 0; i < 100; i++) { if (!document.getElementById('code').value.includes('@line')) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "deleted" gone "yes"
+    settled
   ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled
