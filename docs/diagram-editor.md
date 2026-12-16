@@ -92,6 +92,7 @@ built), **planned**.
 | 7.4 | Diagrams on disk as `NAME.mmd`, readable by any tool. | done |
 | 7.5 | Embedding in the desktop's diagram window. The page asks for its script, styles, icons and API by paths relative to where it is served, so a host can serve it under a path prefix (for example `/apps/NAME/KEY/`, with the trailing slash). | next |
 | 7.6 | Revision history (the last 100, kept on disk with `--data`), each restorable as a new change. | done |
+| 7.7 | Who made each change: `page` or `mcp`, or `page:NAME` / `mcp:NAME` when the host that embeds the editor names the person or the AI with `X-Diagram-Author`; shown in the history, the status line and the conflict bar. | done |
 
 ## 8. Output
 
