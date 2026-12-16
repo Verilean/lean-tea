@@ -94,6 +94,23 @@ const el = (tag, attrs, parent) => {
 }
 const snapV = v => S.snap ? Math.round(v / GRID) * GRID : Math.round(v)
 
+// Every style property the format bar sets; Clear removes them all.
+const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'color', 'font-size', 'font-family',
+  'font-weight', 'font-style', 'text-decoration', 'text-align', 'vertical-align']
+// Where a node's text sits: [property, value, title].
+const ALIGN = [['text-align', 'left', 'Text to the left'], ['text-align', 'center', 'Text centred'],
+  ['text-align', 'right', 'Text to the right'], ['vertical-align', 'top', 'Text at the top'],
+  ['vertical-align', 'middle', 'Text in the middle'], ['vertical-align', 'bottom', 'Text at the bottom']]
+const NONE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="currentColor"/><path d="M3 13L13 3" stroke="#c5221f" stroke-width="1.5"/></svg>'
+
+// A small picture of lines placed as `v` says.
+function alignIcon (v) {
+  const rows = { left: [[2, 12], [2, 8], [2, 10]], center: [[2, 12], [4, 8], [3, 10]], right: [[2, 12], [6, 8], [4, 10]] }
+  if (rows[v]) return '<svg viewBox="0 0 16 16" width="16" height="16">' + rows[v].map(([x, w], i) => '<path d="M' + x + ' ' + (4 + i * 4) + 'h' + w + '" stroke="currentColor" stroke-width="1.6"/>').join('') + '</svg>'
+  const y = { top: 4, middle: 8, bottom: 12 }[v]
+  return '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="currentColor" opacity=".5"/><path d="M4 ' + y + 'h8" stroke="currentColor" stroke-width="2"/></svg>'
+}
+
 async function api (path, body, signal) {
   const opts = body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -147,12 +164,19 @@ function build () {
     '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
     '<span class="sep"></span><span class="format" id="format">' +
     '<label class="tb" title="Fill">Fill <input type="color" id="f-fill" value="#ffffff"></label>' +
+    '<button id="f-nofill" class="ico" title="No fill (transparent)">' + NONE_ICON + '</button>' +
     '<label class="tb" title="Line colour">Line <input type="color" id="f-stroke" value="#3c4043"></label>' +
+    '<button id="f-noline" class="ico" title="No line">' + NONE_ICON + '</button>' +
     '<select id="f-width" title="Line width"><option value="">Width</option><option>1px</option><option>2px</option><option>3px</option><option>4px</option><option>6px</option></select>' +
     '<select id="f-dash" title="Line pattern"><option value="">Pattern</option><option value="none">Solid</option><option value="6 4">Dashed</option><option value="2 3">Dotted</option></select>' +
+    '<select id="f-opacity" title="Opacity"><option value="">Opacity</option><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select>' +
     '<label class="tb" title="Text colour">Text <input type="color" id="f-color" value="#1f1f1f"></label>' +
     '<select id="f-size" title="Text size"><option value="">Size</option><option>11px</option><option>13px</option><option>16px</option><option>20px</option><option>24px</option></select>' +
+    '<select id="f-font" title="Typeface"><option value="">Font</option><option value="sans-serif">Sans</option><option value="serif">Serif</option><option value="monospace">Mono</option></select>' +
     '<button id="f-bold" title="Bold"><b>B</b></button>' +
+    '<button id="f-italic" title="Italic"><i>I</i></button>' +
+    '<button id="f-under" title="Underline"><u>U</u></button>' +
+    ALIGN.map(([k, v, t]) => '<button id="f-' + v + '" class="ico" title="' + t + '">' + alignIcon(v) + '</button>').join('') +
     '<button id="f-clear" title="Remove the formatting of the selection">Clear</button>' +
     '</span>' +
     '<span class="status" id="status"></span>'
@@ -208,6 +232,18 @@ function build () {
     if (ids.length || edges.length) op({ type: 'style', ids, edges, props })
   }
   $('f-fill').addEventListener('change', e => fmt({ fill: e.target.value }))
+  $('f-nofill').addEventListener('click', () => fmt({ fill: 'transparent' }))
+  $('f-noline').addEventListener('click', () => fmt({ stroke: 'none' }))
+  $('f-opacity').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ opacity: v === '1' ? '' : v }) })
+  $('f-font').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-family': v }) })
+  // A toggle turns off when the first selected box already has it.
+  const firstStyle = () => (S.scene && (boxOf([...S.sel][0] || '') || {}).style) || {}
+  $('f-italic').addEventListener('click', () => fmt({ 'font-style': firstStyle()['font-style'] === 'italic' ? '' : 'italic' }))
+  $('f-under').addEventListener('click', () => fmt({ 'text-decoration': firstStyle()['text-decoration'] === 'underline' ? '' : 'underline' }))
+  for (const [k, v] of ALIGN) {
+    const centre = v === 'center' || v === 'middle'
+    $('f-' + v).addEventListener('click', () => { if (S.sel.size) fmt({ [k]: centre ? '' : v }) })
+  }
   $('f-stroke').addEventListener('change', e => fmt({ stroke: e.target.value }))
   $('f-color').addEventListener('change', e => fmt({ color: e.target.value }))
   $('f-width').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'stroke-width': v }) })
@@ -220,7 +256,7 @@ function build () {
     const first = S.scene && (boxOf([...S.sel][0] || '') || {}).style
     fmt({ 'font-weight': first && first['font-weight'] === 'bold' ? '' : 'bold' })
   })
-  $('f-clear').addEventListener('click', () => fmt({ fill: '', stroke: '', 'stroke-width': '', 'stroke-dasharray': '', color: '', 'font-size': '', 'font-weight': '', 'font-style': '' }))
+  $('f-clear').addEventListener('click', () => fmt(Object.fromEntries(STYLE_KEYS.map(k => [k, '']))))
   $('arrange').addEventListener('change', e => {
     const v = e.target.value
     e.target.value = ''
@@ -737,7 +773,7 @@ function libraryItems () {
   const items = []
   for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
   for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
-  const names = { infra: 'Infrastructure', circuit: 'Electrical' }
+  const names = { infra: 'Infrastructure', circuit: 'Electrical', logic: 'Digital logic' }
   for (const [pfx, pack] of Object.entries(S.icons)) {
     for (const name of Object.keys(pack.icons || {})) {
       items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
@@ -794,14 +830,27 @@ async function addIcon (icon, title, x, y, group) {
   render()
 }
 
-function textInto (parent, label, cx, cy, cls) {
+// Text at x, y: `anchor` is start, middle or end; `valign` says whether y is
+// the first line (top), the middle of all of them, or the last (bottom).
+function textInto (parent, label, cx, cy, cls, anchor, valign) {
   const lines = String(label).split('\n')
-  const t = el('text', { x: cx, y: cy - (lines.length - 1) * 8.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
+  const span = (lines.length - 1) * 17
+  const y0 = valign === 'top' ? cy : valign === 'bottom' ? cy - span : cy - span / 2
+  const t = el('text', { x: cx, y: y0, 'text-anchor': anchor || 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
   lines.forEach((l, i) => {
     const s = el('tspan', { x: cx, dy: i ? 17 : 0 }, t)
     s.textContent = l
   })
   return t
+}
+
+// Where a node's text sits across, from its `text-align` (left and right
+// edges given); an icon's text only moves across.
+function textPlace (n, left, right) {
+  const h = (n.style || {})['text-align']
+  if (h === 'left') return { x: left, anchor: 'start' }
+  if (h === 'right') return { x: right, anchor: 'end' }
+  return { x: (left + right) / 2, anchor: 'middle' }
 }
 
 function boxOf (id) {
@@ -1202,11 +1251,15 @@ function render () {
       if (n.icon) iconInto(e, n.icon, ix, iy, size)
       else if (/^(https?:|data:image\/)/.test(n.img)) el('image', { href: n.img, x: ix, y: iy, width: size, height: size }, e)
       for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-      paintText(textInto(e, n.label, n.x + n.w / 2, iy + size + 4 + 9 * n.label.split('\n').length), n.style)
+      const p = textPlace(n, n.x + 8, n.x + n.w - 8)
+      paintText(textInto(e, n.label, p.x, iy + size + 4 + 9 * n.label.split('\n').length, '', p.anchor), n.style)
     } else {
       shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
       for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-      paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+      const p = textPlace(n, n.x + 10, n.x + n.w - 10)
+      const v = (n.style || {})['vertical-align']
+      const y = v === 'top' ? n.y + 16 : v === 'bottom' ? n.y + n.h - 16 : n.y + n.h / 2
+      paintText(textInto(e, n.label, p.x, y, '', p.anchor, v), n.style)
     }
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
@@ -1366,7 +1419,7 @@ function drawChrome () {
 // ── Output ──
 
 const PAINT_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'color']
+  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-decoration', 'color']
 
 // The picture as a standalone SVG: styles written onto the elements, no
 // grid, no handles; the whole diagram or the selection.
@@ -1503,6 +1556,7 @@ function paint (node, st, line) {
   if (st.stroke) node.style.stroke = st.stroke
   if (st['stroke-width']) node.style.strokeWidth = parseFloat(st['stroke-width'])
   if (st['stroke-dasharray']) node.style.strokeDasharray = st['stroke-dasharray']
+  if (st.opacity) node.style.opacity = st.opacity
 }
 
 function paintText (t, st) {
@@ -1511,6 +1565,9 @@ function paintText (t, st) {
   if (st['font-size']) t.style.fontSize = st['font-size']
   if (st['font-weight']) t.style.fontWeight = st['font-weight']
   if (st['font-style']) t.style.fontStyle = st['font-style']
+  if (st['font-family']) t.style.fontFamily = st['font-family']
+  if (st['text-decoration']) t.style.textDecoration = st['text-decoration']
+  if (st.opacity) t.style.opacity = st.opacity
 }
 
 // ── Selection and the mouse ──
@@ -1826,6 +1883,8 @@ function editText (value, box, done) {
   ta.style.top = (svgR.top - wr.top + wrap.scrollTop + box.y * S.zoom) + 'px'
   ta.style.width = Math.max(100, box.w * S.zoom) + 'px'
   ta.style.height = Math.max(28, box.h * S.zoom) + 'px'
+  const ta_ = (box.style || {})['text-align']
+  if (ta_ === 'left' || ta_ === 'right') ta.style.textAlign = ta_
   wrap.appendChild(ta)
   S.editing = { ta, done, value }
   ta.focus(); ta.select()

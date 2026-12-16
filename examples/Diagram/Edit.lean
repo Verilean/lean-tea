@@ -43,9 +43,10 @@ inductive Op where
   /-- Attach an end of a link to another node or group. -/
   | reconnect (edge : Nat) (src dst : String)
   /-- Set style properties (`fill`, `stroke`, `stroke-width`,
-      `stroke-dasharray`, `color`, `font-size`, `font-weight`) of nodes or
-      groups (`style ID …`) and links (`linkStyle N …`); an empty value
-      removes the property. -/
+      `stroke-dasharray`, `opacity`, `color`, `font-size`, `font-family`,
+      `font-weight`, `font-style`, `text-decoration`, `text-align`,
+      `vertical-align`) of nodes or groups (`style ID …`) and links
+      (`linkStyle N …`); an empty value removes the property. -/
   | setStyle (ids : Array String) (edges : Array Nat) (props : Array (String × String))
   /-- A node written as `id@{ … }` (Mermaid 11): `shape`, `icon`, `form`,
       `img`, `label`, … -/

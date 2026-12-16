@@ -22,7 +22,7 @@ built), **planned**.
 | 1.6 | Text that does not parse as a flowchart is kept and edited as text; the picture says why. | done |
 | 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services with icons, junctions, links between sides, arrows). | done |
 | 1.8 | Node syntax of Mermaid 11: `id@{ shape: …, label: …, icon: …, img: … }`, read, written and edited; every Mermaid 11 shape name is drawn. | done |
-| 1.9 | Styling through Mermaid itself: fill, stroke, stroke width, dash, text colour, size and weight, as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
+| 1.9 | Styling through Mermaid itself: fill (or none), stroke (or none), stroke width, dash, opacity, text colour, size, typeface, weight, italic and underline, and where the text sits in its box (`text-align`, `vertical-align`), as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
 
 ## 2. Drawing surface
 
@@ -41,10 +41,12 @@ built), **planned**.
 |---|---|---|
 | 3.1 | All Mermaid flowchart shapes: box, rounded, pill, decision, circle, double circle, database, hexagon, subroutine, input/output (both slants), trapezoids, flag. | done |
 | 3.2 | Shape palette: click to add in view, drag to place; double-click on empty canvas adds a box and edits its text. | done |
-| 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector). Drawn in this project; no third-party logos are shipped. Click to add, drag to place, Shift+click to change the selected boxes. | done |
+| 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector), digital logic (AND, OR, NOT, buffer, tri-state buffer, NAND, NOR, XOR, XNOR, D, JK and T flip-flops, SR and D latches, multiplexer, demultiplexer, clock, input and output pins, pull-up). Drawn in this project; no third-party logos are shipped. Click to add, drag to place, Shift+click to change the selected boxes. | done |
 | 3.4 | Icon packs: a team can register its own icon set (Iconify JSON) on the server; nodes use them as `icon: "pack:name"`, which Mermaid draws the same way once the pack is registered there (`diagram_serve --icons DIR`). Icons are drawn from plain shape elements only, so a pack cannot run script. | done |
 | 3.5 | Resize with a handle; Shift keeps the proportions; minimum size. | done |
 | 3.6 | Text: multi-line (`Shift+Enter`), edited in place (double-click, F2, or start typing on a selected box). | done |
+| 3.7 | Text placement in a box: left, centre or right, and top, middle or bottom, from the format bar; an icon's text moves across only. | done |
+| 3.8 | Format bar: fill colour or no fill (see-through, still picked by a click inside), line colour or no line, width, pattern, opacity, text colour, size, typeface, bold, italic, underline; Clear removes them all. | done |
 
 ## 4. Connectors
 

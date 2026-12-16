@@ -301,6 +301,53 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     expectEq "drawn" (← js "getComputedStyle(document.querySelector('.node[data-id=\"B\"] .body')).fill") "rgb(255, 204, 0)"
   ,
+  it "no fill leaves a box see-through and still picked by a click inside; text placement and type from the format bar" do
+    let (bx, by_) ← center (nodeSel "B")
+    click "#f-nofill"
+    waitCode "fill:transparent"
+    settled
+    key "Escape"
+    clickAt bx by_
+    expectEq "picked through its empty middle" (← js "JSON.stringify(window.diagramState().sel)") "[\"B\"]"
+    click "#f-left"; waitCode "text-align:left"; settled
+    click "#f-bottom"; waitCode "vertical-align:bottom"; settled
+    click "#f-italic"; waitCode "font-style:italic"; settled
+    click "#f-under"; waitCode "text-decoration:underline"; settled
+    discard <| evaluate "(() => { const c = document.getElementById('f-font'); c.value = 'serif'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "font-family:serif"; settled
+    let placed ← js ("(() => { const t = document.querySelector('.node[data-id=\"B\"] text');" ++
+      " const b = document.querySelector('.node[data-id=\"B\"] .body').getBBox(); const r = t.getBBox();" ++
+      " return [t.getAttribute('text-anchor'), r.x - b.x < 16, b.y + b.height - (r.y + r.height) < 16," ++
+      " getComputedStyle(t).fontStyle, getComputedStyle(t).textDecorationLine, getComputedStyle(t).fontFamily].join(' ') })()")
+    expectEq "drawn at the bottom left, italic, underlined, serif" placed "start true true italic underline serif"
+    key "z" 2
+    let undone ← js ("(async () => { for (let i = 0; i < 100; i++) {" ++
+      " if (!document.getElementById('code').value.includes('font-family:serif')) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "undo takes back the last one" undone "yes"
+    settled
+    expect "the others stay" (contains (← code) "text-decoration:underline") (← code)
+    /- The fill again, for the export below. -/
+    discard <| evaluate "(() => { const c = document.getElementById('f-fill'); c.value = '#ffcc00'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "fill:#ffcc00"
+    settled
+  ,
+  it "the library has digital logic: gates, flip-flops and multiplexers" do
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'flip-flop'; s.dispatchEvent(new Event('input')) })()"
+    let heads ← js "[...document.querySelectorAll('.lib-head')].map(h => h.textContent).join(',')"
+    expectEq "listed under its own heading" heads "Digital logic"
+    let names ← js "[...document.querySelectorAll('.lib-item')].map(b => b.dataset.value).join(',')"
+    expectEq "flip-flops" names "logic:d-flip-flop,logic:jk-flip-flop,logic:t-flip-flop"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'logic'; s.dispatchEvent(new Event('input')) })()"
+    let all ← js "[...document.querySelectorAll('.lib-item')].map(b => b.dataset.value.slice(6)).join(',')"
+    for g in ["and", "or", "not", "nand", "nor", "xor", "xnor", "buffer", "mux", "demux", "d-latch", "clock"] do
+      expect s!"{g} listed" ((all.splitOn ",").contains g) all
+    let (ix, iy) ← center ".lib-item[data-value=\"logic:nand\"]"
+    clickAt ix iy
+    waitCode "icon: \"logic:nand\""
+    settled
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = ''; s.dispatchEvent(new Event('input')) })()"
+  ,
   it "the library lists shapes and icons; clicking an icon adds it, drawn from the pack" do
     let ok ← js ("(async () => { for (let i = 0; i < 100; i++) {" ++
       " if (document.querySelectorAll('.lib-item[data-kind=\"icon\"]').length > 40) return 'yes';" ++
@@ -359,6 +406,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "an svg with the boxes" (svg.startsWith "<svg" && contains svg "data-id=\"A\"" && contains svg "Typed") (svg.take 200).toString
     expect "no grid, no handles" (!contains svg "url(#grid)" && !contains svg "class=\"handle" && !contains svg "path class=\"hit\"")
     expect "fill written on the elements" (contains svg "fill: rgb(255, 204, 0)")
+    expect "text styles too" (contains svg "text-decoration: underline")
   ,
   it "the history lists earlier revisions and restores one as a new change" do
     let n ← js "fetch('api/history?name=spec').then(r => r.json()).then(j => String(j.revisions.length))"

@@ -70,9 +70,16 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
   | some sh => return sh
   | none => throw s!"unknown shape '{s}' (one of {", ".intercalate (Shape.all.map Shape.name)})"
 
-/-- Style properties an edit may set (Mermaid's CSS-like ones). -/
+/-- Style properties an edit may set (Mermaid's CSS-like ones).
+    `text-align` and `vertical-align` place a node's text in its box. -/
 def styleKeys : List String :=
-  ["fill", "stroke", "stroke-width", "stroke-dasharray", "color", "font-size", "font-weight", "font-style"]
+  ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "color", "font-size", "font-family",
+   "font-weight", "font-style", "text-decoration", "text-align", "vertical-align"]
+
+/-- The values a property with a fixed set takes ("" removes it). -/
+def styleChoices : List (String × List String) :=
+  [("text-align", ["left", "center", "right"]), ("vertical-align", ["top", "middle", "bottom"]),
+   ("text-decoration", ["underline", "line-through", "none"]), ("font-style", ["italic", "normal"])]
 
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
@@ -144,8 +151,10 @@ def opOfJson (j : Json) : Except String Op := do
         | .str s => if styleKeys.contains k then pure (k, s) else throw s!"unknown style property '{k}'"
         | _ => throw "style values are strings"
       | _ => throw "'props' must be an object"
-    for (_, v) in props do
+    for (k, v) in props do
       if v.any (fun c => c == ',' || c == ';' || c == '\n') then throw "a style value has no ',' ';' or newline"
+      if let some vs := styleChoices.lookup k then
+        unless v.isEmpty || vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
     return .setStyle ((strs? j "ids").toOption.getD #[]) ((nats j "edges").toOption.getD #[]) props
   | t => throw s!"unknown edit '{t}'"
 

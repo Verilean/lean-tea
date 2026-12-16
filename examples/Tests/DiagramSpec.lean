@@ -183,6 +183,17 @@ def editing : LSpec := group "Edits write only what they must" [
   it "style: a node without one gets a line after the statements"
     (ok (apply sample (.setStyle #["A"] #[] #[("fill", "#fde")])) ==
       with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  style A fill:#fde\n"),
+  it "style: text placement, no fill, opacity and type are Mermaid style properties"
+    (ok (apply sample (.setStyle #["A"] #[] #[("text-align", "left"), ("vertical-align", "bottom"),
+        ("fill", "transparent"), ("opacity", "0.5"), ("font-family", "serif"), ("text-decoration", "underline")])) ==
+      with_ "  classDef hot fill:#f00\n" ("  classDef hot fill:#f00\n  style A text-align:left,vertical-align:bottom," ++
+        "fill:transparent,opacity:0.5,font-family:serif,text-decoration:underline\n")),
+  it "style edits: text placement takes only its own values; unknown properties are refused"
+    (let mk (k v : String) := opOfJson (Lean.Json.mkObj [("type", "style"), ("ids", Lean.Json.arr #["A"]),
+        ("props", Lean.Json.mkObj [(k, Lean.Json.str v)])])
+     let isOk (r : Except String Op) := match r with | .ok _ => true | .error _ => false
+     isOk (mk "text-align" "right") && isOk (mk "vertical-align" "top") && isOk (mk "text-align" "") &&
+       !isOk (mk "text-align" "justify") && !isOk (mk "vertical-align" "baseline") && !isOk (mk "rotate" "90deg")),
   it "style of a link: one linkStyle line per link"
     (ok (apply sample (.setStyle #[] #[2] #[("stroke", "red"), ("stroke-width", "3px")])) ==
       with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  linkStyle 2 stroke:red,stroke-width:3px\n"),
