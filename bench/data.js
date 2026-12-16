@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797418797906,
+  "lastUpdate": 1797421464755,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -4938,6 +4938,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 242608,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "112b59abfbb702b3fb2be1f2049e655438298b49",
+          "message": "Merge pull request #84 from Verilean/fix/diagram-relative-paths\n\nDiagram: relative paths, so the editor can be served under a prefix",
+          "timestamp": "2026-12-16T20:41:17+09:00",
+          "tree_id": "54a0aa14185219b6e48f0e32f7e550515038eb2a",
+          "url": "https://github.com/Verilean/lean-tea/commit/112b59abfbb702b3fb2be1f2049e655438298b49"
+        },
+        "date": 1797421464057,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 1417,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 1341,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 1344,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 101653,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 102860,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 72950,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 118410,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 118888,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 89595,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 184902,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 184644,
             "unit": "RPS"
           }
         ]
