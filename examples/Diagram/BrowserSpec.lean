@@ -571,6 +571,23 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "the selection's PNG is smaller than the whole" ((size one).1 > 0 && (size one).1 < (size all).1) s!"{one} / {all}"
     discard <| js "(() => { S.sel.clear(); return 'ok' })()"
   ,
+  it "the host chooses the theme with ?theme=, over what this browser chose" do
+    settled
+    discard <| js "(() => { localStorage.setItem('diagram-theme', 'light'); return 'ok' })()"
+    navigate "/?theme=dark#spec"
+    pause 800
+    expectEq "dark when asked" (← js "document.documentElement.dataset.theme") "dark"
+    navigate "/?theme=light#spec"
+    pause 800
+    expectEq "light when asked" (← js "document.documentElement.dataset.theme") "light"
+    discard <| js "(() => { localStorage.setItem('diagram-theme', 'dark'); return 'ok' })()"
+    navigate "/#spec"
+    pause 800
+    expectEq "else what was chosen last" (← js "document.documentElement.dataset.theme") "dark"
+    discard <| js "(() => { localStorage.removeItem('diagram-theme'); return 'ok' })()"
+    navigate "/#spec"
+    pause 800
+  ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled
     -- On a diagram of its own, so spec stays.
