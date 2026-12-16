@@ -80,7 +80,20 @@ private def answer (r : SaveResult) (extra : List (String × Json)) : Json :=
   | .conflict none => errContent "the diagram does not exist (or was removed); read the list again"
   | .refused why => errContent why
 
-def callTool (store : Store) (name : String) (args : Json) : IO Json := do
+/-- Save `source`, or with `propose`, hold it as a proposal for a person
+    to accept or reject in the page. -/
+private def saveOrPropose (store : Store) (propose : Bool) (name source : String) (base : Nat)
+    (extra : List (String × Json)) : IO Json := do
+  if propose then
+    match ← store.propose name source base "mcp" with
+    | .ok id => return jsonContent (Json.mkObj ([("proposed", (id : Json)),
+        ("note", "held as a proposal: a person accepts or rejects it in the page; the diagram is unchanged until then")] ++ extra))
+    | .error r => return answer r []
+  else return answer (← store.save name source base "mcp") extra
+
+/-- With `propose`, writes are held as proposals instead of saved, and a
+    diagram is not removed. -/
+def callTool (store : Store) (propose : Bool) (name : String) (args : Json) : IO Json := do
   let str (k : String) := argStr args k
   let base := argNat args "baseRev"
   match name with
@@ -96,7 +109,7 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
   | "diagram_set" =>
     match argStr? args "source" with
     | .error e => return errContent e
-    | .ok source => return answer (← store.save (str "name") source base "mcp") []
+    | .ok source => saveOrPropose store propose (str "name") source base []
   | "diagram_edit" =>
     let some e ← store.get? (str "name") | return errContent s!"no diagram {str "name"}"
     if e.rev != base then
@@ -106,20 +119,21 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
       | .ok r => pure r
       | .error err => return errContent s!"{err} (nothing was saved)"
     let made := ids.map fun (i, id) => Json.mkObj [("op", i), ("id", id)]
-    return answer (← store.save (str "name") src base "mcp") [("made", Json.arr made), ("source", src)]
+    saveOrPropose store propose (str "name") src base [("made", Json.arr made), ("source", src)]
   | "diagram_layout" =>
     let some e ← store.get? (str "name") | return errContent s!"no diagram {str "name"}"
     let fresh := argBool args "fresh" true
     match layoutAll e.source fresh with
-    | .ok src => return answer (← store.save (str "name") src base "mcp") []
+    | .ok src => saveOrPropose store propose (str "name") src base []
     | .error err => return errContent err
   | "diagram_remove" =>
+    if propose then return errContent "removing a diagram is left to a person here"
     match ← store.remove (str "name") base with
     | .saved _ => return jsonContent (Json.mkObj [("removed", true)])
     | r => return answer r []
   | _ => return errContent s!"unknown tool {name}"
 
-def handler (store : Store) : Handler :=
-  { initializeResult := defaultInitializeResult "diagram", toolsList, callTool := callTool store }
+def handler (store : Store) (propose : Bool := false) : Handler :=
+  { initializeResult := defaultInitializeResult "diagram", toolsList, callTool := callTool store propose }
 
 end Diagram.McpTools

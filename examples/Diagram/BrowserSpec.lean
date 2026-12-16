@@ -571,6 +571,58 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "the selection's PNG is smaller than the whole" ((size one).1 > 0 && (size one).1 < (size all).1) s!"{one} / {all}"
     discard <| js "(() => { S.sel.clear(); return 'ok' })()"
   ,
+  it "with proposals on, an AI's change waits in a bar: shown, accepted or rejected by a person" do
+    settled
+    let some base ← liftM (m := IO) (IO.getEnv "PROPOSE_BASE_URL")
+      | throw "set PROPOSE_BASE_URL to a diagram_serve run with LEANTEA_MCP_MODE=propose"
+    let src := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
+    /- Saved first, then opened, so the page starts from it. -/
+    let body := (Lean.Json.mkObj [("name", "prop"), ("source", src), ("baseRev", (0 : Nat))]).compress
+    discard <| liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (base ++ "/api/save") body)
+    navigate (base ++ "/#prop")
+    waitCode "Alpha"
+    settled
+    let mcpEdit (label : String) : StepM String := do
+      let r ← js "String(S.rev)"
+      let call := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"diagram_edit\"," ++
+        "\"arguments\":{\"name\":\"prop\",\"baseRev\":" ++ r ++ ",\"ops\":[{\"type\":\"label\",\"id\":\"A\",\"label\":\"" ++ label ++ "\"}]}}}"
+      liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (base ++ "/mcp") call)
+    let barUp : StepM String := js ("(async () => { for (let i = 0; i < 100; i++) { if (!document.getElementById('proposal-bar').hidden) return document.getElementById('prop-text').textContent;" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no bar' })()")
+    let barDown : StepM String := js ("(async () => { for (let i = 0; i < 100; i++) { if (document.getElementById('proposal-bar').hidden) return 'gone';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'still there' })()")
+    let out ← mcpEdit "Proposed"
+    expect "held as a proposal" (contains out "proposed") out
+    let t ← barUp
+    expect "the bar says who proposed it" (contains t "proposed by mcp") t
+    expectEq "the diagram is unchanged" (← code) src
+    click "#prop-show"
+    expect "shown, not editable" (contains (← code) "Proposed" && (← js "String(document.getElementById('code').readOnly)") == "true") (← code)
+    click "#prop-show"
+    expectEq "back to the diagram" (← code) src
+    click "#prop-accept"
+    waitCode "A[Proposed]"
+    expectEq "the bar goes" (← barDown) "gone"
+    settled
+    let _ ← mcpEdit "Rejected"
+    discard <| barUp
+    click "#prop-reject"
+    expectEq "rejected: the bar goes" (← barDown) "gone"
+    expect "and the diagram is as it was" (!contains (← code) "Rejected") (← code)
+    /- Proposed, then the diagram moves on: it can only be rejected. -/
+    let _ ← mcpEdit "Late"
+    discard <| barUp
+    discard <| js ("fetch('" ++ base ++ "/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'prop', source: document.getElementById('code').value + '  C\\n', baseRev: S.rev }) }).then(r => String(r.status))")
+    waitCode "  C\n"
+    let stale ← js ("(async () => { for (let i = 0; i < 100; i++) { if (document.getElementById('prop-accept').disabled) return document.getElementById('prop-text').textContent;" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'accept still on' })()")
+    expect "out of date: accept is off" (contains stale "only be rejected") stale
+    click "#prop-reject"
+    expectEq "rejected" (← barDown) "gone"
+    navigate "/#spec"
+    pause 600
+  ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled
     -- On a diagram of its own, so spec stays.

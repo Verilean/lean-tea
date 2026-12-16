@@ -181,17 +181,21 @@ jobs:
         run: |
           d="$(mktemp -d)"
           ./.lake/build/bin/diagram_serve --port 8017 --host 127.0.0.1 --data "$d" & srv=$!
+          # A second server where an AI's writes are held as proposals.
+          LEANTEA_MCP_MODE=propose ./.lake/build/bin/diagram_serve --port 8019 --host 127.0.0.1 & srv2=$!
           prof="$(mktemp -d)"
           google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9223 \
             --user-data-dir="$prof" --window-size=1400,900 about:blank > /dev/null 2>&1 & chrome=$!
           for _ in $(seq 1 100); do
             curl -fsS http://127.0.0.1:9223/json/version > /dev/null 2>&1 &&
-              curl -fsS http://127.0.0.1:8017/api/list > /dev/null 2>&1 && break
+              curl -fsS http://127.0.0.1:8017/api/list > /dev/null 2>&1 &&
+              curl -fsS http://127.0.0.1:8019/api/list > /dev/null 2>&1 && break
             sleep 0.2
           done
           status=0
-          CHROME_CDP_URL=http://127.0.0.1:9223 ./.lake/build/bin/diagram_browser_spec || status=$?
-          kill "$srv" "$chrome" || true
+          CHROME_CDP_URL=http://127.0.0.1:9223 PROPOSE_BASE_URL=http://127.0.0.1:8019 \
+            ./.lake/build/bin/diagram_browser_spec || status=$?
+          kill "$srv" "$srv2" "$chrome" || true
           test -f "$d/spec.mmd" || { echo "the diagram was not saved to --data"; status=1; }
           exit "$status"
 

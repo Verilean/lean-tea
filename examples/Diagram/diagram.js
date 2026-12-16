@@ -82,7 +82,10 @@ const S = {
   saving: null, saveTimer: 0, sceneTimer: 0, conflict: null, watching: 0,
   // One more each time a diagram is opened, the same one again too.
   opened: 0,
-  drag: null, hover: null, editing: null
+  drag: null, hover: null, editing: null,
+  // Changes an AI proposed (kept by the server until accepted or
+  // rejected), the stamp they were read at, and the one being looked at.
+  proposals: [], props: 0, preview: null
 }
 
 const $ = id => document.getElementById(id)
@@ -162,6 +165,11 @@ function build () {
   bar.innerHTML = '<span id="bar-text"></span>' +
     '<button id="keep">Save mine over theirs</button><button id="take">Take theirs</button>'
   app.appendChild(bar)
+  const pbar = document.createElement('div')
+  pbar.className = 'bar proposal'; pbar.id = 'proposal-bar'; pbar.hidden = true
+  pbar.innerHTML = '<span id="prop-text"></span>' +
+    '<button id="prop-show">Show</button><button id="prop-accept">Accept</button><button id="prop-reject">Reject</button>'
+  app.appendChild(pbar)
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
@@ -244,6 +252,9 @@ function build () {
     render()
   })
   $('history').addEventListener('click', toggleHistory)
+  $('prop-show').addEventListener('click', () => S.preview ? endPreview() : startPreview())
+  $('prop-accept').addEventListener('click', acceptProposal)
+  $('prop-reject').addEventListener('click', rejectProposal)
   try { const t = localStorage.getItem('diagram-theme'); if (t) document.documentElement.dataset.theme = t } catch (_) {}
   $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
@@ -353,8 +364,90 @@ async function open (name) {
   if (!S.scene) await redrawFromText()
   else render()
   await refreshList()
+  S.preview = null
+  await loadProposals()
   watch()
   setStatus(S.rev ? 'Saved' : 'New')
+}
+
+// ── Proposals ──
+
+async function loadProposals () {
+  const me = S.opened
+  const r = await api('api/proposals?name=' + encodeURIComponent(S.name))
+  if (S.opened !== me) return
+  S.proposals = r.json.proposals || []
+  S.props = r.json.props || 0
+  const p = S.proposals[0]
+  if (S.preview && (!p || p.id !== S.preview.id)) endPreview()
+  showProposals()
+}
+
+// The bar, as the first proposal stands against the diagram now: one made
+// from an earlier revision can only be rejected.
+function showProposals () {
+  const p = S.proposals[0]
+  $('proposal-bar').hidden = !p
+  if (p) {
+    $('prop-text').textContent = 'A change was proposed' + (p.by ? ' by ' + p.by : '') +
+      (S.proposals.length > 1 ? ' (and ' + (S.proposals.length - 1) + ' more)' : '') +
+      (p.baseRev !== S.rev ? '; the diagram changed since, so it can only be rejected' : '') + '.'
+    $('prop-accept').disabled = p.baseRev !== S.rev
+  }
+}
+
+// The picture and the text as the proposal would leave them; nothing can
+// be edited until it ends.
+function startPreview () {
+  const p = S.proposals[0]
+  if (!p) return
+  S.preview = { id: p.id, scene: S.scene }
+  S.scene = p.scene
+  const code = $('code')
+  code.value = p.source; code.readOnly = true
+  $('prop-show').textContent = 'Back'
+  clearSel()
+  render()
+  setStatus('Showing the proposed change')
+}
+
+function endPreview () {
+  if (!S.preview) return
+  S.scene = S.preview.scene
+  S.preview = null
+  const code = $('code')
+  code.value = S.source; code.readOnly = false
+  $('prop-show').textContent = 'Show'
+  render()
+}
+
+async function acceptProposal () {
+  const p = S.proposals[0]
+  if (!p) return
+  const r = await api('api/proposal/accept', { name: S.name, id: p.id })
+  endPreview()
+  if (r.status === 409) setStatus('The diagram changed since that was proposed; it was not taken')
+  else if (r.status !== 200) setStatus((r.json && r.json.error) || 'Could not accept it')
+  else {
+    const g = await api('api/get?name=' + encodeURIComponent(S.name))
+    S.rev = g.json.rev; S.by = g.json.by
+    S.undo.push(S.source)
+    S.source = S.saved = g.json.source || ''
+    $('code').value = S.source
+    S.scene = g.json.scene
+    render()
+    setStatus('Accepted the proposed change')
+  }
+  await loadProposals()
+}
+
+async function rejectProposal () {
+  const p = S.proposals[0]
+  if (!p) return
+  endPreview()
+  await api('api/proposal/reject', { name: S.name, id: p.id })
+  setStatus('Rejected the proposed change')
+  await loadProposals()
 }
 
 async function newDiagram () {
@@ -451,15 +544,17 @@ async function watch () {
   while (me === S.watching) {
     let r
     try {
-      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev, undefined, stop.signal)
+      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props, undefined, stop.signal)
     } catch (_) {
       if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
       continue
     }
     if (me !== S.watching) return
+    if (r.json.props !== undefined && r.json.props !== S.props) await loadProposals()
     const rev = r.json.rev
     if (rev === undefined || rev === S.rev || S.saving) continue
+    if (S.preview) endPreview()
     const g = await api('api/get?name=' + encodeURIComponent(S.name))
     if (me !== S.watching || g.json.rev === S.rev) continue
     if (S.source === S.saved && !S.drag && !S.editing) {
@@ -523,6 +618,8 @@ async function onText (path, body, opened) {
 // what an earlier one made as "$k".
 let queue = Promise.resolve()
 function op (o) {
+  // Nothing is changed while a proposal is shown.
+  if (S.preview) return Promise.resolve(null)
   const opened = S.opened
   const p = queue.then(async () => {
     const r = await onText('api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o }, opened)
@@ -1098,6 +1195,7 @@ function defs (svg) {
 }
 
 function render () {
+  showProposals()
   const svg = $('svg')
   svg.innerHTML = ''
   const sc = S.scene
@@ -1551,7 +1649,7 @@ function setHover (id) {
 }
 
 function onDown (e) {
-  if (e.button !== 0 || !S.scene || !S.scene.flowchart) return
+  if (e.button !== 0 || !S.scene || !S.scene.flowchart || S.preview) return
   $('wrap').focus({ preventScroll: true })
   const p = toDiagram(e)
   const t = e.target
@@ -1882,6 +1980,7 @@ function nudge (dx, dy) {
 
 function onKey (e) {
   if (S.editing || e.target.tagName === 'TEXTAREA') return
+  if (S.preview) { if (e.key === 'Escape') endPreview(); return }
   const mod = e.ctrlKey || e.metaKey
   const k = e.key
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel() } else if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo() } else if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); redo() } else if (mod && (k === 'g' || k === 'G')) { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel() } else if (mod && (k === 'a' || k === 'A')) {
