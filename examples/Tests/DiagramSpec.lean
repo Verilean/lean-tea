@@ -456,6 +456,34 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- A wait for a change wakes when the diagram is saved, not on a timer;
+    a save of another diagram does not end it; nothing saved, it ends at
+    its time. -/
+def waiting : IO LSpec := do
+  let st ← Store.open none
+  let r0 := match ← st.save "a" "flowchart TB\n  A\n" 0 "test" with | .saved r => r | _ => 0
+  let _ ← st.save "b" "flowchart TB\n  B\n" 0 "test"
+  -- Saved meanwhile: back as soon as it is.
+  let t0 ← IO.monoMsNow
+  let w ← IO.asTask (st.waitChange "a" r0 5000)
+  IO.sleep 100
+  let r1 := match ← st.save "a" "flowchart TB\n  A2\n" r0 "test" with | .saved r => r | _ => 0
+  let got ← IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
+  -- Another diagram saved meanwhile: still waiting, until its time.
+  let t1 ← IO.monoMsNow
+  let w2 ← IO.asTask (st.waitChange "a" r1 400)
+  IO.sleep 100
+  let rb := ((← st.get? "b").map (·.rev)).getD 0
+  let _ ← st.save "b" "flowchart TB\n  B2\n" rb "test"
+  let got2 ← IO.ofExcept w2.get
+  let took2 := (← IO.monoMsNow) - t1
+  return group "Waiting for a change" [
+    it "a save wakes the wait at once, with the new revision" (got == r1 && took < 1000) s!"{took} ms",
+    it "a save of another diagram does not end it; it ends at its time"
+      (got2 == r1 && took2 ≥ 400 && took2 < 2000) s!"{took2} ms"
+  ]
+
 /-- With a token, only requests carrying it (and `/mcp`) reach the
     handler; the refusal says nothing of the token. -/
 def guard : IO LSpec := do
@@ -495,7 +523,8 @@ end DiagramSpec
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let wt ← DiagramSpec.waiting
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, t])
+    DiagramSpec.architecture, m, k, wt, t])
   if code != 0 then IO.Process.exit code.toUInt8
