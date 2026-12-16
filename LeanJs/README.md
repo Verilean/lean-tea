@@ -107,6 +107,7 @@ with async await extern js class instance`.
 3.14          -- float (text copied verbatim — no rounding at parse)
 "hello"       -- string — emits "hello"; escapes \n \t \r \" \\, may span lines
 `a ${x} b`    -- template literal — emits `a ${x} b`; escapes \` \$ \\ \n \t \r
+/a+b/gi       -- regex literal — emitted as written
 true / false  -- boolean — emits true / false
 null          -- null — emits null
 [1, 2, 3]     -- array literal — emits [1,2,3]
@@ -133,6 +134,7 @@ f(a, b)       -- call — emits f(a,b)
 f(...xs)      -- spread arguments (also `new C(...xs)`)
 new C(a, b)   -- constructor — emits new C(a,b)
 !cond         -- logical not — emits (!cond)
+typeof x      -- emits (typeof x)
 ```
 
 `.field` and `?.field` require identifier-shaped names. For dynamic
@@ -148,6 +150,11 @@ x <- value              -- `<-` is the same assignment (older spelling)
 
 `:=` assigns anywhere an expression can go — a `do` statement, an
 `if` branch, a lambda body.
+
+`x += e` (and `-=`, `*=`, `/=`, `%=`) is `x := x + e`, for the same
+left sides. There is no `x++` / `x--` (`--` starts a comment): write
+`x += 1`. The left side is evaluated twice, so `a[next()] += 1` calls
+`next` twice — bind the index first.
 
 The assignment expression evaluates to the RHS, so it composes
 inside `let _ := … ;` to chain side effects:
@@ -208,6 +215,7 @@ emits
 
 ```text
 let {a, b: c, d = 0} := obj;   -- fields; `b: c` renames, `d = 0` is a default
+let {id, ...props} := obj;     -- `...props`: the other fields, as a new object
 let [x, _, y = 1, ...rest] := xs;   -- elements; `_` skips one, `...rest` takes the tail
 let {pos: {x, y}} := e;        -- patterns nest
 def f({x, y}, [h, ...t]) := …  -- in parameters, also `fun ({x}) => …`
@@ -219,7 +227,8 @@ see plain code and the names it binds are in scope as usual. A value
 that isn't a variable is evaluated once, into a hidden `__dN` (a
 parameter pattern becomes a hidden `__pN` parameter). A default
 applies when the field is `undefined`, as in JavaScript. `let mut`
-takes a plain name only, and an object pattern has no `...rest`.
+takes a plain name only. An object rest lowers to
+`Object.fromEntries(Object.entries(obj).filter(…))` over the named keys.
 
 ### `do` blocks — statements, loops, mutation
 
@@ -269,6 +278,49 @@ tail of a block, the value of whichever part finishes is the block's
 value. Used as an expression (`let x := try … catch e => …;`) it runs
 in an IIFE, which cannot `await` — in an `async def`, write `try` as a
 statement. `Eval`, `LeanEmit` and `Typed` refuse it (JavaScript only).
+
+
+### `return`, `break`, `continue`, `throw`
+
+```text
+def firstNeg(xs) := do
+  for x in xs do (if x < 0 then return x);
+  return 0
+
+def sumOdd(n) := do
+  let mut s := 0;
+  for i in range(1, n + 1, 1) do (
+    if i % 2 == 0 then continue;
+    if s > 100 then break;
+    s += i);
+  s
+
+def div(a, b) := do
+  if b == 0 then throw new Error("by zero");
+  a / b
+```
+
+They are statements, written as in Lean. `return e` (or a bare
+`return`) leaves the innermost function: the `def`, `fun` or `async
+def` whose body the `do` block is. A `do` block used as a value
+(`let v := (do …);`) compiles to its own function, so a `return` in it
+gives `v` its value. `break` / `continue` act on the innermost `for` /
+`while` in the same function. `Check` rejects them in value position
+(`g(return x)`) and `break` / `continue` outside a loop. `throw e` is a
+statement too; used as a value it runs in an IIFE. A `match` arm may be
+`| "stop" => break`. All four are JavaScript only (`Eval`, `LeanEmit`
+and `Typed` refuse them).
+
+`switch` is not in the language: `match` on string or number literals,
+with a `_` arm, does the same.
+
+### Regex literals
+
+`/body/flags` is a regex literal wherever an operand can start (an
+argument, a `let` value, after an operator), so `x / 2 / y` stays
+division. The literal ends at the first `/` that isn't escaped (`\/`)
+or inside a class (`[/]`), may not span lines, and is emitted as
+written. In space application write `f(/re/)`, not `f /re/`.
 
 ### Lines and top-level forms
 
@@ -597,8 +649,8 @@ Deliberate omissions, with the rationale and the workaround:
 | Missing             | Why                                                | Workaround                                   |
 |---------------------|----------------------------------------------------|----------------------------------------------|
 | Ternary `cond ? a : b` | `if c then a else b` is an expression and already emits a ternary; `?` stays reserved for `?.` | `if cond then a else b` |
-| Object rest in a pattern | `{a, ...others}` needs a helper per object shape | take the fields you need; array rest works |
-| `throw`             | a statement JS has, not needed by the subset so far | `extern js "(e) => { throw e }" raise` |
+| `switch`            | `match` on string / number literals covers it      | `match k with \| "a" => … \| _ => …`          |
+| `x++` / `x--`       | `--` starts a comment                              | `x += 1` / `x -= 1`                          |
 | Type checking       | not built in                                       | `LeanJs.Check` catches the cheap classes (see below); `LeanJs.Typed` has Lean check typed pure rules (`leanjs_compile --typed`) |
 | Source maps         | none                                               | column-1 errors in node's stack trace        |
 

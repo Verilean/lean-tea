@@ -60,8 +60,9 @@ byte-equal stdout.
   extension)
 - `new C(a, b)`, `obj?.a?.b`, hex / float literals, `import`s
 - template literals, destructuring (`let {a, b} := o`, parameters),
-  `...` spread, `===` / `!==`, computed and quoted object keys, and
-  `try` / `catch` / `finally`
+  `...` spread and object rest, `===` / `!==`, computed and quoted
+  object keys, `typeof`, regex literals, `x += e`, and the statements
+  `try` / `catch` / `finally`, `return`, `break`, `continue`, `throw`
 - Parser errors that include line, column, and offset
 
 ## Worked example — Reversi

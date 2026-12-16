@@ -26,6 +26,7 @@ which is what actually runs.
 | `0xff` | `255` | hex literal is parsed; emitted as decimal |
 | `3.14` `-0.5` | `3.14` `-0.5` | float literal text copied verbatim — no round-trip rounding |
 | `"hello"` | `"hello"` | double-quoted strings |
+| `/a+b/gi` | `/a+b/gi` | regex literal; only where an operand starts, so `a / b / c` is still division |
 | `` `a ${x} b` `` | `` `a ${x} b` `` | template literal; `${…}` takes any expression, nesting is fine |
 | `true` `false` `null` | `true` `false` `null` | |
 | `[1, 2, 3]` | `[1, 2, 3]` | array literal |
@@ -52,6 +53,8 @@ which is what actually runs.
 |---|---|---|
 | `a + b` | `(a + b)` | always parenthesised by emitter |
 | `a == b` | `(a == b)` | loose equality |
+| `typeof x` | `(typeof x)` | |
+| `x += e` `-=` `*=` `/=` `%=` | `(x = (x + e))` | compound assignment, for any assignable left side (the left side is evaluated twice) |
 | `a != b` | `(a != b)` | |
 | `a === b` `a !== b` | `(a === b)` `(a !== b)` | strict equality (`==` / `!=` on the Lean side) |
 | `a && b` `\|\|` | `(a && b)` | logical |
@@ -70,6 +73,9 @@ which is what actually runs.
 | `do <stmts>` | `(() => { <stmts> })()` | statement block (sync IIFE); entry point for the loops/mutation below |
 | `let {a, b: c} := o; …` `let [x, _, y] := xs; …` | `const a = o.a; …` | destructuring, with defaults (`{a = 1}`) and array rest (`[h, ...t]`); also in parameters `fun ({x, y}) => …` |
 | `try s catch e => h finally f` | `try { s } catch (e) { h } finally { f }` | Lean's shape; each part is a statement or `( a; b )`; `catch _ =>` drops the binder; in expression position it runs in an IIFE |
+| `return e` / `return` | `return e;` | leaves the innermost `def` / `fun` / `async def` (a `do` block used as a value is its own function) |
+| `break` / `continue` | `break;` / `continue;` | in a `for` / `while` body |
+| `throw e` | `throw e;` | a statement; as a value it runs in an IIFE |
 | `for v in xs do s` | `for (const v of xs) { s }` | for-of; numeric ranges via a `range(lo,hi,step)` helper |
 | `while c do s` | `while (c) { s }` | statement loop (inside `do` / async body) |
 | `let mut x := v; rest` | `let x = v; rest` | reassignable binding; `x := e` reassigns |
@@ -105,8 +111,8 @@ runtime convention so `match` can dispatch and bind fields.
 | `for` / `while` | available inside a `do` block (or async body) — see the syntax table above |
 | top-level `var` mutation | a small mutable record + helper externs |
 | ternary `?:` | `if c then a else b` |
-| object rest `{a, ...others}` in a pattern | take the fields you need; array rest `[h, ...t]` is supported |
-| `throw` | an `extern js "(e) => { throw e }" raise` |
+| `switch` | `match` on string / number literals with a `_` arm |
+| `x++` / `x--` | `x += 1` / `x -= 1` (`--` starts a comment in LeanJs) |
 | classes with `this` | `inductive` + plain functions, or an `extern js` shim |
 
 ### Things LeanJs has, JavaScript doesn't
@@ -167,8 +173,9 @@ program "JS-only" in the spec runner:
 * `import` declarations
 * `obj.field <- value` and `arr[i] <- value` assignment
 * `obj?.field` optional chaining
-* `...` spread, and object literals with a spread or a computed key
-* `try` / `catch` / `finally`
+* `...` spread, object rest in patterns, and object literals with a spread or a computed key
+* `try` / `catch` / `finally`, `return`, `break`, `continue`, `throw`
+* `typeof`, regex literals
 * `null`
 * Top-level expression statements (boot calls)
 
