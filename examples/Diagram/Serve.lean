@@ -1,6 +1,7 @@
 import LeanTea
 import Diagram.Store
 import Diagram.Mcp
+import Diagram.Guard
 
 /-! # diagram_serve — a diagram editor where the text and the picture are one
 
@@ -21,6 +22,12 @@ loopback address it answers only requests for `localhost`, `127.0.0.1`
 or `[::1]`, plus the names given with `--allow-host` (421 otherwise).
 Requests that change something must be `application/json`, which a
 page on another site cannot send without asking first.
+
+With `LEANTEA_API_TOKEN` (or `LEANTEA_API_TOKEN_FILE`) set, every
+request but `/mcp` (the page, its script, styles and icons, and the
+API) must carry `Authorization: Bearer TOKEN`, or is answered 401
+(`Diagram.Guard`). The page is never given the token: a host that
+embeds the editor adds it to each request it forwards.
 
 With `--data DIR` each diagram is the file `DIR/NAME.mmd`. With
 `--icons DIR`, the icon packs there (Iconify JSON) join the built-in
@@ -225,7 +232,12 @@ def serveMain (args : List String) : IO Unit := do
   if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"
   else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
   let packs ← loadPacks (a.icons.map System.FilePath.mk)
+  let apiToken ← apiTokenFromEnv
   let h := handler store packs mcp
+  let h := match apiToken with
+    | some t => requireToken t h
+    | none => h
+  if apiToken.isSome then IO.println "diagram_serve: the page and its API need a token"
   let h := if loopback || !a.allowHosts.isEmpty then
       allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
     else h
