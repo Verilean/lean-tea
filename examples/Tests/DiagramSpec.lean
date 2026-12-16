@@ -482,6 +482,7 @@ def waiting : IO LSpec := do
     it "a save wakes the wait at once, with the new revision" (got == r1 && took < 1000) s!"{took} ms",
     it "a save of another diagram does not end it; it ends at its time"
       (got2 == r1 && took2 ≥ 400 && took2 < 2000) s!"{took2} ms"
+  ]
 
 /-- With a token, only requests carrying it (and `/mcp`) reach the
     handler; the refusal says nothing of the token. -/
