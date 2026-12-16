@@ -114,7 +114,8 @@ def settled : StepM Unit := do
   let ok ← js ("(async () => { for (let i = 0; i < 200; i++) {" ++
     " if (window.diagramIdle()) return 'idle'; await new Promise(r => setTimeout(r, 50)); }" ++
     " return 'busy'; })()")
-  unless ok == "idle" do throw "the page did not settle within 10 s"
+  unless ok == "idle" do
+    throw s!"the page did not settle within 10 s: {← js "JSON.stringify(window.diagramState())"}; code {(← js "document.getElementById('code').value").quote}"
 
 /-- Wait for a text to show in the code. -/
 def waitCode (part : String) : StepM Unit := do
