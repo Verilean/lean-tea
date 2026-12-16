@@ -84,9 +84,29 @@ def authorBy (kind : String) (author : Option String) : String :=
     if bad then kind else kind ++ ":" ++ a
   | none => kind
 
-/-- Style properties an edit may set (Mermaid's CSS-like ones). -/
+/-- Style properties an edit may set (Mermaid's CSS-like ones).
+    `text-align` and `vertical-align` place a node's text in its box. -/
 def styleKeys : List String :=
-  ["fill", "stroke", "stroke-width", "stroke-dasharray", "color", "font-size", "font-weight", "font-style"]
+  ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "rx", "color", "font-size", "font-family",
+   "font-weight", "font-style", "text-decoration", "text-align", "vertical-align"]
+
+/-- The values a property with a fixed set takes ("" removes it). -/
+def styleChoices : List (String × List String) :=
+  [("text-align", ["left", "center", "right"]), ("vertical-align", ["top", "middle", "bottom"]),
+   ("text-decoration", ["underline", "line-through", "none"]), ("font-style", ["italic", "normal"]),
+   ("rx", ["0px", "4px", "8px", "16px"])]
+
+/-- Properties of a line on its own (`%% @line`). -/
+def lineKeys : List String := ["stroke", "stroke-width", "stroke-dasharray", "opacity"]
+
+/-- `%% @look` properties and the values each takes; `z` is a whole
+    number. -/
+def lookChoices : List (String × List String) :=
+  [("turn", ["0", "90", "180", "270"]), ("flip", ["h", "v"]), ("shadow", ["on"])]
+
+private def isZ (v : String) : Bool :=
+  let digits := if v.startsWith "-" then (v.drop 1).toString else v
+  !digits.isEmpty && digits.length ≤ 6 && digits.all Char.isDigit
 
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
@@ -102,7 +122,9 @@ def styleKeys : List String :=
     `{"type": "via", "index", "points": [{"x", "y"}]}`,
     `{"type": "ports", "index", "out"?, "in"?}`,
     `{"type": "reconnect", "index", "src", "dst"}`,
-    `{"type": "style", "ids"?, "edges"?, "props": {"fill": "#fde", …}}`. -/
+    `{"type": "style", "ids"?, "edges"?, "props": {"fill": "#fde", …}}`,
+    `{"type": "look", "ids", "props": {"turn": "90", "flip": "h", "z": "2", "shadow": "on"}}`,
+    `{"type": "line", "id"?, "points"?: [{"x", "y"}], "props"?: {"stroke", …}}` (no id: a new line). -/
 def opOfJson (j : Json) : Except String Op := do
   match ← str? j "type" with
   | "move" =>
@@ -158,9 +180,40 @@ def opOfJson (j : Json) : Except String Op := do
         | .str s => if styleKeys.contains k then pure (k, s) else throw s!"unknown style property '{k}'"
         | _ => throw "style values are strings"
       | _ => throw "'props' must be an object"
-    for (_, v) in props do
+    for (k, v) in props do
       if v.any (fun c => c == ',' || c == ';' || c == '\n') then throw "a style value has no ',' ';' or newline"
+      if let some vs := styleChoices.lookup k then
+        unless v.isEmpty || vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
     return .setStyle ((strs? j "ids").toOption.getD #[]) ((nats j "edges").toOption.getD #[]) props
+  | "line" =>
+    let pts ← match j.getObjVal? "points" with
+      | .ok (.arr ps) => (ps.mapM fun p => do return (← int? p "x", ← int? p "y")).map some
+      | _ => pure none
+    let props ← match j.getObjVal? "props" with
+      | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
+        | .str s => if lineKeys.contains k then pure (k, s) else throw s!"unknown line property '{k}'"
+        | _ => throw "line values are strings"
+      | _ => pure #[]
+    for (_, v) in props do
+      unless v.all (fun c => c.isAlphanum || c == '#' || c == '.' || c == ',' || c == '-') do
+        throw "a line value is letters, digits and # . , - only"
+    match strOpt j "id" with
+    | some id => return .setLine id pts props
+    | none => return .addLine (pts.getD #[]) props
+  | "look" =>
+    let props ← match j.getObjVal? "props" with
+      | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
+        | .str s => pure (k, s)
+        | _ => throw "look values are strings"
+      | _ => throw "'props' must be an object"
+    for (k, v) in props do
+      if v.isEmpty then continue
+      if k == "z" then
+        unless isZ v do throw "z is a whole number"
+      else match lookChoices.lookup k with
+        | some vs => unless vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
+        | none => throw s!"unknown look property '{k}'"
+    return .setLook (← strs? j "ids") props
   | t => throw s!"unknown edit '{t}'"
 
 /-- `"$k"` in an op stands for the id op `k` of the same list made. -/
@@ -272,12 +325,16 @@ private def nowMs : IO Nat := do
   let t ← Std.Time.Timestamp.now
   return t.toMillisecondsSinceUnixEpoch.val.toNat
 
-/-- A store, with the diagrams found in `dir` (if given). -/
+/-- A store, with the diagrams found in `dir` (if given).
+
+    Revisions are numbered from the wall clock in milliseconds, and never
+    at or below one kept in the history on disk, so a revision read
+    before a restart (of the process or the machine) never matches one
+    handed out after it, even if the clock went back. -/
 def Store.open (dir : Option System.FilePath) : IO Store := do
-  let start ← IO.monoMsNow
-  let clock ← IO.mkRef start
   let mut m : Std.HashMap String Entry := {}
   let mut h : Std.HashMap String (Array Revision) := {}
+  let mut found : Array (String × String) := #[]
   if let some d := dir then
     if ← d.pathExists then
       for e in ← d.readDir do
@@ -285,13 +342,26 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
         if n.endsWith ".mmd" then
           let name := (n.dropEnd 4).toString
           if validName name then
-            let src ← IO.FS.readFile e.path
-            m := m.insert name { source := src, rev := start, by_ := "file" }
+            found := found.push (name, ← IO.FS.readFile e.path)
             let hf := historyFile d name
             if ← hf.pathExists then
               let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
                 (Json.parse l).toOption.bind revisionOf?
               h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
+  /- Every history on disk counts, a removed diagram's too (its history
+     stays), so a revision it had is never handed out again. -/
+  let mut kept := h.fold (fun acc _ revs => revs.foldl (fun a r => max a r.rev) acc) 0
+  if let some d := dir then
+    let hd := d / ".history"
+    if ← hd.pathExists then
+      for e in ← hd.readDir do
+        if e.fileName.endsWith ".jsonl" then
+          for l in (← IO.FS.readFile e.path).splitOn "\n" do
+            if let some r := (Json.parse l).toOption.bind revisionOf? then kept := max kept r.rev
+  let start := max (← nowMs) (kept + 1)
+  for (name, src) in found do
+    m := m.insert name { source := src, rev := start, by_ := "file" }
+  let clock ← IO.mkRef start
   let changed ← LeanTea.Wake.new
   let pending ← Std.Mutex.new ({} : Std.HashMap String (Array Proposal))
   let lastProposal ← IO.mkRef 0
@@ -321,7 +391,7 @@ private def Store.remember (s : Store) (name : String) (r : Revision) : IO Unit 
     catch e => IO.eprintln s!"diagram: could not keep the history of {name}: {e}"
 
 private def Store.nextRev (s : Store) : IO Nat := do
-  let now ← IO.monoMsNow
+  let now ← nowMs
   s.clock.modifyGet fun c => let r := max (c + 1) now; (r, r)
 
 def Store.list (s : Store) : IO (Array (String × Nat)) := do

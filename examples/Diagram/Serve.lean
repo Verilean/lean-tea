@@ -91,11 +91,13 @@ private def styles : String := include_str "diagram.css"
 private def script : String := include_str "diagram.js"
 
 /-- The icon packs that come with the editor (Iconify JSON), drawn for
-    it: infrastructure (`infra:`) and electrical symbols (`circuit:`).
+    it: infrastructure (`infra:`), electrical symbols (`circuit:`) and
+    digital logic (`logic:`: gates, flip-flops, latches, multiplexers).
     Mermaid draws `@{ icon: "infra:server" }` the same way once a page
     registers the pack. -/
 private def builtinPacks : List (String × String) :=
-  [("infra", include_str "icons/infra.json"), ("circuit", include_str "icons/circuit.json")]
+  [("infra", include_str "icons/infra.json"), ("circuit", include_str "icons/circuit.json"),
+   ("logic", include_str "icons/logic.json")]
 
 /-- Icon packs a team adds with `--icons DIR`: every `*.json` there in
     Iconify's format, named by its `prefix`. -/

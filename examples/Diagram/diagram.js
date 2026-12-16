@@ -76,7 +76,9 @@ const ARROWS = [
 const S = {
   name: 'main', rev: 0, by: null,
   source: '', saved: '', scene: null,
-  sel: new Set(), selEdges: new Set(),
+  sel: new Set(), selEdges: new Set(), selLines: new Set(),
+  // The line tool, and the line being drawn with it.
+  tool: null, pen: null,
   arrow: '-->', snap: true, zoom: 1,
   undo: [], redo: [],
   saving: null, saveTimer: 0, sceneTimer: 0, conflict: null, watching: 0,
@@ -97,6 +99,23 @@ const el = (tag, attrs, parent) => {
 }
 const snapV = v => S.snap ? Math.round(v / GRID) * GRID : Math.round(v)
 
+// Every style property the format bar sets; Clear removes them all.
+const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'color', 'font-size', 'font-family',
+  'font-weight', 'font-style', 'text-decoration', 'text-align', 'vertical-align']
+// Where a node's text sits: [property, value, title].
+const ALIGN = [['text-align', 'left', 'Text to the left'], ['text-align', 'center', 'Text centred'],
+  ['text-align', 'right', 'Text to the right'], ['vertical-align', 'top', 'Text at the top'],
+  ['vertical-align', 'middle', 'Text in the middle'], ['vertical-align', 'bottom', 'Text at the bottom']]
+const NONE_ICON = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="currentColor"/><path d="M3 13L13 3" stroke="#c5221f" stroke-width="1.5"/></svg>'
+
+// A small picture of lines placed as `v` says.
+function alignIcon (v) {
+  const rows = { left: [[2, 12], [2, 8], [2, 10]], center: [[2, 12], [4, 8], [3, 10]], right: [[2, 12], [6, 8], [4, 10]] }
+  if (rows[v]) return '<svg viewBox="0 0 16 16" width="16" height="16">' + rows[v].map(([x, w], i) => '<path d="M' + x + ' ' + (4 + i * 4) + 'h' + w + '" stroke="currentColor" stroke-width="1.6"/>').join('') + '</svg>'
+  const y = { top: 4, middle: 8, bottom: 12 }[v]
+  return '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="currentColor" opacity=".5"/><path d="M4 ' + y + 'h8" stroke="currentColor" stroke-width="2"/></svg>'
+}
+
 // Light or dark to start with: what the host asks for (`?theme=dark`, for
 // a page embedded where nothing can be stored), else what this browser
 // chose last, else the system's preference. Without storage the choice
@@ -107,6 +126,76 @@ function startTheme () {
   try { const t = localStorage.getItem('diagram-theme'); if (t === 'dark' || t === 'light') return t } catch (_) {}
   return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
+
+const LINE_KEYS = ['stroke', 'stroke-width', 'stroke-dasharray', 'opacity']
+
+// Turn a quarter clockwise, or flip (`h`, `v`) as seen on the screen.
+// A flip both ways is a half turn.
+function turned (lk, how) {
+  let turn = lk.turn; let h = lk.flip === 'h'; let v = lk.flip === 'v'
+  if (how === 'rotate') turn += 90
+  else {
+    // Flipping what is already turned: the turn goes the other way.
+    turn = -turn
+    if (how === 'h') h = !h; else v = !v
+  }
+  if (h && v) { h = false; v = false; turn += 180 }
+  turn = ((turn % 360) + 360) % 360
+  return { turn: turn ? String(turn) : '', flip: h ? 'h' : v ? 'v' : '' }
+}
+
+function turnSel (how) {
+  const ids = selNodes()
+  if (ids.length) op(ids.map(id => ({ type: 'look', ids: [id], props: turned(lookOf(boxOf(id)), how) })))
+}
+
+// To the front (above every box) or the back, keeping their own order.
+function layerSel (front) {
+  const ids = selNodes()
+  if (!ids.length) return
+  const zs = S.scene.nodes.map(n => lookOf(n).z)
+  const order = S.scene.nodes.filter(n => ids.includes(n.id)).sort((p, q) => lookOf(p).z - lookOf(q).z)
+  const base = front ? Math.max(...zs) + 1 : Math.min(...zs) - order.length
+  op(order.map((n, k) => ({ type: 'look', ids: [n.id], props: { z: String(base + k) } })))
+}
+
+function setTool (t) {
+  S.tool = t; S.pen = null
+  $('tool-line').classList.toggle('on', t === 'line')
+  $('wrap').classList.toggle('drawing', t === 'line')
+  render()
+}
+
+// The next point of the line being drawn: on the grid, and straight
+// across or down from the last one unless Shift is held.
+function penAt (p, free) {
+  let q = [snapV(p.x), snapV(p.y)]
+  const last = S.pen && S.pen.pts[S.pen.pts.length - 1]
+  if (last && !free) q = Math.abs(q[0] - last[0]) >= Math.abs(q[1] - last[1]) ? [q[0], last[1]] : [last[0], q[1]]
+  return q
+}
+
+function penPoint (p, free) {
+  const q = penAt(p, free)
+  if (!S.pen) S.pen = { pts: [q], at: null }
+  else {
+    const last = S.pen.pts[S.pen.pts.length - 1]
+    if (q[0] !== last[0] || q[1] !== last[1]) S.pen.pts.push(q)
+  }
+  render()
+}
+
+async function finishPen () {
+  const pen = S.pen
+  setTool(null)
+  if (!pen || pen.pts.length < 2) return
+  const id = await op({ type: 'line', points: pen.pts.map(([x, y]) => ({ x, y })) })
+  if (id) { clearSel(); S.selLines.add(id); render() }
+}
+
+const lineOf = id => ((S.scene && S.scene.lines) || []).find(l => l.id === id)
+
+function clearSel () { S.sel.clear(); S.selEdges.clear(); S.selLines.clear() }
 
 async function api (path, body, signal) {
   const opts = body === undefined ? {} : {
@@ -130,6 +219,7 @@ function build () {
     '<select id="pick" title="Diagram"></select>' +
     '<button id="new" title="New diagram">New</button>' +
     '<span class="sep"></span><span class="palette" id="palette"></span>' +
+    '<button id="tool-line" title="Draw a line joining no boxes (a waveform, a mark): click each point, double-click or Enter to end, Esc to stop; Shift for any angle">Line</button>' +
     '<span class="sep"></span>' +
     '<select id="arrow" title="Arrow for new links"></select>' +
     '<select id="line" title="How links are drawn: the selected links, or every link when none is selected">' +
@@ -142,6 +232,11 @@ function build () {
     '<option value="hspace">Distribute horizontally</option><option value="vspace">Distribute vertically</option>' +
     '<option value="width">Same width</option><option value="height">Same height</option><option value="size">Same size</option>' +
     '</select>' +
+    '<button id="rotate" title="Turn the selected boxes a quarter clockwise">⟳</button>' +
+    '<button id="flip-h" title="Flip the selected boxes left to right">⇋</button>' +
+    '<button id="flip-v" title="Flip the selected boxes top to bottom">⇅</button>' +
+    '<button id="front" title="Bring the selected boxes to the front">Front</button>' +
+    '<button id="back" title="Send the selected boxes to the back">Back</button>' +
     '<button id="group" title="Group (Ctrl+G)">Group</button>' +
     '<button id="ungroup" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>' +
     '<button id="delete" title="Delete (Del)">Delete</button>' +
@@ -161,12 +256,21 @@ function build () {
     '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
     '<span class="sep"></span><span class="format" id="format">' +
     '<label class="tb" title="Fill">Fill <input type="color" id="f-fill" value="#ffffff"></label>' +
+    '<button id="f-nofill" class="ico" title="No fill (transparent)">' + NONE_ICON + '</button>' +
     '<label class="tb" title="Line colour">Line <input type="color" id="f-stroke" value="#3c4043"></label>' +
+    '<button id="f-noline" class="ico" title="No line">' + NONE_ICON + '</button>' +
     '<select id="f-width" title="Line width"><option value="">Width</option><option>1px</option><option>2px</option><option>3px</option><option>4px</option><option>6px</option></select>' +
     '<select id="f-dash" title="Line pattern"><option value="">Pattern</option><option value="none">Solid</option><option value="6 4">Dashed</option><option value="2 3">Dotted</option></select>' +
+    '<select id="f-opacity" title="Opacity"><option value="">Opacity</option><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select>' +
     '<label class="tb" title="Text colour">Text <input type="color" id="f-color" value="#1f1f1f"></label>' +
     '<select id="f-size" title="Text size"><option value="">Size</option><option>11px</option><option>13px</option><option>16px</option><option>20px</option><option>24px</option></select>' +
+    '<select id="f-font" title="Typeface"><option value="">Font</option><option value="sans-serif">Sans</option><option value="serif">Serif</option><option value="monospace">Mono</option></select>' +
+    '<select id="f-corner" title="Rounded corners"><option value="">Corners</option><option value="0px">Square</option><option value="4px">Slight</option><option value="8px">Round</option><option value="16px">Rounder</option></select>' +
+    '<button id="f-shadow" title="Shadow">Shadow</button>' +
     '<button id="f-bold" title="Bold"><b>B</b></button>' +
+    '<button id="f-italic" title="Italic"><i>I</i></button>' +
+    '<button id="f-under" title="Underline"><u>U</u></button>' +
+    ALIGN.map(([k, v, t]) => '<button id="f-' + v + '" class="ico" title="' + t + '">' + alignIcon(v) + '</button>').join('') +
     '<button id="f-clear" title="Remove the formatting of the selection">Clear</button>' +
     '</span>' +
     '<span class="status" id="status"></span>'
@@ -224,9 +328,32 @@ function build () {
   })
   const fmt = (props) => {
     const ids = [...S.sel]; const edges = [...S.selEdges]
-    if (ids.length || edges.length) op({ type: 'style', ids, edges, props })
+    const ops = []
+    if (ids.length || edges.length) ops.push({ type: 'style', ids, edges, props })
+    // A line on its own takes its line properties (a dash as 6,4).
+    const lp = {}
+    for (const k of LINE_KEYS) if (k in props) lp[k] = String(props[k]).replace(/ /g, ',')
+    if (Object.keys(lp).length) for (const id of S.selLines) ops.push({ type: 'line', id, props: lp })
+    if (ops.length) op(ops)
   }
   $('f-fill').addEventListener('change', e => fmt({ fill: e.target.value }))
+  $('f-nofill').addEventListener('click', () => fmt({ fill: 'transparent' }))
+  $('f-noline').addEventListener('click', () => fmt({ stroke: 'none' }))
+  // 100% is written too, so it wins over a class that fades the box.
+  $('f-opacity').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ opacity: v }) })
+  $('f-font').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-family': v }) })
+  // A toggle turns off when the first selected box, or else link, already has it.
+  const firstStyle = () => {
+    if (!S.scene) return {}
+    const b = boxOf([...S.sel][0] || '')
+    if (b) return b.style || {}
+    const ed = S.scene.edges[[...S.selEdges][0]]
+    return (ed && ed.style) || {}
+  }
+  $('f-italic').addEventListener('click', () => fmt({ 'font-style': firstStyle()['font-style'] === 'italic' ? 'normal' : 'italic' }))
+  $('f-under').addEventListener('click', () => fmt({ 'text-decoration': firstStyle()['text-decoration'] === 'underline' ? 'none' : 'underline' }))
+  // Centre is written too, so it wins over a class that places the text.
+  for (const [k, v] of ALIGN) $('f-' + v).addEventListener('click', () => { if (S.sel.size) fmt({ [k]: v }) })
   $('f-stroke').addEventListener('change', e => fmt({ stroke: e.target.value }))
   $('f-color').addEventListener('change', e => fmt({ color: e.target.value }))
   $('f-width').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'stroke-width': v }) })
@@ -235,11 +362,20 @@ function build () {
     if (v) fmt({ 'stroke-dasharray': v === 'none' ? '' : v })
   })
   $('f-size').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-size': v }) })
-  $('f-bold').addEventListener('click', () => {
-    const first = S.scene && (boxOf([...S.sel][0] || '') || {}).style
-    fmt({ 'font-weight': first && first['font-weight'] === 'bold' ? '' : 'bold' })
+  $('f-bold').addEventListener('click', () => fmt({ 'font-weight': firstStyle()['font-weight'] === 'bold' ? 'normal' : 'bold' }))
+  $('f-clear').addEventListener('click', () => fmt(Object.fromEntries(STYLE_KEYS.map(k => [k, '']))))
+  // Square is written too (0px), so it wins over a class that rounds the box.
+  $('f-corner').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ rx: v }) })
+  $('f-shadow').addEventListener('click', () => {
+    const ids = selNodes()
+    if (ids.length) op({ type: 'look', ids, props: { shadow: lookOf(boxOf(ids[0])).shadow ? '' : 'on' } })
   })
-  $('f-clear').addEventListener('click', () => fmt({ fill: '', stroke: '', 'stroke-width': '', 'stroke-dasharray': '', color: '', 'font-size': '', 'font-weight': '', 'font-style': '' }))
+  $('rotate').addEventListener('click', () => turnSel('rotate'))
+  $('flip-h').addEventListener('click', () => turnSel('h'))
+  $('flip-v').addEventListener('click', () => turnSel('v'))
+  $('front').addEventListener('click', () => layerSel(true))
+  $('back').addEventListener('click', () => layerSel(false))
+  $('tool-line').addEventListener('click', () => setTool(S.tool === 'line' ? null : 'line'))
   $('arrange').addEventListener('change', e => {
     const v = e.target.value
     e.target.value = ''
@@ -354,6 +490,8 @@ async function open (name) {
     return
   }
   S.name = name
+  // A line half drawn belongs to the diagram it was drawn on.
+  if (S.tool) setTool(null)
   const me = ++S.opened
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('api/get?name=' + encodeURIComponent(name))
@@ -367,7 +505,7 @@ async function open (name) {
     S.saved = ''
   }
   S.undo = []; S.redo = []
-  S.sel.clear(); S.selEdges.clear()
+  clearSel()
   hideConflict()
   $('history-panel').hidden = true
   $('code').value = S.source
@@ -855,7 +993,7 @@ function libraryItems () {
   const items = []
   for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
   for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
-  const names = { infra: 'Infrastructure', circuit: 'Electrical' }
+  const names = { infra: 'Infrastructure', circuit: 'Electrical', logic: 'Digital logic' }
   for (const [pfx, pack] of Object.entries(S.icons)) {
     for (const name of Object.keys(pack.icons || {})) {
       items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
@@ -908,18 +1046,31 @@ function addIconAtView (icon, title) {
 async function addIcon (icon, title, x, y, group) {
   const id = await op({ type: 'add', icon, label: title.charAt(0).toUpperCase() + title.slice(1), x: snapV(x), y: snapV(y), group: group || undefined })
   if (!id) return
-  S.sel.clear(); S.selEdges.clear(); S.sel.add(id)
+  clearSel(); S.sel.add(id)
   render()
 }
 
-function textInto (parent, label, cx, cy, cls) {
+// Text at x, y: `anchor` is start, middle or end; `valign` says whether y is
+// the first line (top), the middle of all of them, or the last (bottom).
+function textInto (parent, label, cx, cy, cls, anchor, valign) {
   const lines = String(label).split('\n')
-  const t = el('text', { x: cx, y: cy - (lines.length - 1) * 8.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
+  const span = (lines.length - 1) * 17
+  const y0 = valign === 'top' ? cy : valign === 'bottom' ? cy - span : cy - span / 2
+  const t = el('text', { x: cx, y: y0, 'text-anchor': anchor || 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
   lines.forEach((l, i) => {
     const s = el('tspan', { x: cx, dy: i ? 17 : 0 }, t)
     s.textContent = l
   })
   return t
+}
+
+// Where a node's text sits across, from its `text-align` (left and right
+// edges given); an icon's text only moves across.
+function textPlace (n, left, right) {
+  const h = (n.style || {})['text-align']
+  if (h === 'left') return { x: left, anchor: 'start' }
+  if (h === 'right') return { x: right, anchor: 'end' }
+  return { x: (left + right) / 2, anchor: 'middle' }
 }
 
 function boxOf (id) {
@@ -970,6 +1121,74 @@ function facing (a, b) {
     (Math.abs(dx) * (a.h + b.h) >= Math.abs(dy) * (a.w + b.w) || !apart(a.y, a.y + a.h, b.y, b.y + b.h))
   if (horiz) return dx > 0 ? ['R', 'L'] : ['L', 'R']
   return dy > 0 ? ['B', 'T'] : ['T', 'B']
+}
+
+// The square an icon is drawn in, inside its node.
+function iconBox (n) {
+  const size = Math.min(48, n.w - 16, n.h - 28)
+  return { x: n.x + (n.w - size) / 2, y: n.y + 4, size }
+}
+
+// A node's turn (degrees, clockwise) and flip (`h`, `v` or none).
+function lookOf (n) {
+  const l = (n && n.look) || {}
+  return { turn: +(l.turn || 0), flip: l.flip || '', z: +(l.z || 0), shadow: l.shadow === 'on' }
+}
+
+// p flipped, then turned, about (cx, cy), as the picture is drawn.
+function turnPoint (p, cx, cy, lk) {
+  let dx = p[0] - cx; let dy = p[1] - cy
+  if (lk.flip === 'h') dx = -dx
+  if (lk.flip === 'v') dy = -dy
+  for (let k = 0; k < lk.turn / 90; k++) [dx, dy] = [-dy, dx]
+  return [cx + dx, cy + dy]
+}
+
+function turnSide (side, lk) {
+  const [x, y] = turnPoint(DIR[side], 0, 0, lk)
+  return SIDES.find(s => DIR[s][0] === Math.round(x) && DIR[s][1] === Math.round(y))
+}
+
+// The SVG transform that flips, then turns, about (cx, cy).
+function lookTransform (cx, cy, lk) {
+  if (!lk.turn && !lk.flip) return null
+  const sx = lk.flip === 'h' ? -1 : 1; const sy = lk.flip === 'v' ? -1 : 1
+  return `rotate(${lk.turn} ${cx} ${cy}) translate(${cx} ${cy}) scale(${sx} ${sy}) translate(${-cx} ${-cy})`
+}
+
+// The pins of an icon node, where they are drawn: [{ x, y, side }], in
+// the order its pack lists them (p0, p1, …).
+function pinsOf (n) {
+  if (!n || !n.icon) return []
+  const [pfx, name] = n.icon.split(':')
+  const pack = S.icons[pfx]; const icon = pack && pack.icons && pack.icons[name]
+  if (!icon || !Array.isArray(icon.pins)) return []
+  const w = icon.width || pack.width || 24; const h = icon.height || pack.height || 24
+  const b = iconBox(n); const sc = b.size / Math.max(w, h)
+  const ox = b.x + (b.size - w * sc) / 2; const oy = b.y + (b.size - h * sc) / 2
+  const lk = lookOf(n); const cx = b.x + b.size / 2; const cy = b.y + b.size / 2
+  return icon.pins.filter(q => Array.isArray(q) && DIR[q[2]]).map(([px, py, side]) => {
+    const [x, y] = turnPoint([ox + px * sc, oy + py * sc], cx, cy, lk)
+    return { x, y, side: turnSide(side, lk) }
+  })
+}
+
+const pinIndex = s => /^p\d+$/.test(s || '') ? +s.slice(1) : -1
+
+// The pin of n nearest to p, within reach: `pN`, or null.
+function nearPin (n, p, reach) {
+  let best = null; let bd = reach
+  pinsOf(n).forEach((q, k) => {
+    const d = Math.hypot(p[0] - q.x, p[1] - q.y)
+    if (d <= bd) { bd = d; best = 'p' + k }
+  })
+  return best
+}
+
+// Where a link glued to `end` (a side or a pin) of n starts.
+function endPoint (n, end) {
+  const pin = pinsOf(n)[pinIndex(end)]
+  return pin ? [pin.x, pin.y] : sidePoint(n, DIR[end] ? end : 'R', 0.5)
 }
 
 function sidePoint (b, side, f) {
@@ -1084,8 +1303,11 @@ function linkPoints (ed, a, b, ends, obstacles) { // eslint-disable-line prefer-
   }
   const p1 = so.point; const p2 = si.point
   const d1 = DIR[so.side]; const d2 = DIR[si.side]
-  const s1 = [p1[0] + d1[0] * STUB, p1[1] + d1[1] * STUB]
-  const s2 = [p2[0] + d2[0] * STUB, p2[1] + d2[1] * STUB]
+  // Just outside the box, straight out from the end (a pin may sit inside).
+  const out = (box, p, side) => side === 'L' ? [box.x - STUB, p[1]] : side === 'R' ? [box.x + box.w + STUB, p[1]]
+    : side === 'T' ? [p[0], box.y - STUB] : [p[0], box.y + box.h + STUB]
+  const s1 = out(a, p1, so.side)
+  const s2 = out(b, p2, si.side)
   if (ed.route === 'straight') return { pts: [p1, ...via, p2], smooth: false }
   if (ed.route === 'curved') {
     if (!via.length) {
@@ -1163,11 +1385,14 @@ function routeAll (sc, boxes) {
     const a = boxes.get(ed.src); const b = boxes.get(ed.dst)
     if (!a || !b) continue
     const [fo, fi] = facing(a, b)
-    const so = ed.out && ed.out !== 'auto' ? ed.out : fo
-    const si = ed.in && ed.in !== 'auto' ? ed.in : fi
-    const plan = { ed, a, b, ends: [{ side: so }, { side: si }] }
+    const plan = { ed, a, b, ends: [{}, {}] }
     plans.push(plan)
-    for (const [k, box, side, other] of [[0, ed.src, so, b], [1, ed.dst, si, a]]) {
+    for (const [k, box, node, glued, dflt, other] of [[0, ed.src, a, ed.out, fo, b], [1, ed.dst, b, ed.in, fi, a]]) {
+      // On a pin: there, leaving the way the pin points.
+      const pin = pinsOf(node)[pinIndex(glued)]
+      if (pin) { plan.ends[k] = { side: pin.side, point: [pin.x, pin.y] }; continue }
+      const side = glued && DIR[glued] ? glued : dflt
+      plan.ends[k] = { side }
       const key = box + '|' + side
       if (!bySide.has(key)) bySide.set(key, [])
       bySide.get(key).push({ plan, k, other })
@@ -1253,6 +1478,7 @@ function render () {
     const b = gb.get(g.id)
     const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
     const e = el('g', { class: cls, 'data-id': g.id }, layerG)
+    fade(e, g.style)
     paint(el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e), g.style)
     el('rect', { class: 'band', x: b.x, y: b.y, width: b.w, height: 28, 'data-band': g.id }, e)
     const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
@@ -1284,6 +1510,7 @@ function render () {
     const k = ed.kind
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
+    fade(e, ed.style)
     const line = el('path', { class: 'line', d }, e)
     paint(line, ed.style, true)
     // Text moved along the link sits there (thousandths of its length).
@@ -1307,10 +1534,14 @@ function render () {
     }
   }
   const layerN = el('g', {}, svg)
-  for (const n of sc.nodes) {
+  // Higher z over lower; the order written among equals.
+  for (const n of sc.nodes.slice().sort((p, q) => lookOf(p).z - lookOf(q).z)) {
     if (hidden.has(n.id)) continue
+    const lk = lookOf(n)
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
+    fade(e, n.style)
+    if (lk.shadow) e.style.filter = SHADOW
     if (n.icon || n.img) {
       // The picture above, the text under it; a form behind the picture.
       const size = Math.min(48, n.w - 16, n.h - 28)
@@ -1318,18 +1549,54 @@ function render () {
       el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, class: 'hitbox' }, e)
       if (n.form === 'square' || n.form === 'rounded') el('rect', { x: ix - 4, y: iy - 4, width: size + 8, height: size + 8, rx: n.form === 'rounded' ? 8 : 0, class: 'body' }, e)
       if (n.form === 'circle') el('circle', { cx: ix + size / 2, cy: iy + size / 2, r: size / 2 + 6, class: 'body' }, e)
-      if (n.icon) iconInto(e, n.icon, ix, iy, size)
-      else if (/^(https?:|data:image\/)/.test(n.img)) el('image', { href: n.img, x: ix, y: iy, width: size, height: size }, e)
+      if (n.icon) {
+        const tr = lookTransform(ix + size / 2, iy + size / 2, lk)
+        iconInto(tr ? el('g', { transform: tr }, e) : e, n.icon, ix, iy, size)
+      }
+      else if (/^(https?:|data:image\/)/.test(n.img)) {
+        const tr = lookTransform(ix + size / 2, iy + size / 2, lk)
+        el('image', Object.assign({ href: n.img, x: ix, y: iy, width: size, height: size }, tr ? { transform: tr } : {}), e)
+      }
       for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-      paintText(textInto(e, n.label, n.x + n.w / 2, iy + size + 4 + 9 * n.label.split('\n').length), n.style)
+      const p = textPlace(n, n.x + 8, n.x + n.w - 8)
+      paintText(textInto(e, n.label, p.x, iy + size + 4 + 9 * n.label.split('\n').length, '', p.anchor), n.style)
     } else {
-      shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
+      // Turned a quarter, the shape is drawn in the box on its side.
+      const tr = lookTransform(n.x + n.w / 2, n.y + n.h / 2, lk)
+      const sg = tr ? el('g', { transform: tr }, e) : e
+      if (lk.turn % 180) shapeInto(sg, n.shape, n.x + (n.w - n.h) / 2, n.y + (n.h - n.w) / 2, n.h, n.w)
+      else shapeInto(sg, n.shape, n.x, n.y, n.w, n.h)
       for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-      paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+      const p = textPlace(n, n.x + 10, n.x + n.w - 10)
+      const v = (n.style || {})['vertical-align']
+      const y = v === 'top' ? n.y + 16 : v === 'bottom' ? n.y + n.h - 16 : n.y + n.h / 2
+      paintText(textInto(e, n.label, p.x, y, '', p.anchor, v), n.style)
     }
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
+  const layerL = el('g', {}, svg)
+  for (const l of sc.lines || []) {
+    const d = 'M' + l.points.map(q => q.x + ',' + q.y).join(' L')
+    const e = el('g', { class: 'fline' + (S.selLines.has(l.id) ? ' sel' : ''), 'data-line': l.id }, layerL)
+    fade(e, l.style)
+    const st = l.style || {}
+    const line = el('path', { class: 'line', d }, e)
+    if (st.stroke) line.style.stroke = st.stroke
+    if (st['stroke-width']) line.style.strokeWidth = parseFloat(st['stroke-width'])
+    if (st['stroke-dasharray']) line.style.strokeDasharray = st['stroke-dasharray'].replace(/,/g, ' ')
+    el('path', { class: 'hit', d, 'data-line': l.id }, e)
+  }
   const over = el('g', { id: 'overlay' }, svg)
+  // The points of selected lines, to drag.
+  for (const l of sc.lines || []) {
+    if (!S.selLines.has(l.id) || (S.drag && S.drag.kind === 'move')) continue
+    l.points.forEach((q, k) => el('rect', { class: 'lvert', x: q.x - 4, y: q.y - 4, width: 8, height: 8, 'data-line': l.id, 'data-vert': k }, over))
+  }
+  // The line being drawn, to where the pointer is.
+  if (S.pen) {
+    const pts = S.pen.pts.concat(S.pen.at ? [S.pen.at] : [])
+    el('path', { class: 'rubber', d: 'M' + pts.map(q => q[0] + ',' + q[1]).join(' L') }, over)
+  }
   // Fold buttons above everything, so a box never covers one.
   for (const g of sc.groups) {
     if (hidden.has(g.id)) continue
@@ -1346,9 +1613,13 @@ function render () {
   if (S.hover && !S.drag) {
     const n = boxes.get(S.hover)
     if (n) {
-      for (const side of SIDES) {
-        const [x, y] = sidePoint(n, side, 0.5)
-        el('circle', { class: 'handle', cx: x, cy: y, r: 5, 'data-link': n.id, 'data-side': side }, over)
+      const pins = pinsOf(n)
+      if (pins.length) pins.forEach((q, k) => el('circle', { class: 'handle pin', cx: q.x, cy: q.y, r: 4, 'data-link': n.id, 'data-side': 'p' + k }, over))
+      else {
+        for (const side of SIDES) {
+          const [x, y] = sidePoint(n, side, 0.5)
+          el('circle', { class: 'handle', cx: x, cy: y, r: 5, 'data-link': n.id, 'data-side': side }, over)
+        }
       }
     }
   }
@@ -1364,9 +1635,15 @@ function render () {
     el('path', { class: 'rubber', d: `M${from[0]},${from[1]} L${S.drag.x},${S.drag.y}` }, over)
     const t = S.hoverTarget && boxes.get(S.hoverTarget)
     if (t) {
-      for (const side of SIDES) {
-        const [x, y] = sidePoint(t, side, 0.5)
-        el('circle', { class: 'handle' + (nearSide(t, [S.drag.x, S.drag.y], 14) === side ? ' glue' : ''), cx: x, cy: y, r: 5 }, over)
+      const pins = pinsOf(t)
+      if (pins.length) {
+        const near = nearPin(t, [S.drag.x, S.drag.y], 14)
+        pins.forEach((q, k) => el('circle', { class: 'handle pin' + (near === 'p' + k ? ' glue' : ''), cx: q.x, cy: q.y, r: 4 }, over))
+      } else {
+        for (const side of SIDES) {
+          const [x, y] = sidePoint(t, side, 0.5)
+          el('circle', { class: 'handle' + (nearSide(t, [S.drag.x, S.drag.y], 14) === side ? ' glue' : ''), cx: x, cy: y, r: 5 }, over)
+        }
       }
     }
   }
@@ -1407,6 +1684,13 @@ function contentBox (onlySel) {
   const gb = groupBoxes(new Set())
   const gs = sc.groups.filter(g => !onlySel || sel.has(g.id)).map(g => gb.get(g.id))
   bs = bs.concat(gs)
+  // Lines on their own count too, by the box around their points.
+  for (const l of sc.lines || []) {
+    if (onlySel && !S.selLines.has(l.id)) continue
+    const xs = l.points.map(q => q.x); const ys = l.points.map(q => q.y)
+    const x = Math.min(...xs); const y = Math.min(...ys)
+    bs.push({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y })
+  }
   if (!bs.length) return null
   const x0 = Math.min(...bs.map(b => b.x)); const y0 = Math.min(...bs.map(b => b.y))
   const x1 = Math.max(...bs.map(b => b.x + b.w)); const y1 = Math.max(...bs.map(b => b.y + b.h))
@@ -1414,7 +1698,7 @@ function contentBox (onlySel) {
 }
 
 function fit () {
-  const b = contentBox(S.sel.size > 0) || contentBox(false)
+  const b = contentBox(S.sel.size > 0 || S.selLines.size > 0) || contentBox(false)
   if (!b) return
   const w = $('wrap')
   S.zoom = Math.max(0.3, Math.min(3, Math.min((w.clientWidth - 60) / (b.w + 40), (w.clientHeight - 60) / (b.h + 40))))
@@ -1485,7 +1769,7 @@ function drawChrome () {
 // ── Output ──
 
 const PAINT_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'color']
+  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-decoration', 'color', 'filter', 'rx', 'ry']
 
 // The picture as a standalone SVG: styles written onto the elements, no
 // grid, no handles; the whole diagram or the selection.
@@ -1516,6 +1800,7 @@ function standaloneSvg (onlySel) {
     const sel = selWithInside()
     copy.querySelectorAll('.node').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
     copy.querySelectorAll('.group').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.fline').forEach(n => { if (!S.selLines.has(n.dataset.line)) n.remove() })
     copy.querySelectorAll('.edge').forEach(n => {
       const ed = S.scene.edges[+n.dataset.edge]
       if (!ed || !sel.has(ed.src) || !sel.has(ed.dst)) n.remove()
@@ -1542,7 +1827,7 @@ async function output (how) {
   }
   if (how === 'print') { window.print(); return }
   const onlySel = how.endsWith('-sel')
-  if (onlySel && !S.sel.size) { setStatus('Select what to export first'); return }
+  if (onlySel && !S.sel.size && !S.selLines.size) { setStatus('Select what to export first'); return }
   const out = standaloneSvg(onlySel)
   if (!out) { setStatus('Nothing to export'); return }
   if (how.startsWith('svg')) {
@@ -1602,10 +1887,12 @@ function updateButtons () {
   const flow = S.scene && S.scene.flowchart
   $('group').disabled = !flow || S.sel.size === 0
   $('ungroup').disabled = !flow || ![...S.sel].some(id => isGroup(id))
-  $('delete').disabled = !flow || (S.sel.size === 0 && S.selEdges.size === 0)
+  $('delete').disabled = !flow || (S.sel.size === 0 && S.selEdges.size === 0 && S.selLines.size === 0)
   $('shape').disabled = !flow || selNodes().length === 0
   $('arrange').disabled = !flow || selNodes().length < 2
-  const anySel = !!flow && (S.sel.size > 0 || S.selEdges.size > 0)
+  for (const b of ['rotate', 'flip-h', 'flip-v', 'front', 'back']) $(b).disabled = !flow || selNodes().length === 0
+  $('tool-line').disabled = !flow
+  const anySel = !!flow && (S.sel.size > 0 || S.selEdges.size > 0 || S.selLines.size > 0)
   for (const c of $('format').querySelectorAll('input, select, button')) c.disabled = !anySel
   $('undo').disabled = !S.undo.length
   $('redo').disabled = !S.redo.length
@@ -1622,6 +1909,14 @@ function paint (node, st, line) {
   if (st.stroke) node.style.stroke = st.stroke
   if (st['stroke-width']) node.style.strokeWidth = parseFloat(st['stroke-width'])
   if (st['stroke-dasharray']) node.style.strokeDasharray = st['stroke-dasharray']
+  if (st.rx && !line && node.localName === 'rect') { node.style.rx = st.rx; node.style.ry = st.rx }
+}
+
+const SHADOW = 'drop-shadow(2px 3px 3px rgba(0, 0, 0, 0.3))'
+
+// Opacity on a whole box, group or link: its shape, picture and text.
+function fade (g, st) {
+  if (st && st.opacity) g.style.opacity = st.opacity
 }
 
 function paintText (t, st) {
@@ -1630,6 +1925,8 @@ function paintText (t, st) {
   if (st['font-size']) t.style.fontSize = st['font-size']
   if (st['font-weight']) t.style.fontWeight = st['font-weight']
   if (st['font-style']) t.style.fontStyle = st['font-style']
+  if (st['font-family']) t.style.fontFamily = st['font-family']
+  if (st['text-decoration']) t.style.textDecoration = st['text-decoration']
 }
 
 // ── Selection and the mouse ──
@@ -1677,6 +1974,7 @@ function onDown (e) {
   // The second press of a double click starts nothing here: the double
   // click handler takes it (except on a bend, which it removes).
   if (e.detail >= 2 && t.dataset.bend === undefined) return
+  if (S.tool === 'line') { penPoint(p, e.shiftKey); return }
   if (t.dataset.fold) {
     const g = S.scene.groups.find(x => x.id === t.dataset.fold)
     if (g) op({ type: 'fold', id: g.id, folded: !g.folded })
@@ -1687,7 +1985,7 @@ function onDown (e) {
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
   } else if (t.dataset.link) {
     const b = boxOf(t.dataset.link)
-    S.drag = { kind: 'link', src: t.dataset.link, side: t.dataset.side, from: sidePoint(b, t.dataset.side, 0.5), x: p.x, y: p.y }
+    S.drag = { kind: 'link', src: t.dataset.link, side: t.dataset.side, from: endPoint(b, t.dataset.side), x: p.x, y: p.y }
   } else if (t.dataset.end) {
     const plan = S.plans.find(q => q.ed.i === +t.dataset.edge)
     const pts = plan.r.pts
@@ -1704,21 +2002,31 @@ function onDown (e) {
     }
     S.drag = { kind: 'bend', i: ed.i, k, via, moved: t.dataset.addbend !== undefined }
     ed.via = via
+  } else if (t.dataset.vert !== undefined) {
+    const l = lineOf(t.dataset.line)
+    S.drag = { kind: 'lvert', id: l.id, k: +t.dataset.vert, pts: l.points.map(q => ({ x: q.x, y: q.y })), moved: false }
+  } else if (t.closest('[data-line]')) {
+    const id = t.closest('[data-line]').dataset.line
+    if (!S.selLines.has(id)) {
+      if (!e.shiftKey) clearSel()
+      S.selLines.add(id)
+    } else if (e.shiftKey) { S.selLines.delete(id); render(); return }
+    startMove(p)
   } else if (t.dataset.label !== undefined && e.detail < 2) {
     const i = +t.dataset.label
-    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    if (!e.shiftKey) { clearSel() }
     S.selEdges.add(i)
     S.drag = { kind: 'label', i, moved: false }
   } else if (t.closest('[data-edge]') && !t.closest('.node')) {
     const i = +t.closest('[data-edge]').dataset.edge
-    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    if (!e.shiftKey) { clearSel() }
     S.selEdges.add(i)
     render()
     return
   } else if (t.closest('.node') || t.dataset.band) {
     const id = t.dataset.band || t.closest('.node').dataset.id
     if (!S.sel.has(id)) {
-      if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+      if (!e.shiftKey) { clearSel() }
       S.sel.add(id)
     } else if (e.shiftKey) { S.sel.delete(id); render(); return }
     startMove(p)
@@ -1728,11 +2036,11 @@ function onDown (e) {
     const id = t.closest('.group').dataset.id
     if (e.shiftKey) S.drag = { kind: 'marquee', x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: true }
     else {
-      if (!S.sel.has(id)) { S.sel.clear(); S.selEdges.clear(); S.sel.add(id) }
+      if (!S.sel.has(id)) { clearSel(); S.sel.add(id) }
       startMove(p)
     }
   } else {
-    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    if (!e.shiftKey) { clearSel() }
     S.drag = { kind: 'marquee', x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey }
   }
   $('svg').setPointerCapture(e.pointerId)
@@ -1744,11 +2052,14 @@ function startMove (p) {
   for (const id of S.sel) { moving.add(id); if (isGroup(id)) inside(id).forEach(x => moving.add(x)) }
   const start = new Map()
   for (const n of S.scene.nodes) if (moving.has(n.id)) start.set(n.id, [n.x, n.y])
-  S.drag = { kind: 'move', x0: p.x, y0: p.y, moving, start, moved: false, target: undefined }
+  const lines = new Map()
+  for (const l of S.scene.lines || []) if (S.selLines.has(l.id)) lines.set(l.id, l.points.map(q => ({ x: q.x, y: q.y })))
+  S.drag = { kind: 'move', x0: p.x, y0: p.y, moving, start, lines, moved: false, target: undefined }
 }
 
 function onMove (e) {
   const p = toDiagram(e)
+  if (S.pen) { S.pen.at = penAt(p, e.shiftKey); render(); return }
   const d = S.drag
   if (!d) {
     const n = e.target.closest && e.target.closest('.node')
@@ -1761,12 +2072,13 @@ function onMove (e) {
     if (!d.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
     d.moved = true
     // Snap the first box's corner to the grid; the rest keep their offsets.
-    const [fx, fy] = d.start.values().next().value || [0, 0]
+    const firstLine = d.lines.size ? d.lines.values().next().value[0] : null
+    const [fx, fy] = d.start.values().next().value || (firstLine ? [firstLine.x, firstLine.y] : [0, 0])
     dx = snapV(fx + dx) - fx; dy = snapV(fy + dy) - fy
     // Smart guides: line up an edge or the centre of what moves with
     // another box, or space it as its neighbours are spaced.
     // Alt moves on the grid only.
-    const g = e.altKey ? { dx: null, dy: null, lines: [] } : guides(d, p.x - d.x0, p.y - d.y0)
+    const g = e.altKey || !d.start.size ? { dx: null, dy: null, lines: [] } : guides(d, p.x - d.x0, p.y - d.y0)
     if (g.dx !== null) dx = g.dx
     if (g.dy !== null) dy = g.dy
     d.guides = g.lines
@@ -1774,6 +2086,7 @@ function onMove (e) {
       const s = d.start.get(n.id)
       if (s) { n.x = s[0] + dx; n.y = s[1] + dy }
     }
+    for (const [id, pts] of d.lines) { const l = lineOf(id); if (l) l.points = pts.map(q => ({ x: q.x + dx, y: q.y + dy })) }
     d.dx = dx; d.dy = dy
     d.target = groupAt(p, d.moving)
     render()
@@ -1782,8 +2095,12 @@ function onMove (e) {
     const x0 = Math.min(d.x0, d.x1); const x1 = Math.max(d.x0, d.x1)
     const y0 = Math.min(d.y0, d.y1); const y1 = Math.max(d.y0, d.y1)
     if (!d.add) S.sel.clear()
+    if (!d.add) S.selLines.clear()
     for (const n of S.scene.nodes) {
       if (n.x >= x0 && n.y >= y0 && n.x + n.w <= x1 && n.y + n.h <= y1) S.sel.add(n.id)
+    }
+    for (const l of S.scene.lines || []) {
+      if (l.points.every(q => q.x >= x0 && q.y >= y0 && q.x <= x1 && q.y <= y1)) S.selLines.add(l.id)
     }
     render()
   } else if (d.kind === 'label') {
@@ -1799,6 +2116,11 @@ function onMove (e) {
     }
     S.scene.edges[d.i].labelAt = best
     d.at = best; d.moved = true
+    render()
+  } else if (d.kind === 'lvert') {
+    d.pts[d.k] = { x: snapV(p.x), y: snapV(p.y) }
+    const l = lineOf(d.id); if (l) l.points = d.pts.slice()
+    d.moved = true
     render()
   } else if (d.kind === 'bend') {
     d.via[d.k] = { x: snapV(p.x), y: snapV(p.y) }
@@ -1836,9 +2158,10 @@ async function onUp (e) {
     const target = d.target || null
     render()
     const going = top.filter(id => parentOf(id) !== target && !(target && inside(id).includes(target)) && id !== target)
-    const ops = [{ type: 'move', moves }]
+    const ops = moves.length ? [{ type: 'move', moves }] : []
     if (going.length) ops.push({ type: 'moveTo', ids: going, group: target || undefined })
-    await op(ops)
+    for (const id of d.lines.keys()) { const l = lineOf(id); if (l) ops.push({ type: 'line', id, points: l.points }) }
+    if (ops.length) await op(ops)
   } else if (d.kind === 'marquee') {
     render()
   } else if (d.kind === 'link') {
@@ -1848,7 +2171,7 @@ async function onUp (e) {
     if (!dst) return
     // Glue the new link to the dot it started from, and to the side it
     // was dropped next to.
-    const inSide = nearSide(boxOf(dst), [p.x, p.y], 14) || 'auto'
+    const inSide = nearPin(boxOf(dst), [p.x, p.y], 14) || nearSide(boxOf(dst), [p.x, p.y], 14) || 'auto'
     { await op({ type: 'connect', src: d.src, dst, kind: S.arrow })
       const last = S.scene.edges.filter(x => x.src === d.src && x.dst === dst).pop()
       if (last && (d.side || inSide !== 'auto')) await op({ type: 'ports', index: last.i, out: d.side || 'auto', in: inSide })
@@ -1861,7 +2184,7 @@ async function onUp (e) {
     const ed = S.scene.edges[d.i]
     const src = d.which === 'src' ? target : ed.src
     const dst = d.which === 'dst' ? target : ed.dst
-    const side = nearSide(boxOf(target), [p.x, p.y], 14) || 'auto'
+    const side = nearPin(boxOf(target), [p.x, p.y], 14) || nearSide(boxOf(target), [p.x, p.y], 14) || 'auto'
     await op({ type: 'reconnect', index: d.i, src, dst })
     const now = S.scene.edges.filter(x => x.src === src && x.dst === dst).pop()
     if (now) {
@@ -1871,6 +2194,9 @@ async function onUp (e) {
       S.selEdges = new Set([now.i])
       render()
     }
+  } else if (d.kind === 'lvert') {
+    if (d.moved) await op({ type: 'line', id: d.id, points: d.pts })
+    else render()
   } else if (d.kind === 'bend') {
     if (d.moved) await op({ type: 'via', index: d.i, points: d.via })
     else render()
@@ -1887,6 +2213,7 @@ async function onUp (e) {
 
 function onDouble (e) {
   if (!S.scene || !S.scene.flowchart) return
+  if (S.tool === 'line') { finishPen(); return }
   // The first press captured the pointer for a drag, so the event may be
   // aimed at the canvas: look at what is under the pointer instead.
   const t = document.elementFromPoint(e.clientX, e.clientY) || e.target
@@ -1921,7 +2248,7 @@ function onDouble (e) {
 async function addNode (shape, x, y, group, edit) {
   const id = await op({ type: 'add', label: 'New', shape, x: snapV(x), y: snapV(y), group: group || undefined })
   if (!id) return
-  S.sel.clear(); S.selEdges.clear(); S.sel.add(id)
+  clearSel(); S.sel.add(id)
   render()
   const n = boxOf(id)
   if (edit !== false && n) editText(n.label, n, text => op({ type: 'label', id, label: text }))
@@ -1945,6 +2272,8 @@ function editText (value, box, done) {
   ta.style.top = (svgR.top - wr.top + wrap.scrollTop + box.y * S.zoom) + 'px'
   ta.style.width = Math.max(100, box.w * S.zoom) + 'px'
   ta.style.height = Math.max(28, box.h * S.zoom) + 'px'
+  const ta_ = (box.style || {})['text-align']
+  if (ta_ === 'left' || ta_ === 'right') ta.style.textAlign = ta_
   wrap.appendChild(ta)
   S.editing = { ta, done, value }
   ta.focus(); ta.select()
@@ -1986,9 +2315,9 @@ async function ungroupSel () {
 }
 
 async function deleteSel () {
-  if (!S.sel.size && !S.selEdges.size) return
-  const ids = [...S.sel]; const edges = [...S.selEdges]
-  S.sel.clear(); S.selEdges.clear()
+  if (!S.sel.size && !S.selEdges.size && !S.selLines.size) return
+  const ids = [...S.sel, ...S.selLines]; const edges = [...S.selEdges]
+  clearSel()
   await op({ type: 'delete', ids, edges })
 }
 
@@ -2002,13 +2331,18 @@ function nudge (dx, dy) {
 function onKey (e) {
   if (S.editing || e.target.tagName === 'TEXTAREA') return
   if (S.preview) { if (e.key === 'Escape') endPreview(); return }
+  if (S.tool === 'line' && (e.key === 'Escape' || e.key === 'Enter')) {
+    e.preventDefault()
+    if (e.key === 'Enter') finishPen(); else setTool(null)
+    return
+  }
   const mod = e.ctrlKey || e.metaKey
   const k = e.key
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel() } else if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo() } else if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); redo() } else if (mod && (k === 'g' || k === 'G')) { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel() } else if (mod && (k === 'a' || k === 'A')) {
     e.preventDefault()
     S.sel = new Set(S.scene.nodes.map(n => n.id))
     render()
-  } else if (k === 'Escape') { S.sel.clear(); S.selEdges.clear(); render() } else if (k.startsWith('Arrow') && S.sel.size) {
+  } else if (k === 'Escape') { clearSel(); render() } else if (k.startsWith('Arrow') && S.sel.size) {
     e.preventDefault()
     const step = e.shiftKey ? 1 : GRID
     nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)
@@ -2198,7 +2532,7 @@ window.__exportPngSize = async onlySel => { const o = standaloneSvg(onlySel); if
 window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
 window.__drawIcon = (g, ref) => iconInto(g, ref, 0, 0, 24)
 
-window.diagramState = () => ({ sel: [...S.sel], selEdges: [...S.selEdges], status: $('status').textContent, name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
+window.diagramState = () => ({ sel: [...S.sel], selEdges: [...S.selEdges], selLines: [...S.selLines], status: $('status').textContent, name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
 window.diagramIdle = () => !S.saving && S.source === S.saved && !S.drag && !S.conflict
 
 window.addEventListener('beforeunload', e => {

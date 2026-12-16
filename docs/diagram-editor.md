@@ -22,7 +22,9 @@ built), **planned**.
 | 1.6 | Text that does not parse as a flowchart is kept and edited as text; the picture says why. | done |
 | 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services with icons, junctions, links between sides, arrows). | done |
 | 1.8 | Node syntax of Mermaid 11: `id@{ shape: …, label: …, icon: …, img: … }`, read, written and edited; every Mermaid 11 shape name is drawn. | done |
-| 1.9 | Styling through Mermaid itself: fill, stroke, stroke width, dash, text colour, size and weight, as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
+| 1.9 | Styling through Mermaid itself: fill (or none), stroke (or none), stroke width, dash, opacity, rounded corners (`rx`), text colour, size, typeface, weight, italic and underline, and where the text sits in its box (`text-align`, `vertical-align`), as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
+| 1.10 | How a node is drawn beyond what Mermaid says: `%% @look ID turn:90 flip:h z:2 shadow:on` (quarter turns, flips, which box is drawn over which, a shadow). | done |
+| 1.11 | Lines joining no boxes (a waveform, a mark): `%% @line ID x,y x,y … stroke:#c00 stroke-width:2px stroke-dasharray:6,4`. Mermaid does not draw them. | done |
 
 ## 2. Drawing surface
 
@@ -41,10 +43,14 @@ built), **planned**.
 |---|---|---|
 | 3.1 | All Mermaid flowchart shapes: box, rounded, pill, decision, circle, double circle, database, hexagon, subroutine, input/output (both slants), trapezoids, flag. | done |
 | 3.2 | Shape palette: click to add in view, drag to place; double-click on empty canvas adds a box and edits its text. | done |
-| 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector). Drawn in this project; no third-party logos are shipped. Click to add, drag to place, Shift+click to change the selected boxes. | done |
+| 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector), digital logic (AND, OR, NOT, buffer, tri-state buffer, NAND, NOR, XOR, XNOR, D, JK and T flip-flops, SR and D latches, multiplexer, demultiplexer, clock, input and output pins, pull-up). Drawn in this project; no third-party logos are shipped. Click to add, drag to place, Shift+click to change the selected boxes. | done |
 | 3.4 | Icon packs: a team can register its own icon set (Iconify JSON) on the server; nodes use them as `icon: "pack:name"`, which Mermaid draws the same way once the pack is registered there (`diagram_serve --icons DIR`). Icons are drawn from plain shape elements only, so a pack cannot run script. | done |
 | 3.5 | Resize with a handle; Shift keeps the proportions; minimum size. | done |
 | 3.6 | Text: multi-line (`Shift+Enter`), edited in place (double-click, F2, or start typing on a selected box). | done |
+| 3.7 | Text placement in a box: left, centre or right, and top, middle or bottom, from the format bar; an icon's text moves across only. | done |
+| 3.8 | Format bar: fill colour or no fill (see-through, still picked by a click inside), line colour or no line, width, pattern, opacity, rounded corners, shadow, text colour, size, typeface, bold, italic, underline; Clear removes them all. | done |
+| 3.9 | Turn a quarter clockwise, flip across or down; the picture, a shape and its pins turn with it. Front and back. | done |
+| 3.10 | Line tool: click each point (on the grid, straight across or down; Shift for any angle), double-click or Enter to end, Esc to stop. A line is selected, moved, its points dragged, styled from the format bar and deleted like a box. | done |
 
 ## 4. Connectors
 
@@ -54,6 +60,7 @@ built), **planned**.
 | 4.2 | Arrow kinds: arrow, line, dotted, thick, circle end, cross end, both ways. | done |
 | 4.3 | Line style: elbow (orthogonal), straight, curved; per link or as the default. | done |
 | 4.4 | Glue to a side: a link dropped on a connection dot stays on that side (`@port`); dropped on the box, it picks the side. | done |
+| 4.10 | Pins: an icon pack may list where its links attach (`pins: [[x, y, side], …]`); the logic and electrical symbols have them. A link dragged from a pin to a pin is glued to both (`@port SRC DST p2 p0`) and drawn from them, turned and flipped with the symbol. | done |
 | 4.5 | Elbow routing that goes around boxes instead of through them; parallel links are spread apart. | done |
 | 4.6 | Waypoints: drag the dot on a part of a selected link to add a bend, drag a bend to move it, double-click a bend to remove it. | done |
 | 4.7 | Reconnect: drag either end of a selected link to another box (and side). | done |

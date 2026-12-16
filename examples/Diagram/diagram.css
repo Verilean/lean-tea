@@ -59,7 +59,7 @@ body {
 .canvas-wrap { flex: 1; overflow: auto; position: relative; outline: none; background: var(--bg); }
 .canvas { display: block; user-select: none; -webkit-user-select: none; touch-action: none; }
 .canvas .node { cursor: move; }
-.canvas .node .body { fill: var(--node-fill); stroke: var(--node-stroke); stroke-width: 1.5; }
+.canvas .node .body { fill: var(--node-fill); stroke: var(--node-stroke); stroke-width: 1.5; pointer-events: all; }
 .canvas .node text, .canvas .group text, .canvas .elabel text { pointer-events: none; }
 .canvas .node text { font-size: 13px; fill: var(--text); }
 .canvas .node.sel .outline { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
@@ -117,6 +117,8 @@ body {
 .canvas .handle.glue { fill: #34a853; stroke: #34a853; }
 .canvas .guide { stroke: #e8336b; stroke-width: 1; stroke-dasharray: 4 3; }
 .format { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.format button.ico { padding: 0 5px; }
+.format button.ico svg { display: block; }
 .format input[type=color] { width: 22px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: none; }
 
 /* Library of shapes and icons */
@@ -187,4 +189,11 @@ body {
 .canvas .fold-toggle path { stroke: var(--group-stroke); stroke-width: 1.6; pointer-events: none; }
 .canvas .fold-count { font-size: 11px; fill: var(--muted); pointer-events: none; }
 .canvas .elabel { cursor: grab; }
+.canvas .fline path.line { fill: none; stroke: var(--node-stroke); stroke-width: 1.5; stroke-linejoin: round; }
+.canvas .fline path.hit { fill: none; stroke: transparent; stroke-width: 12; cursor: move; }
+.canvas .fline.sel path.line { filter: drop-shadow(0 0 2px var(--accent)); }
+.canvas .lvert { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: move; }
+.canvas .handle.pin { fill: #fff; stroke: #e8336b; }
+.canvas-wrap.drawing, .canvas-wrap.drawing .canvas * { cursor: crosshair !important; }
+.toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
 .bar.proposal { background: var(--accent-soft); border-bottom-color: var(--accent); }

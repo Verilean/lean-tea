@@ -35,10 +35,12 @@ private def editHelp : String :=
   "label {id, label} (a box's text or a group's title); shape {id, shape}; " ++
   "edge {index, kind, label?}; route {edges?:[index], style: elbow|straight|curved}; " ++
   "via {index, points:[{x,y}]} (bends a link passes through; [] removes them); " ++
-  "ports {index, out?, in?} (sides T|R|B|L|auto a link leaves and enters by); " ++
+  "ports {index, out?, in?} (sides T|R|B|L|auto a link leaves and enters by, or an icon's pin p0, p1, … as its pack lists them); " ++
   "reconnect {index, src, dst}; " ++
   "fold {id, folded} (show a group as one box, or open it); icon {id, icon, form?}; " ++
-  "style {ids?, edges?, props:{fill, stroke, stroke-width, stroke-dasharray, color, font-size, font-weight, font-style}} (Mermaid style/linkStyle lines; \"\" removes a property); " ++
+  "style {ids?, edges?, props:{fill, stroke, stroke-width, stroke-dasharray, opacity, rx: 0px|4px|8px|16px (rounded corners), color, font-size, font-family, font-weight, font-style, text-decoration, text-align: left|center|right, vertical-align: top|middle|bottom}} (Mermaid style/linkStyle lines; fill \"transparent\" or stroke \"none\" for none; \"\" removes a property); " ++
+  "look {ids, props:{turn: 0|90|180|270, flip: h|v, z: whole number (higher is drawn over lower), shadow: on}} (%% @look lines; \"\" removes a property); " ++
+  "line {id?, points?:[{x,y}], props?:{stroke, stroke-width, stroke-dasharray (e.g. 6,4), opacity}} (a line on its own, joining no nodes, e.g. a waveform; no id makes one and answers its id; delete removes it by id); " ++
   "delete {ids?:[...], edges?:[index]}; group {ids, title} (answers the new group id); " ++
   "ungroup {id}; moveTo {ids, group?} (no group: out of every group). " ++
   "An op may name what an earlier op of the same list made as \"$k\" (k: that op's number), e.g. add then connect {src:\"A\", dst:\"$0\"}. " ++

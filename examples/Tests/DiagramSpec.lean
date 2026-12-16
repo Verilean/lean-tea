@@ -184,6 +184,58 @@ def editing : LSpec := group "Edits write only what they must" [
   it "style: a node without one gets a line after the statements"
     (ok (apply sample (.setStyle #["A"] #[] #[("fill", "#fde")])) ==
       with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  style A fill:#fde\n"),
+  it "style: text placement, no fill, opacity and type are Mermaid style properties"
+    (ok (apply sample (.setStyle #["A"] #[] #[("text-align", "left"), ("vertical-align", "bottom"),
+        ("fill", "transparent"), ("opacity", "0.5"), ("font-family", "serif"), ("text-decoration", "underline")])) ==
+      with_ "  classDef hot fill:#f00\n" ("  classDef hot fill:#f00\n  style A text-align:left,vertical-align:bottom," ++
+        "fill:transparent,opacity:0.5,font-family:serif,text-decoration:underline\n")),
+  it "style edits: text placement takes only its own values; unknown properties are refused"
+    (let mk (k v : String) := opOfJson (Lean.Json.mkObj [("type", "style"), ("ids", Lean.Json.arr #["A"]),
+        ("props", Lean.Json.mkObj [(k, Lean.Json.str v)])])
+     let isOk (r : Except String Op) := match r with | .ok _ => true | .error _ => false
+     isOk (mk "text-align" "right") && isOk (mk "vertical-align" "top") && isOk (mk "text-align" "") &&
+       !isOk (mk "text-align" "justify") && !isOk (mk "vertical-align" "baseline") && !isOk (mk "rotate" "90deg") &&
+       isOk (mk "rx" "8px") && !isOk (mk "rx" "9px")),
+  it "look: turn, flip, z and shadow in one %% @look line, kept in name order; an empty value removes one"
+    (let t1 := ok (apply sample (.setLook #["A", "B"] #[("turn", "90"), ("flip", "h"), ("shadow", "on")]))
+     let t2 := ok (apply t1 (.setLook #["A"] #[("turn", ""), ("shadow", ""), ("flip", "")]))
+     let t3 := ok (apply t1 (.setLook #["B"] #[("z", "-2")]))
+     t1 == sample ++ "%% @look A flip:h shadow:on turn:90\n%% @look B flip:h shadow:on turn:90\n" &&
+       t2 == sample ++ "%% @look B flip:h shadow:on turn:90\n" &&
+       t3 == sample ++ "%% @look A flip:h shadow:on turn:90\n%% @look B flip:h shadow:on turn:90 z:-2\n" &&
+       (((parse t3).graph.node? "B").map (·.look)) == some #[("flip", "h"), ("shadow", "on"), ("turn", "90"), ("z", "-2")]),
+  it "look: deleting a node takes its look line"
+    (let t1 := ok (apply sample (.setLook #["E"] #[("turn", "180")]))
+     ((ok (apply t1 (.delete #["E"] #[]))).splitOn "@look").length == 1),
+  it "look edits: each property takes only its own values"
+    (let mk (k v : String) := opOfJson (Lean.Json.mkObj [("type", "look"), ("ids", Lean.Json.arr #["A"]),
+        ("props", Lean.Json.mkObj [(k, Lean.Json.str v)])])
+     let isOk (r : Except String Op) := match r with | .ok _ => true | .error _ => false
+     isOk (mk "turn" "270") && isOk (mk "z" "-12") && isOk (mk "flip" "v") && isOk (mk "turn" "") &&
+       !isOk (mk "turn" "45") && !isOk (mk "z" "1.5") && !isOk (mk "flip" "x") && !isOk (mk "color" "red")),
+  it "a link glued to pins of icons: %% @port with p0, p1, …"
+    (let t := ok (apply sample (.setPorts 0 "p2" "p0"))
+     t == sample ++ "%% @port A B p2 p0\n" && ((parse t).graph.edges[0]!.ports == ("p2", "p0")) &&
+       (match apply sample (.setPorts 0 "p" "x1") with | .ok _ => false | .error _ => true)),
+  it "a line on its own: made with a new id, moved, styled, and deleted by its id"
+    (let r := apply sample (.addLine #[(0, 40), (20, 40), (20, 0), (60, 0)] #[("stroke", "#c00")])
+     let t1 := ok r
+     let t2 := ok (apply t1 (.setLine "line1" (some #[(10, 50), (30, 50)]) #[("stroke-dasharray", "6,4"), ("stroke", "")]))
+     let g2 := (parse t2).graph
+     newId r == some "line1" &&
+       t1 == sample ++ "%% @line line1 0,40 20,40 20,0 60,0 stroke:#c00\n" &&
+       t2 == sample ++ "%% @line line1 10,50 30,50 stroke-dasharray:6,4\n" &&
+       (g2.lines.map (·.pts)) == #[#[(10, 50), (30, 50)]] && g2.nodes.size == g.nodes.size &&
+       ok (apply t2 (.delete #["line1"] #[])) == sample),
+  it "line edits: one point is not a line; values are plain"
+    (let mk (props : List (String × Lean.Json)) := opOfJson (Lean.Json.mkObj ([("type", Lean.Json.str "line")] ++ props))
+     let isOk (r : Except String Op) := match r with | .ok _ => true | .error _ => false
+     let pt (x y : Int) := Lean.Json.mkObj [("x", Lean.toJson x), ("y", Lean.toJson y)]
+     let pts := Lean.Json.arr #[pt 0 0, pt 5 0]
+     isOk (mk [("points", pts), ("props", Lean.Json.mkObj [("stroke", "#123456")])]) &&
+       !isOk (mk [("points", pts), ("props", Lean.Json.mkObj [("stroke", "red;x")])]) &&
+       !isOk (mk [("points", pts), ("props", Lean.Json.mkObj [("fill", "red")])]) &&
+       (match apply sample (.addLine #[(0, 0)] #[]) with | .ok _ => false | .error _ => true)),
   it "style of a link: one linkStyle line per link"
     (ok (apply sample (.setStyle #[] #[2] #[("stroke", "red"), ("stroke-width", "3px")])) ==
       with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  linkStyle 2 stroke:red,stroke-width:3px\n"),
@@ -456,6 +508,45 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- Revisions after the store is opened again (a restart) never match
+    ones from before, even when the history holds one ahead of the
+    clock (the clock went back). -/
+def restart : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-rev-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let r1 := match ← st.save "d" "flowchart TB\n  A\n" 0 "test" with | .saved r => r | _ => 0
+  let r2 := match ← st.save "d" "flowchart TB\n  B\n" r1 "test" with | .saved r => r | _ => 0
+  let st2 ← Store.open (some dir)
+  let read2 := ((← st2.get? "d").map (·.rev)).getD 0
+  let r3 := match ← st2.save "d" "flowchart TB\n  C\n" read2 "test" with | .saved r => r | _ => 0
+  /- A revision far ahead in the history, as if the clock went back. -/
+  let ahead : Nat := r3 + 1000000000
+  let hf := dir / ".history" / "d.jsonl"
+  IO.FS.writeFile hf ((← IO.FS.readFile hf) ++
+    (Lean.Json.mkObj [("rev", Lean.toJson ahead), ("by", "test"), ("at", Lean.toJson (0 : Nat)), ("source", "flowchart TB\n  D\n")]).compress ++ "\n")
+  let st3 ← Store.open (some dir)
+  let read3 := ((← st3.get? "d").map (·.rev)).getD 0
+  let r4 := match ← st3.save "d" "flowchart TB\n  E\n" read3 "test" with | .saved r => r | _ => 0
+  let stale := match ← st3.save "d" "flowchart TB\n  F\n" r2 "test" with | .conflict _ => true | _ => false
+  /- A diagram removed with the highest revision, then the clock back:
+     made again after a restart, it starts past that revision. -/
+  let read4 := ((← st3.get? "d").map (·.rev)).getD 0
+  let rd := match ← st3.save "d" "flowchart TB\n  G\n" read4 "test" with | .saved r => r | _ => 0
+  let gone := match ← st3.remove "d" rd with | .saved _ => true | _ => false
+  let st4 ← Store.open (some dir)
+  let again := match ← st4.save "d" "flowchart TB\n  H\n" 0 "test" with | .saved r => r | _ => 0
+  let staleAfter := match ← st4.save "d" "flowchart TB\n  I\n" rd "test" with | .conflict _ => true | _ => false
+  IO.FS.removeDirAll dir
+  return group "Revisions across a restart" [
+    it "saves are numbered upward" (0 < r1 && r1 < r2),
+    it "opened again, the diagram and the next save are past every earlier revision"
+      (r2 < read2 && read2 < r3),
+    it "past one the history holds ahead of the clock too" (ahead < read3 && read3 < r4),
+    it "a save from before the restart is refused" stale,
+    it "a diagram removed with the highest revision and made again after a restart starts past it; a save from before is refused"
+      (gone && rd > ahead && again > rd && staleAfter) s!"{rd} {again}"
+  ]
+
 /-- A wait for a change wakes when the diagram is saved, not on a timer;
     a save of another diagram does not end it; nothing saved, it ends at
     its time. -/
@@ -571,9 +662,10 @@ end DiagramSpec
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let rv ← DiagramSpec.restart
   let wt ← DiagramSpec.waiting
   let pr ← DiagramSpec.proposing
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, wt, pr, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, t])
   if code != 0 then IO.Process.exit code.toUInt8
