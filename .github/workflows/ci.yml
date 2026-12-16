@@ -83,6 +83,7 @@ jobs:
         run: |
           node --check LeanTea/assets/runtime.js
           node --check examples/Sheet/sheet.js
+          node --check examples/Diagram/diagram.js
           node --check tools/browser-bridge/bridge.js
 
       - name: Cache Lake build artifacts
@@ -111,7 +112,7 @@ jobs:
           LEANTEA_TLS: "1"
         # -R: the TLS link args are read when the lakefile is configured,
         # and a restored cache may hold a configuration without them
-        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio sheet_serve sheet_browser_spec
+        run: lake build -R persist_spec security_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio sheet_serve sheet_browser_spec diagram_spec diagram_serve diagram_browser_spec
 
       # ──────────────────────────────────────────────────────────────
       # Self-contained smoke binaries. Each one is an LSpec-shaped
@@ -126,6 +127,9 @@ jobs:
 
       - name: Pure subsystems (Template + Crypto + JWT + SAML + Auth.Security, ~36 LSpec assertions)
         run: ./.lake/build/bin/pure_spec
+
+      - name: Diagram flowcharts (read, write back, edits, layout)
+        run: ./.lake/build/bin/diagram_spec
 
       - name: Sheet keeps its cells across a restart, and a step without its model saves nothing (sheet_serve --data)
         timeout-minutes: 2
@@ -170,6 +174,25 @@ jobs:
           status=0
           ./.lake/build/bin/sheet_browser_spec || status=$?
           kill "$srv" "$chrome" || true
+          exit "$status"
+
+      - name: Diagram editor in a browser (diagram_browser_spec over CDP)
+        timeout-minutes: 4
+        run: |
+          d="$(mktemp -d)"
+          ./.lake/build/bin/diagram_serve --port 8017 --host 127.0.0.1 --data "$d" & srv=$!
+          prof="$(mktemp -d)"
+          google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9223 \
+            --user-data-dir="$prof" --window-size=1400,900 about:blank > /dev/null 2>&1 & chrome=$!
+          for _ in $(seq 1 100); do
+            curl -fsS http://127.0.0.1:9223/json/version > /dev/null 2>&1 &&
+              curl -fsS http://127.0.0.1:8017/api/list > /dev/null 2>&1 && break
+            sleep 0.2
+          done
+          status=0
+          CHROME_CDP_URL=http://127.0.0.1:9223 ./.lake/build/bin/diagram_browser_spec || status=$?
+          kill "$srv" "$chrome" || true
+          test -f "$d/spec.mmd" || { echo "the diagram was not saved to --data"; status=1; }
           exit "$status"
 
       - name: Auth integration (OAuth2 round-trip, OAuth2.gate, auth_proxy, per-user streaming proxy over Unix sockets, TLS timeout, SAML fixtures, ~168 LSpec assertions)

@@ -1,0 +1,320 @@
+import LeanTea
+import LeanTea.Diagram.Layout
+import LeanTea.Diagram.Mcp
+
+/-! # diagram_spec — flowchart text, edits on the picture, layout
+
+Reading Mermaid flowcharts and writing them back unchanged; the picture
+they describe (nodes, links, groups, with Mermaid's rule for which group
+a node is in); each edit and the exact text it leaves; and the places
+found for boxes nobody placed. -/
+
+open LeanTea.Diagram LeanTea.LSpec
+
+namespace DiagramSpec
+
+def sample : String :=
+  "flowchart LR\n" ++
+  "  %% a comment\n" ++
+  "  A[Start] --> B{Is it?}\n" ++
+  "  B -- Yes --> C(OK)\n" ++
+  "  B -->|No| D[(DB)] & E\n" ++
+  "  subgraph g1 [My group]\n" ++
+  "    C\n" ++
+  "    subgraph g2\n" ++
+  "      E\n" ++
+  "    end\n" ++
+  "  end\n" ++
+  "  A -.-> E; E ==> A\n" ++
+  "  style B fill:#f9f\n" ++
+  "  classDef hot fill:#f00\n" ++
+  "%% @pos A 20 40\n"
+
+def g := (parse sample).graph
+
+def ok (r : Except String (String × Option String)) : String :=
+  match r with | .ok (s, _) => s | .error e => "ERROR " ++ e
+
+def newId (r : Except String (String × Option String)) : Option String :=
+  match r with | .ok (_, i) => i | .error _ => none
+
+def parents (src : String) : List (String × Option String) :=
+  ((parse src).graph.nodes.map fun n => (n.id, n.parent)).toList
+
+def nodeOf (src id : String) : Option Node := (parse src).graph.node? id
+
+/-- `sample` with `old` (one whole line, or several) replaced by `new`. -/
+def with_ (old new : String) : String := sample.replace old new
+
+def reading : LSpec := group "Reading" [
+  it "text is written back exactly as it was read" ((parse sample).render == sample),
+  it "CRLF line ends and a missing final newline read the same"
+    ((parse "flowchart TD\r\n  A --> B").graph.edges.size == 1),
+  it "the direction, with TD as TB" (g.dir == "LR" && (parse "graph TD\nA-->B").graph.dir == "TB"),
+  it "nodes in the order they first appear, with text and shape"
+    ((g.nodes.map fun n => (n.id, n.label, n.shape.name)).toList ==
+      [("A", "Start", "rect"), ("B", "Is it?", "decision"), ("C", "OK", "round"),
+       ("D", "DB", "cylinder"), ("E", "E", "rect")]),
+  it "every shape's brackets read back as that shape"
+    (Shape.all.all fun sh =>
+      let (o, c) := sh.delims
+      ((parse s!"flowchart TB\n  X{o}hi{c}").graph.node? "X").map (·.shape) == some sh),
+  it "quoted text with brackets, and #quot;"
+    ((nodeOf "flowchart TB\n  X[\"a [b] #quot;c#quot;\"]" "X").map (·.label) == some "a [b] \"c\""),
+  it "links: kinds, |text| and -- text --> forms, & fans out"
+    ((g.edges.map fun e => (e.src, e.dst, e.kind, e.label)).toList ==
+      [("A", "B", "-->", none), ("B", "C", "-->", some "Yes"), ("B", "D", "-->", some "No"),
+       ("B", "E", "-->", some "No"), ("A", "E", "-.->", none), ("E", "A", "==>", none)]),
+  it "dotted and thick text forms"
+    (((parse "flowchart TB\n  A -. maybe .-> B\n  C == big ==> D").graph.edges.map
+      fun e => (e.kind, e.label)).toList == [("-.->", some "maybe"), ("==>", some "big")]),
+  it "a dash inside an id, and a class suffix"
+    (((parse "flowchart TB\n  a-b:::hot --> c").graph.nodes.map fun n => (n.id, n.cls)).toList ==
+      [("a-b", some "hot"), ("c", none)]),
+  it "groups, nested, with titles" ((g.groups.map fun x => (x.id, x.title, x.parent)).toList ==
+      [("g1", "My group", none), ("g2", "g2", some "g1")]),
+  it "a node is in the inner group, not the outer one" (parents sample ==
+      [("A", none), ("B", none), ("C", some "g1"), ("D", none), ("E", some "g2")]),
+  it "named in two sibling groups, a node stays in the first to end"
+    (parents "flowchart TB\n  subgraph a\n    X\n  end\n  subgraph b\n    X\n  end\n" == [("X", some "a")]),
+  it "a group named in another group is nested in it"
+    (((parse "flowchart TB\n  subgraph a\n    X\n  end\n  subgraph b\n    a\n  end\n").graph.group? "a").bind (·.parent) == some "b"),
+  it "positions come from %% @pos" ((g.node? "A").bind (·.pos) == some (20, 40)),
+  it "other diagrams are kept as text and have no picture"
+    (!(parse "sequenceDiagram\n  A->>B: hi\n").isFlowchart &&
+      (parse "sequenceDiagram\n  A->>B: hi\n").render == "sequenceDiagram\n  A->>B: hi\n")
+]
+
+def editing : LSpec := group "Edits write only what they must" [
+  it "move: one @pos line per box, the rest untouched"
+    (ok (apply sample (.move #[("A", 40, 60), ("B", 200, 60)])) ==
+      with_ "%% @pos A 20 40\n" "%% @pos A 40 60\n%% @pos B 200 60\n"),
+  it "resize keeps the place and writes the size"
+    (ok (apply sample (.resize "A" 20 40 160 60)) == with_ "%% @pos A 20 40\n" "%% @pos A 20 40 160 60\n"),
+  it "add: a line in the group, at its indentation, and its place"
+    (ok (apply sample (.addNode "New box" .rect 100 100 (some "g2"))) ==
+      (with_ "    subgraph g2\n" "    subgraph g2\n      n1[New box]\n") ++ "%% @pos n1 100 100\n" &&
+     newId (apply sample (.addNode "x" .rect 0 0 none)) == some "n1"),
+  it "connect: one line after the last statement"
+    (ok (apply sample (.connect "C" "D" "-->" (some "go"))) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  C -->|go| D\n"),
+  it "rename: the text inside the brackets, quoted when it needs quotes"
+    (ok (apply sample (.setLabel "B" "Really [sure]?")) ==
+      with_ "B{Is it?}" "B{\"Really [sure]?\"}"),
+  it "rename a node that had no text gives its first mention one"
+    (ok (apply "flowchart TB\n  A --> B\n  B --> C\n" (.setLabel "B" "Bee")) ==
+      "flowchart TB\n  A --> B[Bee]\n  B --> C\n"),
+  it "rename a group: its title" (ok (apply sample (.setLabel "g1" "Renamed")) ==
+      with_ "subgraph g1 [My group]" "subgraph g1 [Renamed]"),
+  it "shape change keeps the text" (ok (apply sample (.setShape "B" .hexagon)) ==
+      with_ "B{Is it?}" "B{{Is it?}}"),
+  it "arrow change on a one-to-one link rewrites that statement"
+    (ok (apply sample (.setEdge 0 "-.->" (some "maybe"))) ==
+      with_ "  A[Start] --> B{Is it?}\n" "  A[Start] -.->|maybe| B{Is it?}\n"),
+  it "delete a node: its links, its style and its place go; nodes it linked stay"
+    (ok (apply sample (.delete #["B"] #[])) ==
+      "flowchart LR\n  %% a comment\n  A[Start]\n  C(OK)\n  D[(DB)]\n  subgraph g1 [My group]\n    C\n" ++
+      "    subgraph g2\n      E\n    end\n  end\n  A -.-> E; E ==> A\n  classDef hot fill:#f00\n%% @pos A 20 40\n"),
+  it "delete one link of an & fan-out"
+    (ok (apply sample (.delete #[] #[3])) == with_ "  B -->|No| D[(DB)] & E\n" "  B -->|No| D[(DB)]\n"),
+  it "delete a group with what is in it"
+    ((parse (ok (apply sample (.delete #["g1"] #[])))).graph.nodes.map (·.id) == #["A", "B", "D"] &&
+     (parse (ok (apply sample (.delete #["g1"] #[])))).graph.groups.isEmpty),
+  it "group: a new block at the top takes the nodes"
+    (parents (ok (apply sample (.group #["A", "D"] "Pair"))) ==
+      [("A", some "g3"), ("D", some "g3"), ("B", none), ("C", some "g1"), ("E", some "g2")] &&
+     newId (apply sample (.group #["A", "D"] "Pair")) == some "g3"),
+  it "group nodes of one group: the new group is inside it"
+    (((parse (ok (apply sample (.group #["C"] "Inner")))).graph.group? "g3").bind (·.parent) == some "g1"),
+  it "ungroup: the block's lines stay, one step less indented"
+    (ok (apply sample (.ungroup "g2")) == with_ "    subgraph g2\n      E\n    end\n" "    E\n"),
+  it "move into a group from an inner one"
+    (parents (ok (apply sample (.moveToGroup #["E"] (some "g1")))) ==
+      [("A", none), ("B", none), ("C", some "g1"), ("D", none), ("E", some "g1")]),
+  it "move out of every group"
+    (parents (ok (apply sample (.moveToGroup #["C"] none))) ==
+      [("A", none), ("B", none), ("C", none), ("D", none), ("E", some "g2")]),
+  it "a link inside a group that names the node moves out; the other end stays"
+    (parents (ok (apply "flowchart TB\n  subgraph a\n    X --> Y\n  end\n" (.moveToGroup #["X"] none))) ==
+      [("Y", some "a"), ("X", none)]),
+  it "unknown ids and arrows are refused"
+    ((ok (apply sample (.connect "A" "Z" "-->" none))).startsWith "ERROR" &&
+     (ok (apply sample (.connect "A" "B" "~~>" none))).startsWith "ERROR" &&
+     (ok (apply sample (.moveToGroup #["g1"] (some "g2")))).startsWith "ERROR"),
+  it "waypoints and sides are comments, read back on the link"
+    (let t := ok (apply (ok (apply sample (.setVia 0 #[(100, 200), (160, -20)]))) (.setPorts 0 "B" "T"))
+     t == sample ++ "%% @via A B 100,200 160,-20\n%% @port A B B T\n" &&
+     ((parse t).graph.edges[0]?.map fun e => (e.via, e.ports)) == some (#[(100, 200), (160, -20)], ("B", "T"))),
+  it "no waypoints and auto sides remove the comments"
+    (ok (apply (ok (apply (sample ++ "%% @via A B 1,2\n%% @port A B L R\n") (.setVia 0 #[]))) (.setPorts 0 "auto" "auto")) == sample),
+  it "reconnect a one-to-one link: the ids change, the text of the old end stays"
+    (ok (apply sample (.reconnect 0 "A" "D")) ==
+      with_ "  A[Start] --> B{Is it?}\n" "  B{Is it?}\n  A[Start] --> D\n"),
+  it "reconnect one link of a fan-out: it is written on its own line, its route moves with it"
+    (let t := ok (apply (sample ++ "%% @route B E straight\n") (.reconnect 3 "B" "C"))
+     ((parse t).graph.edges.map fun e => (e.src, e.dst)).toList.contains ("B", "C") &&
+     !((parse t).graph.edges.map fun e => (e.src, e.dst)).toList.contains ("B", "E") &&
+     (t.splitOn "%% @route B C straight").length == 2),
+  it "deleting a node removes the comments of its links"
+    (((ok (apply (sample ++ "%% @via A B 1,2\n%% @port A B L R\n") (.delete #["B"] #[]))).splitOn "%% @").length == 2),
+  it "several ops as one change, naming what an earlier one made as $k"
+    (match applyOps sample #[
+        Lean.Json.mkObj [("type", "add"), ("label", "X"), ("x", 0), ("y", 0)],
+        Lean.Json.mkObj [("type", "add"), ("label", "Y"), ("x", 0), ("y", 100)],
+        Lean.Json.mkObj [("type", "connect"), ("src", "$0"), ("dst", "$1")]] with
+     | .ok (t, made) => made == #[(0, "n1"), (1, "n2")] && (t.splitOn "  n1 --> n2\n").length == 2
+     | .error _ => false),
+  it "a failing op in a list names its number"
+    (match applyOps sample #[Lean.Json.mkObj [("type", "label"), ("id", "nope"), ("label", "x")]] with
+     | .error e => e.startsWith "op 0:"
+     | .ok _ => false),
+  it "laying out only some boxes keeps where they start and moves nothing else"
+    (match layoutSome sample #["A", "B"] with
+     | .ok t =>
+       let g2 := (parse t).graph
+       let corner (bs : Array Box) := (min bs[0]!.x bs[1]!.x, min bs[0]!.y bs[1]!.y)
+       (g2.node? "C").bind (·.pos) == none &&
+         corner (g2.boxes.extract 0 2) == corner (g.boxes.extract 0 2) &&
+         ((g2.boxes)[0]!.x < (g2.boxes)[1]!.x)
+     | .error _ => false),
+  it "style: the existing style line is merged, an empty value removes a property"
+    (ok (apply sample (.setStyle #["B"] #[] #[("stroke", "#333"), ("fill", "")])) ==
+      with_ "  style B fill:#f9f\n" "  style B stroke:#333\n"),
+  it "style: a node without one gets a line after the statements"
+    (ok (apply sample (.setStyle #["A"] #[] #[("fill", "#fde")])) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  style A fill:#fde\n"),
+  it "style of a link: one linkStyle line per link"
+    (ok (apply sample (.setStyle #[] #[2] #[("stroke", "red"), ("stroke-width", "3px")])) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  linkStyle 2 stroke:red,stroke-width:3px\n"),
+  it "styles are read through classDef, class, ::: and style"
+    (let t := "flowchart TB\n  A:::hot --> B\n  C\n  classDef hot fill:#f00,color:#fff\n  class C hot\n  style A color:#000\n"
+     let (ns, _) := styles (parse t) (parse t).graph
+     ns.get? "A" == some #[("fill", "#f00"), ("color", "#000")] && ns.get? "C" == some #[("fill", "#f00"), ("color", "#fff")] &&
+       (ns.get? "B").isNone),
+  it "linkStyle numbers follow their links when an earlier link is deleted"
+    (let t := "flowchart TB\n  A --> B\n  B --> C\n  C --> D\n  linkStyle 2 stroke:red\n  linkStyle 0 stroke:blue\n"
+     ok (apply t (.delete #[] #[1])) ==
+       "flowchart TB\n  A --> B\n  C --> D\n  linkStyle 1 stroke:red\n  linkStyle 0 stroke:blue\n"),
+  it "a linkStyle of a deleted link goes"
+    (let t := "flowchart TB\n  A --> B\n  B --> C\n  linkStyle 1 stroke:red\n"
+     ok (apply t (.delete #[] #[1])) == "flowchart TB\n  A --> B\n  C\n"),
+  it "a link keeps its linkStyle when its kind changes"
+    (let t := "flowchart LR\n  A --> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"
+     ok (apply t (.setEdge 0 "==>" none)) == "flowchart LR\n  A ==> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"),
+  it "a link keeps its linkStyle when its kind changes and a twin follows it"
+    (let t := "flowchart LR\n  A --> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"
+     ok (apply t (.setEdge 0 "-.->" none)) == "flowchart LR\n  A -.-> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"),
+  it "other diagrams are not edited on the picture"
+    ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
+]
+
+def onGrid (b : Box) : Bool := b.x % 20 == 0 && b.y % 20 == 0
+
+def noOverlap (bs : Array Box) : Bool :=
+  (List.range bs.size).all fun i => (List.range bs.size).all fun j =>
+    i == j || !(bs[i]!.overlaps bs[j]! 0)
+
+def chain10 : String :=
+  "flowchart TB\n" ++ String.join ((List.range 9).map fun i => s!"  n{i} --> n{i + 1}\n") ++
+  "  n0 --> n5\n  n3 --> n1\n"
+
+def layout : LSpec :=
+  let bs := g.boxes
+  let auto := (parse chain10).graph
+  let ab := auto.boxes
+  let mixed := (parse "flowchart TB\n  A --> B\n  A --> C\n  A --> D\n%% @pos A 100 100\n").graph
+  let mb := mixed.boxes
+  let gb := g.groupBoxes bs
+  let inside (outer inner : Box) := outer.x ≤ inner.x && outer.y ≤ inner.y &&
+    inner.right ≤ outer.right && inner.bottom ≤ outer.bottom
+  group "Layout" [
+    it "boxes on the grid, none overlapping" (bs.all onGrid && noOverlap bs),
+    it "a placed box stays where it was put" (bs[0]! == { x := 20, y := 40, w := 100, h := 40 }),
+    it "ten boxes with a cycle: ranks along the direction, no overlap"
+      (ab.all onGrid && noOverlap ab && (List.range 9).all fun i => ab[i]!.y < ab[i + 1]!.y),
+    it "boxes linked from a placed box go after it, side by side"
+      (mb.all onGrid && noOverlap mb && (mb.extract 1 4).all (·.y > 100)),
+    it "a group's box holds its nodes and its inner groups"
+      (match gb.find? (·.1 == "g1"), gb.find? (·.1 == "g2") with
+       | some (_, b1), some (_, b2) => inside b1 b2 && inside b2 bs[4]! && inside b1 bs[2]!
+       | _, _ => false),
+    it "a decision box is larger than its text alone"
+      (defaultSize { id := "x", label := "Is it?", shape := .rhombus } == (140, 80)),
+    it "layoutAll writes every place and reads back the same boxes"
+      (match layoutAll sample with
+       | .ok s => (parse s).graph.boxes == bs && (parse s).graph.nodes.all (·.pos.isSome)
+       | .error _ => false),
+    it "the scene lists nodes, groups and links"
+      (((scene sample).getObjValD "nodes").getArr?.toOption.map (·.size) == some 5 &&
+       ((scene sample).getObjValD "groups").getArr?.toOption.map (·.size) == some 2 &&
+       ((scene sample).getObjValD "edges").getArr?.toOption.map (·.size) == some 6)
+  ]
+
+/-- The text of an MCP answer, and whether it is an error. -/
+def mcpText (j : Lean.Json) : String × Bool :=
+  let t := match (j.getObjValD "content").getArrVal? 0 with
+    | .ok c => match c.getObjVal? "text" with | .ok (.str s) => s | _ => ""
+    | .error _ => ""
+  (t, match j.getObjVal? "isError" with | .ok (.bool b) => b | _ => false)
+
+def mcp : IO LSpec := do
+  let st ← Store.open none
+  let call (tool : String) (args : List (String × Lean.Json)) :=
+    McpTools.callTool st tool (Lean.Json.mkObj args)
+  let (_, e0) := mcpText (← call "diagram_set" [("name", "m"), ("source", "flowchart TB\n  A --> B\n"), ("baseRev", 0)])
+  let rev : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "C"), ("x", 200), ("y", 40)],
+    Lean.Json.mkObj [("type", "connect"), ("src", "B"), ("dst", "n1")]]
+  let (t1, e1) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev : Lean.Json)), ("ops", ops)])
+  let after := ((← st.get? "m").map (·.source)).getD ""
+  let (t2, e2) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev : Lean.Json)), ("ops", ops)])
+  let rev2 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  let bad := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "D")],
+    Lean.Json.mkObj [("type", "connect"), ("src", "A"), ("dst", "nope")]]
+  let (t3, e3) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev2 : Lean.Json)), ("ops", bad)])
+  let (t4, _) := mcpText (← call "diagram_get" [("name", "m")])
+  let by_ := ((← st.get? "m").map (·.by_)).getD ""
+  let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  return group "MCP" [
+    it "diagram_set makes a diagram from revision 0" (!e0),
+    it "diagram_edit makes the ops in order and names what it made"
+      (!e1 && contains' t1 "\"id\": \"n1\"" && contains' after "  B --> n1\n" && contains' after "n1[C]") t1,
+    it "an edit from an old revision is refused" (e2 && contains' t2 "not") t2,
+    it "an op that fails saves nothing" (e3 && contains' t3 "op 1" && rev3 == rev2) t3,
+    it "diagram_get gives the text and the picture" (contains' t4 "\"picture\"" && contains' t4 "\"rev\""),
+    it "changes are recorded as made by mcp" (by_ == "mcp")
+  ]
+where
+  contains' (s part : String) : Bool := (s.splitOn part).length > 1
+
+/-- A remove the disk refuses (a directory that cannot be written)
+    leaves the diagram in the store and in the file; one it allows takes
+    it from both. Either way the store read again agrees with the one
+    that removed. -/
+def disk : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let _ ← st.save "d" "flowchart TB\n  A --> B\n" 0 "test"
+  let rev : Nat := ((← st.get? "d").map (·.rev)).getD 0
+  IO.setAccessRights dir { user := { read := true, execution := true } }
+  let r ← st.remove "d" rev
+  IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+  let inMemory := (← st.get? "d").isSome
+  let onDisk ← (dir / "d.mmd").pathExists
+  let again := (← (← Store.open (some dir)).get? "d").isSome
+  let refused := match r with | .refused _ => true | _ => false
+  let removed := match r with | .saved _ => true | _ => false
+  IO.FS.removeDirAll dir
+  return group "Store on disk" [
+    it "a remove the disk refuses keeps the diagram; one it allows takes it"
+      ((refused && inMemory && onDisk) || (removed && !inMemory && !onDisk)),
+    it "the store read again agrees" (again == inMemory)
+  ]
+
+end DiagramSpec
+
+def main : IO Unit := do
+  let m ← DiagramSpec.mcp
+  let k ← DiagramSpec.disk
+  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout, m, k])
+  if code != 0 then IO.Process.exit code.toUInt8

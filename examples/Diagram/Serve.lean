@@ -1,0 +1,184 @@
+import LeanTea
+import LeanTea.Diagram.Store
+import LeanTea.Diagram.Mcp
+
+/-! # diagram_serve — a diagram editor where the text and the picture are one
+
+The page shows a diagram twice: as a picture to work on with the mouse,
+on a grid boxes snap to, and as its Mermaid text beside it. A change on
+either side shows on the other at once: typing redraws the picture, and
+dragging, linking, renaming or grouping rewrites only the lines that
+change (`LeanTea.Diagram.Edit`). Diagrams are kept by name with a
+revision; a change is made from the revision its author read, so a
+change made meanwhile elsewhere (another page, an AI over MCP) is never
+written over: the page says so and lets the person choose.
+
+    diagram_serve [--port N] [--host ADDR] [--data DIR] [--allow-host NAME]...
+
+It listens on 127.0.0.1 unless `--host` says otherwise; there is no
+sign-in, so put it behind `auth_proxy` before listening elsewhere. On a
+loopback address it answers only requests for `localhost`, `127.0.0.1`
+or `[::1]`, plus the names given with `--allow-host` (421 otherwise).
+Requests that change something must be `application/json`, which a
+page on another site cannot send without asking first.
+
+With `--data DIR` each diagram is the file `DIR/NAME.mmd`.
+
+## API (JSON)
+
+* `GET  /api/list` → `{diagrams: [{name, rev}]}`
+* `GET  /api/get?name=N` → `{name, source, rev, by, scene}` (rev 0: none yet)
+* `GET  /api/wait?name=N&rev=R` → `{rev}` once N is at another revision (≤ 25 s)
+* `POST /api/save {name, source, baseRev}` → `{rev, scene}`, or 409
+  `{error, rev, source, by}` with what is there now
+* `POST /api/remove {name, baseRev}`
+* `POST /api/scene {source}` → the picture of a text (`Diagram.scene`)
+* `POST /api/op {source, op}` or `{source, ops}` → `{source, scene, id, made}`:
+  one edit, or several made as one change (`Diagram.applyOps`)
+* `POST /api/layout {source, fresh, ids?}` → `{source, scene}` (only `ids`, when given)
+
+## MCP
+
+`POST /mcp` serves the same diagrams to an AI (`LeanTea.Diagram.Mcp`):
+`diagram_list`, `diagram_get`, `diagram_set`, `diagram_edit`,
+`diagram_layout`, `diagram_remove`. Its changes show in open pages at
+once. On loopback it needs no token unless `LEANTEA_MCP_TOKEN` (or
+`LEANTEA_MCP_TOKEN_FILE`) sets one; listening elsewhere, MCP is only
+served with a token. Requests with an `Origin` header are refused. -/
+
+open LeanTea LeanTea.Net.Http LeanTea.Net.Server LeanTea.Diagram
+open Lean (Json)
+
+namespace DiagramServe
+
+private def styles : String := include_str "diagram.css"
+private def script : String := include_str "diagram.js"
+
+private def indexHtml : String :=
+  "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n" ++
+  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" ++
+  "<title>Diagram</title>\n<link rel=\"stylesheet\" href=\"/diagram.css\">\n</head>\n" ++
+  "<body>\n<div id=\"app\"></div>\n<script src=\"/diagram.js\"></script>\n</body>\n</html>\n"
+
+private def asset (contentType body : String) : Response :=
+  { status := 200, headers := #[("content-type", contentType), ("cache-control", "no-store")],
+    body := body.toUTF8 }
+
+private def jStr (j : Json) (k : String) : String :=
+  match j.getObjVal? k with | .ok (.str s) => s | _ => ""
+
+private def jNat (j : Json) (k : String) : Nat :=
+  match j.getObjVal? k with
+  | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then n.mantissa.toNat else 0
+  | _ => 0
+
+private def conflictJson (now : Option Entry) : Json :=
+  match now with
+  | some e => Json.mkObj [("error", "changed meanwhile"), ("rev", e.rev), ("source", e.source), ("by", e.by_)]
+  | none => Json.mkObj [("error", "changed meanwhile"), ("rev", 0), ("source", Json.null), ("by", Json.null)]
+
+/-- The answer to a save, for the page and for MCP. -/
+def saveAnswer (r : SaveResult) (source : String) : Response :=
+  match r with
+  | .saved rev => Response.json 200 (Json.mkObj [("rev", rev), ("scene", scene source)])
+  | .conflict now => Response.json 409 (conflictJson now)
+  | .refused why => Response.jsonError 400 why
+
+def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Request) : IO Response := do
+  if req.path == "/mcp" then
+    match mcp with
+    | some h => return ← h req
+    | none => return Response.text 403 "mcp: not served on this address without a token\n"
+  let isJson := (req.header? "content-type").any (·.startsWith "application/json")
+  let body : Json :=
+    if req.method == "POST" && isJson then
+      ((String.fromUTF8? req.body).bind (Json.parse · |>.toOption)).getD Json.null
+    else Json.null
+  let param (k : String) := (LeanTea.Rpc.lookupParam req.query k).getD ""
+  if req.method == "POST" && !isJson then
+    return Response.jsonError 415 "send application/json"
+  match req.method, req.path with
+  | "GET", "/" => return Response.html 200 indexHtml
+  | "GET", "/diagram.js" => return asset "application/javascript" script
+  | "GET", "/diagram.css" => return asset "text/css" styles
+  | "GET", "/api/list" =>
+    let ds ← store.list
+    return Response.json 200 (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r) =>
+      Json.mkObj [("name", n), ("rev", r)]))])
+  | "GET", "/api/get" =>
+    let name := param "name"
+    match ← store.get? name with
+    | some e => return Response.json 200 (Json.mkObj [("name", name), ("source", e.source),
+        ("rev", e.rev), ("by", e.by_), ("scene", scene e.source)])
+    | none => return Response.json 200 (Json.mkObj [("name", name), ("source", ""), ("rev", 0),
+        ("by", Json.null), ("scene", Json.null)])
+  | "GET", "/api/wait" =>
+    let rev ← store.waitChange (param "name") ((param "rev").toNat?.getD 0)
+    return Response.json 200 (Json.mkObj [("rev", rev)])
+  | "POST", "/api/save" =>
+    let source := jStr body "source"
+    return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev") "page") source
+  | "POST", "/api/remove" =>
+    match ← store.remove (jStr body "name") (jNat body "baseRev") with
+    | .saved _ => return Response.json 200 (Json.mkObj [("removed", true)])
+    | .conflict now => return Response.json 409 (conflictJson now)
+    | .refused why => return Response.jsonError 400 why
+  | "POST", "/api/scene" => return Response.json 200 (scene (jStr body "source"))
+  | "POST", "/api/op" =>
+    let source := jStr body "source"
+    let ops := match body.getObjVal? "ops" with
+      | .ok (.arr xs) => xs
+      | _ => #[body.getObjValD "op"]
+    match applyOps source ops with
+    | .ok (out, made) => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out),
+        ("id", match made.back? with | some (_, i) => Json.str i | none => Json.null),
+        ("made", Json.arr (made.map fun (k, i) => Json.mkObj [("op", k), ("id", i)]))])
+    | .error e => return Response.jsonError 400 e
+  | "POST", "/api/layout" =>
+    let fresh := match body.getObjVal? "fresh" with | .ok (.bool b) => b | _ => false
+    let ids := match body.getObjVal? "ids" with
+      | .ok (.arr xs) => xs.filterMap fun x => match x with | .str s => some s | _ => none
+      | _ => #[]
+    match (if ids.isEmpty then layoutAll (jStr body "source") fresh else layoutSome (jStr body "source") ids) with
+    | .ok out => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out)])
+    | .error e => return Response.jsonError 400 e
+  | _, _ => return Response.notFound
+
+private structure Args where
+  port : UInt16 := 8016
+  host : String := "127.0.0.1"
+  data : Option String := none
+  allowHosts : List String := []
+
+private partial def parseArgs (xs : List String) (a : Args) : Args :=
+  match xs with
+  | "--port" :: v :: rest => parseArgs rest { a with port := (v.toNat?.getD 8016).toUInt16 }
+  | "--host" :: v :: rest => parseArgs rest { a with host := v }
+  | "--data" :: v :: rest => parseArgs rest { a with data := some v }
+  | "--allow-host" :: v :: rest => parseArgs rest { a with allowHosts := a.allowHosts ++ [v] }
+  | _ :: rest => parseArgs rest a
+  | [] => a
+
+def serveMain (args : List String) : IO Unit := do
+  let a := parseArgs args {}
+  let store ← Store.open (a.data.map System.FilePath.mk)
+  if let some d := a.data then IO.println s!"diagram_serve: saving to {d}"
+  IO.println s!"diagram_serve: http://{a.host}:{a.port}/"
+  let loopback := a.host == "localhost" || a.host.startsWith "127."
+  let token ← LeanTea.Mcp.tokenFromEnv
+  let mcp : Option LeanTea.Mcp.HttpHandler :=
+    if loopback || token.isSome then
+      some (LeanTea.Mcp.httpHandler (McpTools.handler store)
+        { token, loopbackOnly := loopback && a.allowHosts.isEmpty })
+    else none
+  if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"
+  else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
+  let h := handler store mcp
+  let h := if loopback || !a.allowHosts.isEmpty then
+      allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
+    else h
+  serveConcurrent a.port a.host h
+
+end DiagramServe
+
+def main (args : List String) : IO Unit := DiagramServe.serveMain args

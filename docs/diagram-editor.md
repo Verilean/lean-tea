@@ -1,0 +1,112 @@
+# Diagram editor — specification
+
+A diagram editor for teams, of the kind long used for flowcharts,
+network and cloud architecture drawings and schematics, built on Mermaid
+text. The text is the document: it is what is stored, diffed, reviewed
+and shared, and it still draws anywhere Mermaid does. The picture is a
+second way to edit the same text, and it gives the same control over
+layout, connectors and styling that a drawing tool gives.
+
+Status of each item: **done** (in `main` or the open PR), **next** (being
+built), **planned**.
+
+## 1. The document
+
+| | Item | Status |
+|---|---|---|
+| 1.1 | Mermaid text is the only stored form. Everything the picture adds is kept in `%%` comments, which Mermaid ignores, so the text still draws elsewhere. | done |
+| 1.2 | Editing on the picture rewrites only the lines that change, at the file's own indentation; comments, `classDef`, `style`, `click` and unknown lines are kept. | done |
+| 1.3 | Places and sizes: `%% @pos ID X Y [W H]`. | done |
+| 1.4 | Connector style per link or for all: `%% @route SRC DST elbow\|straight\|curved` (`* *` for all). | done |
+| 1.5 | Connector waypoints: `%% @via SRC DST X,Y X,Y …`; connection points: `%% @port SRC DST SIDE SIDE` (`T`, `R`, `B`, `L`, or `auto`). | done |
+| 1.6 | Text that does not parse as a flowchart is kept and edited as text; the picture says why. | done |
+| 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services, junctions, link sides). | flowchart done; architecture planned |
+| 1.8 | Node syntax of Mermaid 11: `id@{ shape: …, label: …, icon: …, img: … }`, read, written and edited. | planned |
+| 1.9 | Styling through Mermaid itself: fill, stroke, stroke width, dash, text colour, size and weight, as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
+
+## 2. Drawing surface
+
+| | Item | Status |
+|---|---|---|
+| 2.1 | Grid background (minor 20 px, major 100 px); snap to grid on move, resize and add, with a toggle. | done |
+| 2.2 | Zoom (buttons, Ctrl+wheel), scroll to pan; zoom to fit; zoom to selection; 100 %. | zoom done; fit planned |
+| 2.3 | Smart guides: while moving, lines show when an edge or centre lines up with another box, and the move snaps to them; equal spacing between neighbours too. Alt moves on the grid only. | done |
+| 2.4 | Rulers along the top and left, in grid units. | planned |
+| 2.5 | Mini-map of the whole diagram for large drawings. | planned |
+| 2.6 | Light and dark appearance. | planned |
+
+## 3. Shapes
+
+| | Item | Status |
+|---|---|---|
+| 3.1 | All Mermaid flowchart shapes: box, rounded, pill, decision, circle, double circle, database, hexagon, subroutine, input/output (both slants), trapezoids, flag. | done |
+| 3.2 | Shape palette: click to add in view, drag to place; double-click on empty canvas adds a box and edits its text. | done |
+| 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector). Drawn in this project; no third-party logos are shipped. | planned |
+| 3.4 | Icon packs: a team can register its own icon set (Iconify JSON) on the server; nodes use them as `icon: "pack:name"`, which Mermaid draws the same way once the pack is registered there. | planned |
+| 3.5 | Resize with a handle; Shift keeps the proportions; minimum size. | resize done |
+| 3.6 | Text: multi-line (`Shift+Enter`), wraps to the box, edited in place (double-click, F2, or start typing on a selected box). | done except typing-to-edit |
+
+## 4. Connectors
+
+| | Item | Status |
+|---|---|---|
+| 4.1 | Link by dragging from a connection dot on a hovered box to another box or group. | done |
+| 4.2 | Arrow kinds: arrow, line, dotted, thick, circle end, cross end, both ways. | done |
+| 4.3 | Line style: elbow (orthogonal), straight, curved; per link or as the default. | done |
+| 4.4 | Glue to a side: a link dropped on a connection dot stays on that side (`@port`); dropped on the box, it picks the side. | done |
+| 4.5 | Elbow routing that goes around boxes instead of through them; parallel links are spread apart. | done |
+| 4.6 | Waypoints: drag the dot on a part of a selected link to add a bend, drag a bend to move it, double-click a bend to remove it. | done |
+| 4.7 | Reconnect: drag either end of a selected link to another box (and side). | done |
+| 4.8 | Link text edited in place; the text sits on the link and can be moved along it. | in place done |
+| 4.9 | Jump-overs where links cross. | done |
+
+## 5. Groups (containers)
+
+| | Item | Status |
+|---|---|---|
+| 5.1 | Group the selection (Ctrl+G), ungroup (Ctrl+Shift+G); groups nest. | done |
+| 5.2 | A group's box surrounds what it holds; moving the group moves everything in it. | done |
+| 5.3 | Drop boxes into a group, or out of all groups, by dragging; the target group is highlighted. | done |
+| 5.4 | Rename a group by double-clicking its title. | done |
+| 5.5 | Collapse and expand a group in the picture. | planned |
+| 5.6 | Links to and from a group. | done (drawn); creating by drag done |
+
+## 6. Arranging
+
+| | Item | Status |
+|---|---|---|
+| 6.1 | Select by click, Shift+click, drag a selection box, Ctrl+A. | done |
+| 6.2 | Move with the mouse or arrow keys (grid step; Shift for 1 px). | done |
+| 6.3 | Align left, centre, right, top, middle, bottom; distribute horizontally and vertically; same width / height / size; each as one change. | done |
+| 6.4 | Copy, cut, paste, duplicate (Ctrl+C, X, V, D), across diagrams and as Mermaid text on the clipboard. | done |
+| 6.5 | Tidy: lay out every box again along the diagram's direction; with two or more boxes selected, only those. | done |
+| 6.6 | Undo and redo of every change, including typing. | done |
+
+## 7. Working together
+
+| | Item | Status |
+|---|---|---|
+| 7.1 | Named diagrams with revisions; a change is made from the revision its author read and is never written over another change. | done |
+| 7.2 | Changes made elsewhere (another page, the AI) show at once; when the person has unsaved work, a bar offers to keep theirs or take the other. | done |
+| 7.3 | MCP for an AI: list, read, write the text; every picture edit (add, connect, move, group, route, tidy) through `diagram_edit`; the AI's change shows in open pages. | done |
+| 7.4 | Diagrams on disk as `NAME.mmd`, readable by any tool. | done |
+| 7.5 | Embedding in the desktop's diagram window. | planned |
+| 7.6 | Revision history to look back at and restore. | planned |
+
+## 8. Output
+
+| | Item | Status |
+|---|---|---|
+| 8.1 | Export SVG and PNG of the picture (whole diagram or selection). | planned |
+| 8.2 | Copy the Mermaid text. | planned |
+| 8.3 | Print / fit to page. | planned |
+
+## 9. Quality bar
+
+* Every edit operation has a test of the exact text it leaves (`diagram_spec`).
+* The page is tested in a real browser with real mouse and key events
+  (`diagram_browser_spec`): drawing, linking, grouping, dragging into
+  groups, editing text, undo, and two pages editing at once.
+* The server refuses requests that change something unless they are
+  `application/json`, answers only its own host names on loopback, and
+  stores files owner-readable only.
