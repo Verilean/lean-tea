@@ -251,7 +251,7 @@ function build () {
     '<label class="tb" title="Text colour">Text <input type="color" id="f-color" value="#1f1f1f"></label>' +
     '<select id="f-size" title="Text size"><option value="">Size</option><option>11px</option><option>13px</option><option>16px</option><option>20px</option><option>24px</option></select>' +
     '<select id="f-font" title="Typeface"><option value="">Font</option><option value="sans-serif">Sans</option><option value="serif">Serif</option><option value="monospace">Mono</option></select>' +
-    '<select id="f-corner" title="Rounded corners"><option value="">Corners</option><option value="0">Square</option><option value="4px">Slight</option><option value="8px">Round</option><option value="16px">Rounder</option></select>' +
+    '<select id="f-corner" title="Rounded corners"><option value="">Corners</option><option value="0px">Square</option><option value="4px">Slight</option><option value="8px">Round</option><option value="16px">Rounder</option></select>' +
     '<button id="f-shadow" title="Shadow">Shadow</button>' +
     '<button id="f-bold" title="Bold"><b>B</b></button>' +
     '<button id="f-italic" title="Italic"><i>I</i></button>' +
@@ -345,7 +345,8 @@ function build () {
   $('f-size').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-size': v }) })
   $('f-bold').addEventListener('click', () => fmt({ 'font-weight': firstStyle()['font-weight'] === 'bold' ? 'normal' : 'bold' }))
   $('f-clear').addEventListener('click', () => fmt(Object.fromEntries(STYLE_KEYS.map(k => [k, '']))))
-  $('f-corner').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ rx: v === '0' ? '' : v }) })
+  // Square is written too (0px), so it wins over a class that rounds the box.
+  $('f-corner').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ rx: v }) })
   $('f-shadow').addEventListener('click', () => {
     const ids = selNodes()
     if (ids.length) op({ type: 'look', ids, props: { shadow: lookOf(boxOf(ids[0])).shadow ? '' : 'on' } })

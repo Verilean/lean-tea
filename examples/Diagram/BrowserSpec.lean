@@ -728,6 +728,10 @@ def spec : Spec := group "Diagram editor in a browser" [
     discard <| evaluate "(() => { const c = document.getElementById('f-corner'); c.value = '8px'; c.dispatchEvent(new Event('change')) })()"
     waitCode "style R rx:8px"; settled
     expectEq "drawn rounded" (← js "getComputedStyle(document.querySelector('.node[data-id=\"R\"] .body')).rx") "8px"
+    discard <| js "(() => { S.sel = new Set(['R']); render(); return 'ok' })()"
+    discard <| evaluate "(() => { const c = document.getElementById('f-corner'); c.value = '0px'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "style R rx:0px"; settled
+    expectEq "square again, written so a class cannot round it" (← js "getComputedStyle(document.querySelector('.node[data-id=\"R\"] .body')).rx") "0px"
   ,
   it "the line tool draws a line joining no boxes, straight across and down, which is moved, styled and deleted" do
     let (bx, by_) ← center (nodeSel "R")

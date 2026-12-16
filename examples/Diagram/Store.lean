@@ -80,7 +80,7 @@ def styleKeys : List String :=
 def styleChoices : List (String × List String) :=
   [("text-align", ["left", "center", "right"]), ("vertical-align", ["top", "middle", "bottom"]),
    ("text-decoration", ["underline", "line-through", "none"]), ("font-style", ["italic", "normal"]),
-   ("rx", ["4px", "8px", "16px"])]
+   ("rx", ["0px", "4px", "8px", "16px"])]
 
 /-- Properties of a line on its own (`%% @line`). -/
 def lineKeys : List String := ["stroke", "stroke-width", "stroke-dasharray", "opacity"]
