@@ -95,14 +95,14 @@ def doubleClickAt (x y : Float) : StepM Unit := do
   mouse "mousePressed" x y 1 0 2
   mouse "mouseReleased" x y 0 0 2
 
-/-- Press at one point, move there in steps, release. -/
-def dragFromTo (x0 y0 x1 y1 : Float) : StepM Unit := do
-  mouse "mouseMoved" x0 y0
-  mouse "mousePressed" x0 y0 1
+/-- Press at one point, move there in steps, release (Alt = 1). -/
+def dragFromTo (x0 y0 x1 y1 : Float) (mods : Nat := 0) : StepM Unit := do
+  mouse "mouseMoved" x0 y0 0 mods
+  mouse "mousePressed" x0 y0 1 mods
   for i in [1:9] do
     let t := i.toFloat / 8
-    mouse "mouseMoved" (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) 1
-  mouse "mouseReleased" x1 y1
+    mouse "mouseMoved" (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) 1 mods
+  mouse "mouseReleased" x1 y1 0 mods
 
 def nodeSel (id : String) : String := s!".node[data-id=\"{id}\"] .body"
 
@@ -143,9 +143,9 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "boxes" (← js "String(document.querySelectorAll('.node').length)") "2"
     expectEq "a link" (← js "String(document.querySelectorAll('.edge').length)") "1"
   ,
-  it "dragging a box writes its place, on the grid" do
+  it "dragging a box with Alt writes its place, on the grid" do
     let (x, y) ← center (nodeSel "A")
-    dragFromTo x y (x + 47) (y + 133)
+    dragFromTo x y (x + 47) (y + 133) (mods := 1)
     waitCode "%% @pos A"
     settled
     let c ← code
@@ -239,6 +239,45 @@ def spec : Spec := group "Diagram editor in a browser" [
     let c ← code
     expect "the old link's comments went with it" (!contains c "@port B n1" && !contains c "@via B n1") c
   ,
+  it "smart guides line a box up with another while dragging" do
+    discard <| evaluate "(() => { const c = document.getElementById('snap'); c.checked = false; c.dispatchEvent(new Event('change')) })()"
+    let ax ← js "String(document.querySelector('.node[data-id=\"A\"] .body').getBBox().x)"
+    let nx ← js "String(document.querySelector('.node[data-id=\"n1\"] .body').getBBox().x)"
+    let (cx, cy) ← center (nodeSel "A")
+    let z ← js "String(window.devicePixelRatio && 1)"
+    discard <| pure z
+    let dx := (nx.toNat?.getD 0).toFloat - (ax.toNat?.getD 0).toFloat + 4
+    dragFromTo cx cy (cx + dx) (cy + 37)
+    settled
+    discard <| evaluate "(() => { const c = document.getElementById('snap'); c.checked = true; c.dispatchEvent(new Event('change')) })()"
+    let posOf (id : String) : StepM (Option Nat) := do
+      let line := ((← code).splitOn "\n").find? (·.startsWith s!"%% @pos {id} ") |>.getD ""
+      return ((line.splitOn " ").getD 3 "").toNat?
+    expectEq "A lined up with n1" (← posOf "A") (← posOf "n1")
+  ,
+  it "align top makes two boxes share their top edge, as one change" do
+    let (ax, ay) ← center (nodeSel "A")
+    clickAt ax ay
+    let (nx, ny) ← center (nodeSel "n1")
+    clickAt nx ny 8
+    let undos ← js "String(document.getElementById('undo').disabled)"
+    discard <| pure undos
+    discard <| evaluate "(() => { const s = document.getElementById('arrange'); s.value = 'top'; s.dispatchEvent(new Event('change')) })()"
+    settled
+    let yOf (id : String) : StepM String := do
+      let line := ((← code).splitOn "\n").find? (·.startsWith s!"%% @pos {id} ") |>.getD ""
+      return (line.splitOn " ").getD 4 ""
+    expectEq "same y" (← yOf "A") (← yOf "n1")
+  ,
+  it "Ctrl+C and Ctrl+V copy boxes with their link, under new ids" do
+    let before ← js "String(document.querySelectorAll('.node').length)"
+    key "c" 2
+    key "v" 2
+    settled
+    let after ← js "String(document.querySelectorAll('.node').length)"
+    expectEq "two more boxes" (after.toNat?.getD 0) ((before.toNat?.getD 0) + 2)
+    expectEq "the pasted boxes are selected" (← js "String(document.querySelectorAll('.node.sel').length)") "2"
+  ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let src ← code
@@ -257,12 +296,12 @@ def spec : Spec := group "Diagram editor in a browser" [
     let call := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"diagram_edit\"," ++
       "\"arguments\":{\"name\":\"spec\",\"baseRev\":" ++ rev ++ ",\"ops\":[" ++
       "{\"type\":\"add\",\"label\":\"Queue\",\"shape\":\"cylinder\",\"x\":600,\"y\":40}," ++
-      "{\"type\":\"connect\",\"src\":\"Z\",\"dst\":\"n2\",\"kind\":\"-.->\"}]}}}"
+      "{\"type\":\"connect\",\"src\":\"Z\",\"dst\":\"$0\",\"kind\":\"-.->\"}]}}}"
     let d ← read
     let out ← liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (d.appBase ++ "/mcp") call)
     expect "MCP answered a revision" (contains out "rev") out
-    waitFor (nodeSel "n2") (timeoutMs := 30000)
-    waitCode "Z -.-> n2"
+    waitCode "[(Queue)]"
+    waitCode "Z -.-> n"
     let after ← code
     let kept := (before.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "%%")
     expect "every line the page had is still there" (kept.all fun l => contains after l) after

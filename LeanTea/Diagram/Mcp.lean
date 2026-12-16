@@ -39,6 +39,7 @@ private def editHelp : String :=
   "reconnect {index, src, dst}; " ++
   "delete {ids?:[...], edges?:[index]}; group {ids, title} (answers the new group id); " ++
   "ungroup {id}; moveTo {ids, group?} (no group: out of every group). " ++
+  "An op may name what an earlier op of the same list made as \"$k\" (k: that op's number), e.g. add then connect {src:\"A\", dst:\"$0\"}. " ++
   "Shapes: " ++ ", ".intercalate (Shape.all.map Shape.name) ++ ". " ++
   "Places are on a 20 px grid; x grows to the right, y downwards. " ++
   "Ids and link numbers are those diagram_get gives; a link's number can change after an edit."
@@ -99,14 +100,10 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
     if e.rev != base then
       return errContent s!"the diagram is at revision {e.rev} (by {e.by_}), not {base}; read it again with diagram_get"
     let .ok (.arr ops) := args.getObjVal? "ops" | return errContent "'ops' must be a list"
-    let mut src := e.source
-    let mut made : Array Json := #[]
-    for i in [0:ops.size] do
-      match (opOfJson ops[i]!).bind (apply src ·) with
-      | .ok (s, id) =>
-        src := s
-        if let some id := id then made := made.push (Json.mkObj [("op", i), ("id", id)])
-      | .error err => return errContent s!"op {i}: {err} (nothing was saved)"
+    let (src, ids) ← match applyOps e.source ops with
+      | .ok r => pure r
+      | .error err => return errContent s!"{err} (nothing was saved)"
+    let made := ids.map fun (i, id) => Json.mkObj [("op", i), ("id", id)]
     return answer (← store.save (str "name") src base "mcp") [("made", Json.arr made), ("source", src)]
   | "diagram_layout" =>
     let some e ← store.get? (str "name") | return errContent s!"no diagram {str "name"}"

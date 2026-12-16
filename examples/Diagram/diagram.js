@@ -66,6 +66,12 @@ function build () {
     '<option value="elbow">Elbow</option><option value="straight">Straight</option><option value="curved">Curved</option></select>' +
     '<select id="shape" title="Shape of the selected boxes" disabled><option value="">Shape…</option></select>' +
     '<span class="sep"></span>' +
+    '<select id="arrange" title="Arrange the selected boxes" disabled><option value="">Arrange…</option>' +
+    '<option value="left">Align left</option><option value="center">Align centre</option><option value="right">Align right</option>' +
+    '<option value="top">Align top</option><option value="middle">Align middle</option><option value="bottom">Align bottom</option>' +
+    '<option value="hspace">Distribute horizontally</option><option value="vspace">Distribute vertically</option>' +
+    '<option value="width">Same width</option><option value="height">Same height</option><option value="size">Same size</option>' +
+    '</select>' +
     '<button id="group" title="Group (Ctrl+G)">Group</button>' +
     '<button id="ungroup" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>' +
     '<button id="delete" title="Delete (Del)">Delete</button>' +
@@ -116,6 +122,11 @@ function build () {
     const v = e.target.value
     e.target.value = ''
     if (v) for (const id of selNodes()) op({ type: 'shape', id, shape: v })
+  })
+  $('arrange').addEventListener('change', e => {
+    const v = e.target.value
+    e.target.value = ''
+    if (v) arrange(v)
   })
   $('group').addEventListener('click', groupSel)
   $('ungroup').addEventListener('click', ungroupSel)
@@ -351,21 +362,25 @@ function setSource (text, scene, opts) {
   if (opts.save !== false) scheduleSave()
 }
 
-// Edits go one after another, each on the text the last one left.
+// Edits go one after another, each on the text the last one left. An
+// array of edits is one change (one undo step); an edit in it may name
+// what an earlier one made as "$k".
 let queue = Promise.resolve()
 function op (o) {
   const p = queue.then(async () => {
-    const r = await api('/api/op', { source: S.source, op: o })
+    const body = Array.isArray(o) ? { source: S.source, ops: o } : { source: S.source, op: o }
+    const r = await api('/api/op', body)
     if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); return null }
     setSource(r.json.source, r.json.scene)
-    return r.json.id
+    return Array.isArray(o) ? (r.json.made || []) : r.json.id
   })
   queue = p.catch(() => null)
   return p
 }
 
 async function tidy () {
-  const r = await api('/api/layout', { source: S.source, fresh: true })
+  const ids = selNodes()
+  const r = await api('/api/layout', ids.length >= 2 ? { source: S.source, ids } : { source: S.source, fresh: true })
   if (r.status === 200) setSource(r.json.source, r.json.scene)
   else setStatus(r.json.error || 'Cannot lay out this diagram')
 }
@@ -803,6 +818,9 @@ function render () {
       }
     }
   }
+  if (S.drag && S.drag.kind === 'move' && S.drag.guides) {
+    for (const l of S.drag.guides) el('line', Object.assign({ class: 'guide' }, l), over)
+  }
   if (S.drag && S.drag.kind === 'marquee') {
     const m = S.drag
     el('rect', { class: 'marquee', x: Math.min(m.x0, m.x1), y: Math.min(m.y0, m.y1), width: Math.abs(m.x1 - m.x0), height: Math.abs(m.y1 - m.y0) }, over)
@@ -843,6 +861,7 @@ function updateButtons () {
   $('ungroup').disabled = !flow || ![...S.sel].some(id => isGroup(id))
   $('delete').disabled = !flow || (S.sel.size === 0 && S.selEdges.size === 0)
   $('shape').disabled = !flow || selNodes().length === 0
+  $('arrange').disabled = !flow || selNodes().length < 2
   $('undo').disabled = !S.undo.length
   $('redo').disabled = !S.redo.length
   $('tidy').disabled = !flow
@@ -969,6 +988,13 @@ function onMove (e) {
     // Snap the first box's corner to the grid; the rest keep their offsets.
     const [fx, fy] = d.start.values().next().value || [0, 0]
     dx = snapV(fx + dx) - fx; dy = snapV(fy + dy) - fy
+    // Smart guides: line up an edge or the centre of what moves with
+    // another box, or space it as its neighbours are spaced.
+    // Alt moves on the grid only.
+    const g = e.altKey ? { dx: null, dy: null, lines: [] } : guides(d, p.x - d.x0, p.y - d.y0)
+    if (g.dx !== null) dx = g.dx
+    if (g.dy !== null) dy = g.dy
+    d.guides = g.lines
     for (const n of S.scene.nodes) {
       const s = d.start.get(n.id)
       if (s) { n.x = s[0] + dx; n.y = s[1] + dy }
@@ -1018,9 +1044,10 @@ async function onUp (e) {
     const parentOf = id => (boxOf(id) || {}).parent || null
     const target = d.target || null
     render()
-    await op({ type: 'move', moves })
     const going = top.filter(id => parentOf(id) !== target && !(target && inside(id).includes(target)) && id !== target)
-    if (going.length) await op({ type: 'moveTo', ids: going, group: target || undefined })
+    const ops = [{ type: 'move', moves }]
+    if (going.length) ops.push({ type: 'moveTo', ids: going, group: target || undefined })
+    await op(ops)
   } else if (d.kind === 'marquee') {
     render()
   } else if (d.kind === 'link') {
@@ -1182,10 +1209,162 @@ function onKey (e) {
     e.preventDefault()
     const step = e.shiftKey ? 1 : GRID
     nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)
-  } else if (k === 'F2' && selNodes().length === 1) {
+  } else if (mod && (k === 'c' || k === 'C')) { e.preventDefault(); copySel() } else if (mod && (k === 'x' || k === 'X')) { e.preventDefault(); copySel(); deleteSel() } else if (mod && (k === 'v' || k === 'V')) { e.preventDefault(); paste() } else if (mod && (k === 'd' || k === 'D')) { e.preventDefault(); copySel(); paste() } else if (k === 'F2' && selNodes().length === 1) {
     const n = boxOf(selNodes()[0])
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
   }
+}
+
+// ── Arranging ──
+
+const GUIDE_REACH = 6
+
+// Where the boxes being moved (start places shifted by rx, ry) line up
+// with the others: the shift that makes them line up, and the lines to
+// show. Equal spacing counts too: a box between two others in a row or
+// column, with the same gap on both sides.
+function guides (d, rx, ry) {
+  const moving = S.scene.nodes.filter(n => d.start.has(n.id))
+  const others = S.scene.nodes.filter(n => !d.moving.has(n.id))
+  if (!moving.length || !others.length) return { dx: null, dy: null, lines: [] }
+  const xs0 = moving.map(n => d.start.get(n.id)[0]); const ys0 = moving.map(n => d.start.get(n.id)[1])
+  const bx = Math.min(...xs0) + rx; const by = Math.min(...ys0) + ry
+  const bw = Math.max(...moving.map(n => d.start.get(n.id)[0] + n.w)) - Math.min(...xs0)
+  const bh = Math.max(...moving.map(n => d.start.get(n.id)[1] + n.h)) - Math.min(...ys0)
+  const mine = { x: [bx, bx + bw / 2, bx + bw], y: [by, by + bh / 2, by + bh] }
+  let best = { x: null, y: null }
+  for (const o of others) {
+    const theirs = { x: [o.x, o.x + o.w / 2, o.x + o.w], y: [o.y, o.y + o.h / 2, o.y + o.h] }
+    for (const ax of ['x', 'y']) {
+      for (const m of mine[ax]) {
+        for (const t of theirs[ax]) {
+          const off = t - m
+          if (Math.abs(off) <= GUIDE_REACH && (!best[ax] || Math.abs(off) < Math.abs(best[ax].off))) best[ax] = { off, at: t, o }
+        }
+      }
+    }
+  }
+  // Equal gaps in a row (or column): neighbours on both sides.
+  const row = others.filter(o => o.y < by + bh && o.y + o.h > by)
+  const left = row.filter(o => o.x + o.w <= bx).sort((p, q) => (q.x + q.w) - (p.x + p.w))[0]
+  const right = row.filter(o => o.x >= bx + bw).sort((p, q) => p.x - q.x)[0]
+  let spaceX = null
+  if (left && right) {
+    const want = (right.x - (left.x + left.w) - bw) / 2
+    const off = left.x + left.w + want - bx
+    if (Math.abs(off) <= GUIDE_REACH && (!best.x || Math.abs(off) < Math.abs(best.x.off))) { best.x = null; spaceX = { off, left, right } }
+  }
+  const col = others.filter(o => o.x < bx + bw && o.x + o.w > bx)
+  const above = col.filter(o => o.y + o.h <= by).sort((p, q) => (q.y + q.h) - (p.y + p.h))[0]
+  const below = col.filter(o => o.y >= by + bh).sort((p, q) => p.y - q.y)[0]
+  let spaceY = null
+  if (above && below) {
+    const want = (below.y - (above.y + above.h) - bh) / 2
+    const off = above.y + above.h + want - by
+    if (Math.abs(off) <= GUIDE_REACH && (!best.y || Math.abs(off) < Math.abs(best.y.off))) { best.y = null; spaceY = { off, above, below } }
+  }
+  const lines = []
+  let dx = null; let dy = null
+  const fx = Math.min(...xs0); const fy = Math.min(...ys0)
+  if (best.x) {
+    dx = Math.round(bx + best.x.off - fx)
+    const o = best.x.o
+    lines.push({ x1: best.x.at, y1: Math.min(o.y, by + (dy || 0)) - 10, x2: best.x.at, y2: Math.max(o.y + o.h, by + bh) + 10 })
+  } else if (spaceX) {
+    dx = Math.round(bx + spaceX.off - fx)
+    const y = by + bh / 2
+    lines.push({ x1: spaceX.left.x + spaceX.left.w, y1: y, x2: bx + spaceX.off, y2: y })
+    lines.push({ x1: bx + spaceX.off + bw, y1: y, x2: spaceX.right.x, y2: y })
+  }
+  if (best.y) {
+    dy = Math.round(by + best.y.off - fy)
+    const o = best.y.o
+    lines.push({ x1: Math.min(o.x, bx) - 10, y1: best.y.at, x2: Math.max(o.x + o.w, bx + bw) + 10, y2: best.y.at })
+  } else if (spaceY) {
+    dy = Math.round(by + spaceY.off - fy)
+    const x = bx + bw / 2
+    lines.push({ x1: x, y1: spaceY.above.y + spaceY.above.h, x2: x, y2: by + spaceY.off })
+    lines.push({ x1: x, y1: by + spaceY.off + bh, x2: x, y2: spaceY.below.y })
+  }
+  return { dx, dy, lines }
+}
+
+// Align, distribute or size the selected boxes, as one change.
+function arrange (how) {
+  const ns = selNodes().map(boxOf)
+  if (ns.length < 2) return
+  const minX = Math.min(...ns.map(n => n.x)); const maxX = Math.max(...ns.map(n => n.x + n.w))
+  const minY = Math.min(...ns.map(n => n.y)); const maxY = Math.max(...ns.map(n => n.y + n.h))
+  const first = ns[0]
+  const at = (n, x, y) => ({ id: n.id, x: Math.round(x), y: Math.round(y) })
+  let moves = []; const ops = []
+  switch (how) {
+    case 'left': moves = ns.map(n => at(n, minX, n.y)); break
+    case 'right': moves = ns.map(n => at(n, maxX - n.w, n.y)); break
+    case 'center': moves = ns.map(n => at(n, (minX + maxX) / 2 - n.w / 2, n.y)); break
+    case 'top': moves = ns.map(n => at(n, n.x, minY)); break
+    case 'bottom': moves = ns.map(n => at(n, n.x, maxY - n.h)); break
+    case 'middle': moves = ns.map(n => at(n, n.x, (minY + maxY) / 2 - n.h / 2)); break
+    case 'hspace': case 'vspace': {
+      const h = how === 'hspace'
+      const sorted = ns.slice().sort((p, q) => h ? p.x - q.x : p.y - q.y)
+      const total = sorted.reduce((a, n) => a + (h ? n.w : n.h), 0)
+      const gap = ((h ? maxX - minX : maxY - minY) - total) / (sorted.length - 1)
+      let c = h ? minX : minY
+      for (const n of sorted) { moves.push(h ? at(n, c, n.y) : at(n, n.x, c)); c += (h ? n.w : n.h) + gap }
+      break
+    }
+    case 'width': case 'height': case 'size':
+      for (const n of ns) {
+        const w = how === 'height' ? n.w : first.w; const hh = how === 'width' ? n.h : first.h
+        if (w !== n.w || hh !== n.h) ops.push({ type: 'resize', id: n.id, x: n.x, y: n.y, w, h: hh })
+      }
+      break
+  }
+  if (moves.length) ops.unshift({ type: 'move', moves })
+  if (ops.length) op(ops)
+}
+
+// Copy: the boxes and the links among them, as Mermaid text on the
+// clipboard (and kept here, for pasting with their places).
+function copySel () {
+  const ids = new Set(selNodes())
+  for (const id of S.sel) if (isGroup(id)) for (const x of inside(id)) if (!isGroup(x)) ids.add(x)
+  if (!ids.size) return
+  const nodes = S.scene.nodes.filter(n => ids.has(n.id))
+  const edges = S.scene.edges.filter(e => ids.has(e.src) && ids.has(e.dst))
+  S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, x: n.x, y: n.y, w: n.w, h: n.h })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
+  try { localStorage.setItem('diagram-clip', JSON.stringify(S.clip)) } catch (_) {}
+  const text = 'flowchart ' + (S.scene.dir || 'TB') + '\n' +
+    nodes.map(n => '  ' + n.id + '["' + n.label.replace(/"/g, '#quot;') + '"]').join('\n') + '\n' +
+    edges.map(e => '  ' + e.src + ' ' + e.kind + (e.label ? '|' + e.label + '|' : '') + ' ' + e.dst).join('\n') + '\n'
+  if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {})
+  setStatus('Copied ' + nodes.length + (nodes.length === 1 ? ' box' : ' boxes'))
+}
+
+// Paste what was copied, shifted, with new ids; the copies are selected.
+async function paste () {
+  let clip = S.clip
+  if (!clip) { try { clip = JSON.parse(localStorage.getItem('diagram-clip') || 'null') } catch (_) {} }
+  if (!clip || !clip.nodes.length) return
+  const shift = GRID * 2
+  const ops = []; const index = new Map()
+  for (const n of clip.nodes) {
+    index.set(n.id, ops.length)
+    ops.push({ type: 'add', label: n.label, shape: n.shape, x: n.x + shift, y: n.y + shift })
+  }
+  for (const n of clip.nodes) {
+    ops.push({ type: 'resize', id: '$' + index.get(n.id), x: n.x + shift, y: n.y + shift, w: n.w, h: n.h })
+  }
+  for (const e of clip.edges) {
+    ops.push({ type: 'connect', src: '$' + index.get(e.src), dst: '$' + index.get(e.dst), kind: e.kind, label: e.label || undefined })
+  }
+  const made = await op(ops)
+  if (!made) return
+  S.sel = new Set(made.map(m => m.id)); S.selEdges.clear()
+  // Paste again further along.
+  clip.nodes.forEach(n => { n.x += shift; n.y += shift })
+  render()
 }
 
 // For tests and for a page that hosts the editor: nothing is on its way.

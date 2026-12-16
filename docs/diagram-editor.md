@@ -30,7 +30,7 @@ built), **planned**.
 |---|---|---|
 | 2.1 | Grid background (minor 20 px, major 100 px); snap to grid on move, resize and add, with a toggle. | done |
 | 2.2 | Zoom (buttons, Ctrl+wheel), scroll to pan; zoom to fit; zoom to selection; 100 %. | zoom done; fit planned |
-| 2.3 | Smart guides: while moving, lines show when an edge or centre lines up with another box, and the move snaps to them. Equal-spacing guides. | next |
+| 2.3 | Smart guides: while moving, lines show when an edge or centre lines up with another box, and the move snaps to them; equal spacing between neighbours too. Alt moves on the grid only. | done |
 | 2.4 | Rulers along the top and left, in grid units. | planned |
 | 2.5 | Mini-map of the whole diagram for large drawings. | planned |
 | 2.6 | Light and dark appearance. | planned |
@@ -77,9 +77,9 @@ built), **planned**.
 |---|---|---|
 | 6.1 | Select by click, Shift+click, drag a selection box, Ctrl+A. | done |
 | 6.2 | Move with the mouse or arrow keys (grid step; Shift for 1 px). | done |
-| 6.3 | Align left, centre, right, top, middle, bottom; distribute horizontally and vertically; same width / height. | next |
-| 6.4 | Copy, cut, paste, duplicate (Ctrl+C, X, V, D), across diagrams and as Mermaid text on the clipboard. | next |
-| 6.5 | Tidy: lay out every box again along the diagram's direction; lay out only the selection. | tidy done |
+| 6.3 | Align left, centre, right, top, middle, bottom; distribute horizontally and vertically; same width / height / size; each as one change. | done |
+| 6.4 | Copy, cut, paste, duplicate (Ctrl+C, X, V, D), across diagrams and as Mermaid text on the clipboard. | done |
+| 6.5 | Tidy: lay out every box again along the diagram's direction; with two or more boxes selected, only those. | done |
 | 6.6 | Undo and redo of every change, including typing. | done |
 
 ## 7. Working together

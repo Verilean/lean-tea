@@ -33,8 +33,9 @@ With `--data DIR` each diagram is the file `DIR/NAME.mmd`.
   `{error, rev, source, by}` with what is there now
 * `POST /api/remove {name, baseRev}`
 * `POST /api/scene {source}` → the picture of a text (`Diagram.scene`)
-* `POST /api/op {source, op}` → `{source, scene, id}` (`Diagram.opOfJson`)
-* `POST /api/layout {source, fresh}` → `{source, scene}`
+* `POST /api/op {source, op}` or `{source, ops}` → `{source, scene, id, made}`:
+  one edit, or several made as one change (`Diagram.applyOps`)
+* `POST /api/layout {source, fresh, ids?}` → `{source, scene}` (only `ids`, when given)
 
 ## MCP
 
@@ -125,13 +126,20 @@ def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Reques
   | "POST", "/api/scene" => return Response.json 200 (scene (jStr body "source"))
   | "POST", "/api/op" =>
     let source := jStr body "source"
-    match (opOfJson (body.getObjValD "op")).bind (apply source ·) with
-    | .ok (out, id) => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out),
-        ("id", match id with | some i => Json.str i | none => Json.null)])
+    let ops := match body.getObjVal? "ops" with
+      | .ok (.arr xs) => xs
+      | _ => #[body.getObjValD "op"]
+    match applyOps source ops with
+    | .ok (out, made) => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out),
+        ("id", match made.back? with | some (_, i) => Json.str i | none => Json.null),
+        ("made", Json.arr (made.map fun (k, i) => Json.mkObj [("op", k), ("id", i)]))])
     | .error e => return Response.jsonError 400 e
   | "POST", "/api/layout" =>
     let fresh := match body.getObjVal? "fresh" with | .ok (.bool b) => b | _ => false
-    match layoutAll (jStr body "source") fresh with
+    let ids := match body.getObjVal? "ids" with
+      | .ok (.arr xs) => xs.filterMap fun x => match x with | .str s => some s | _ => none
+      | _ => #[]
+    match (if ids.isEmpty then layoutAll (jStr body "source") fresh else layoutSome (jStr body "source") ids) with
     | .ok out => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out)])
     | .error e => return Response.jsonError 400 e
   | _, _ => return Response.notFound

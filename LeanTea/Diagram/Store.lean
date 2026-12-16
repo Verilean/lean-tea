@@ -113,6 +113,35 @@ def opOfJson (j : Json) : Except String Op := do
   | "reconnect" => return .reconnect (← nat? j "index") (← str? j "src") (← str? j "dst")
   | t => throw s!"unknown edit '{t}'"
 
+/-- `"$k"` in an op stands for the id op `k` of the same list made. -/
+private partial def resolveRefs (made : Std.HashMap Nat String) : Json → Json
+  | .str s =>
+    if s.startsWith "$" then
+      match (s.drop 1).toString.toNat? with
+      | some k => .str (made.getD k s)
+      | none => .str s
+    else .str s
+  | .arr xs => .arr (xs.map (resolveRefs made))
+  | .obj kvs => Json.mkObj (kvs.toList.map fun (k, v) => (k, resolveRefs made v))
+  | j => j
+
+/-- Make `ops` in order on `src`, as one change. An op may name a node
+    or group an earlier op of the list made as `"$k"`. Gives the text
+    and, for each op that made something, its number and the new id. -/
+def applyOps (src : String) (ops : Array Json) : Except String (String × Array (Nat × String)) := do
+  let mut text := src
+  let mut made : Std.HashMap Nat String := {}
+  let mut list : Array (Nat × String) := #[]
+  for i in [0:ops.size] do
+    match (opOfJson (resolveRefs made ops[i]!)).bind (apply text ·) with
+    | .ok (t, id) =>
+      text := t
+      if let some id := id then
+        made := made.insert i id
+        list := list.push (i, id)
+    | .error e => throw s!"op {i}: {e}"
+  return (text, list)
+
 /-! ## The store -/
 
 /-- Letters, digits, `-`, `_` and `.`, at most 64, not starting with `.`. -/

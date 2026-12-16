@@ -115,3 +115,4 @@ body {
 .canvas .bend { fill: var(--accent); stroke: #fff; cursor: move; }
 .canvas .addbend { fill: #fff; stroke: var(--accent); stroke-width: 1.2; cursor: copy; opacity: 0.85; }
 .canvas .handle.glue { fill: #34a853; stroke: #34a853; }
+.canvas .guide { stroke: #e8336b; stroke-width: 1; stroke-dasharray: 4 3; }

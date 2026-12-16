@@ -157,6 +157,26 @@ def editing : LSpec := group "Edits write only what they must" [
      (t.splitOn "%% @route B C straight").length == 2),
   it "deleting a node removes the comments of its links"
     (((ok (apply (sample ++ "%% @via A B 1,2\n%% @port A B L R\n") (.delete #["B"] #[]))).splitOn "%% @").length == 2),
+  it "several ops as one change, naming what an earlier one made as $k"
+    (match applyOps sample #[
+        Lean.Json.mkObj [("type", "add"), ("label", "X"), ("x", 0), ("y", 0)],
+        Lean.Json.mkObj [("type", "add"), ("label", "Y"), ("x", 0), ("y", 100)],
+        Lean.Json.mkObj [("type", "connect"), ("src", "$0"), ("dst", "$1")]] with
+     | .ok (t, made) => made == #[(0, "n1"), (1, "n2")] && (t.splitOn "  n1 --> n2\n").length == 2
+     | .error _ => false),
+  it "a failing op in a list names its number"
+    (match applyOps sample #[Lean.Json.mkObj [("type", "label"), ("id", "nope"), ("label", "x")]] with
+     | .error e => e.startsWith "op 0:"
+     | .ok _ => false),
+  it "laying out only some boxes keeps where they start and moves nothing else"
+    (match layoutSome sample #["A", "B"] with
+     | .ok t =>
+       let g2 := (parse t).graph
+       let corner (bs : Array Box) := (min bs[0]!.x bs[1]!.x, min bs[0]!.y bs[1]!.y)
+       (g2.node? "C").bind (·.pos) == none &&
+         corner (g2.boxes.extract 0 2) == corner (g.boxes.extract 0 2) &&
+         ((g2.boxes)[0]!.x < (g2.boxes)[1]!.x)
+     | .error _ => false),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]

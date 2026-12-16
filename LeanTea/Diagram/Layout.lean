@@ -264,4 +264,26 @@ def layoutAll (src : String) (fresh : Bool := false) : Except String String := d
   let (out, _) ← apply src (.move moves)
   return out
 
+/-- Lay out only the boxes `ids` (and the links among them) again, in
+    ranks along the direction, keeping the top-left corner of what they
+    cover where it was. -/
+def layoutSome (src : String) (ids : Array String) : Except String String := do
+  let d := parse src
+  unless d.isFlowchart do throw "only flowcharts can be laid out"
+  let g := d.graph
+  let now := g.boxes
+  let pick := (List.range g.nodes.size).filter (fun i => ids.contains g.nodes[i]!.id) |>.toArray
+  if pick.isEmpty then throw "select the boxes to lay out"
+  let sub : Graph := { g with
+    nodes := pick.map fun i => { g.nodes[i]! with pos := none },
+    edges := g.edges.filter fun e => ids.contains e.src && ids.contains e.dst }
+  let fresh := sub.boxes
+  let x0 := pick.foldl (fun m i => min m now[i]!.x) now[pick[0]!]!.x
+  let y0 := pick.foldl (fun m i => min m now[i]!.y) now[pick[0]!]!.y
+  let fx := fresh.foldl (fun m b => min m b.x) fresh[0]!.x
+  let fy := fresh.foldl (fun m b => min m b.y) fresh[0]!.y
+  let moves := (sub.nodes.zip fresh).map fun (n, b) => (n.id, b.x - fx + x0, b.y - fy + y0)
+  let (out, _) ← apply src (.move moves)
+  return out
+
 end LeanTea.Diagram
