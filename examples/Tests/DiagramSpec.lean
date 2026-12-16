@@ -446,7 +446,7 @@ def mcpText (j : Lean.Json) : String × Bool :=
 def mcp : IO LSpec := do
   let st ← Store.open none
   let call (tool : String) (args : List (String × Lean.Json)) :=
-    McpTools.callTool st "mcp" tool (Lean.Json.mkObj args)
+    McpTools.callTool st "mcp" false tool (Lean.Json.mkObj args)
   let (_, e0) := mcpText (← call "diagram_set" [("name", "m"), ("source", "flowchart TB\n  A --> B\n"), ("baseRev", 0)])
   let rev : Nat := ((← st.get? "m").map (·.rev)).getD 0
   let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "C"), ("x", 200), ("y", 40)],
@@ -462,7 +462,7 @@ def mcp : IO LSpec := do
   let by_ := ((← st.get? "m").map (·.by_)).getD ""
   let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
   /- A host that names the AI: kept with the revision and in the history. -/
-  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" "diagram_set"
+  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" false "diagram_set"
     (Lean.Json.mkObj [("name", "m"), ("source", "flowchart TB\n  Z\n"), ("baseRev", (rev3 : Lean.Json))]))
   let named := ((← st.get? "m").map (·.by_)).getD ""
   let kept := ((← st.revisions "m").back?.map (·.by_)).getD ""
@@ -575,6 +575,54 @@ def waiting : IO LSpec := do
       (got2 == r1 && took2 ≥ 400 && took2 < 2000) s!"{took2} ms"
   ]
 
+/-- With proposals on, an AI's writes wait for a person: nothing changes
+    until one is accepted (a save from the revision it was made on) or
+    rejected; a wait on the proposals wakes when one comes. -/
+def proposing : IO LSpec := do
+  let st ← Store.open none
+  let call (tool : String) (args : List (String × Lean.Json)) :=
+    McpTools.callTool st "mcp" true tool (Lean.Json.mkObj args)
+  let src := "flowchart TB\n  A --> B\n"
+  let r0 := match ← st.save "p" src 0 "page" with | .saved r => r | _ => 0
+  -- A wait on the proposals, woken by one.
+  let stamp0 ← st.proposalStamp "p"
+  let w ← IO.asTask (st.waitChange "p" r0 5000 (stamp := some stamp0))
+  IO.sleep 100
+  let t0 ← IO.monoMsNow
+  let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "label"), ("id", "A"), ("label", "Alpha")]]
+  let (t1, e1) := mcpText (← call "diagram_edit" [("name", "p"), ("baseRev", (r0 : Lean.Json)), ("ops", ops)])
+  let woke ← IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
+  let unchanged := ((← st.get? "p").map (·.source)) == some src
+  let held ← st.proposals "p"
+  let pid := (held[0]?.map (·.id)).getD 0
+  let accepted ← st.accept "p" pid "page"
+  let now ← st.get? "p"
+  let afterAccept ← st.proposals "p"
+  -- One proposed, then the diagram moves on: it cannot be taken, only rejected.
+  let r1 : Nat := (now.map (·.rev)).getD 0
+  let _ ← call "diagram_set" [("name", "p"), ("source", "flowchart TB\n  Z\n"), ("baseRev", (r1 : Lean.Json))]
+  let _ ← st.save "p" "flowchart TB\n  A[Alpha] --> B\n  C\n" r1 "page"
+  let pid2 := (((← st.proposals "p")[0]?).map (·.id)).getD 0
+  let stale ← st.accept "p" pid2 "page"
+  let rejected ← st.reject "p" pid2
+  let left ← st.proposals "p"
+  let (_, eRemove) := mcpText (← call "diagram_remove" [("name", "p"), ("baseRev", (r1 : Lean.Json))])
+  let (_, eNew) := mcpText (← call "diagram_set" [("name", "q"), ("source", src), ("baseRev", 0)])
+  let noQ := (← st.get? "q").isNone
+  return group "Proposals" [
+    it "an AI's edit is held, not saved" (!e1 && (t1.splitOn "proposed").length > 1 && unchanged && held.size == 1) t1,
+    it "a wait on the proposals wakes when one comes" (woke == r0 && took < 1000) s!"{took} ms",
+    it "accepted, it is saved from its revision, as made by the AI and accepted by the page"
+      ((match accepted with | .saved _ => true | _ => false) &&
+        (now.map (·.source)) == some "flowchart TB\n  A[Alpha] --> B\n" &&
+        (now.map (·.by_)) == some "mcp (accepted by page)" && afterAccept.isEmpty),
+    it "made from a revision the diagram moved on from, it is not taken; it can be rejected"
+      ((match stale with | .conflict _ => true | _ => false) && rejected && left.isEmpty),
+    it "removing is left to a person" eRemove,
+    it "a new diagram is proposed too, not made" (!eNew && noQ)
+  ]
+
 /-- With a token, only requests carrying it (and `/mcp`) reach the
     handler; the refusal says nothing of the token. -/
 def guard : IO LSpec := do
@@ -616,7 +664,8 @@ def main : IO Unit := do
   let k ← DiagramSpec.disk
   let rv ← DiagramSpec.restart
   let wt ← DiagramSpec.waiting
+  let pr ← DiagramSpec.proposing
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, t])
   if code != 0 then IO.Process.exit code.toUInt8

@@ -58,6 +58,21 @@ says `page:NAME` or `mcp:NAME` (1 to 64 printable characters; anything
 else is left out). The header is taken as the host sends it, so a host
 that names authors removes any such header coming from the browser.
 
+## Proposals
+
+With `LEANTEA_MCP_MODE=propose`, an AI's writes over MCP
+(`diagram_set`, `diagram_edit`, `diagram_layout`) are held as proposals
+instead of saved, and `diagram_remove` is refused. The page shows them;
+a person looks at the picture, then accepts (a save from the revision
+the proposal was made on, refused if the diagram moved meanwhile) or
+rejects it. Proposals are kept while the server runs, 20 a diagram.
+
+* `GET  /api/proposals?name=N` → `{props, proposals: [{id, baseRev, by, at, source, scene}]}`
+* `POST /api/proposal/accept {name, id}` → `{rev}`, or 409 as a save
+* `POST /api/proposal/reject {name, id}`
+* `GET  /api/wait?name=N&rev=R&props=P` also returns when the proposals
+  move on from `P` (the `props` a previous answer gave)
+
 ## MCP
 
 `POST /mcp` serves the same diagrams to an AI (`Diagram.Mcp`):
@@ -173,8 +188,23 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
     | none => return Response.json 200 (Json.mkObj [("revisions", Json.arr (revs.map fun v =>
         Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_)]))])
   | "GET", "/api/wait" =>
-    let rev ← store.waitChange (param "name") ((param "rev").toNat?.getD 0)
-    return Response.json 200 (Json.mkObj [("rev", rev)])
+    let name := param "name"
+    let rev ← store.waitChange name ((param "rev").toNat?.getD 0) (stamp := (param "props").toNat?)
+    return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name)])
+  | "GET", "/api/proposals" =>
+    let name := param "name"
+    let ps ← store.proposals name
+    return Response.json 200 (Json.mkObj [("props", ← store.proposalStamp name),
+      ("proposals", Json.arr (ps.map fun p => Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_),
+        ("at", p.at_), ("source", p.source), ("scene", scene p.source)]))])
+  | "POST", "/api/proposal/accept" =>
+    match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
+    | .saved rev => return Response.json 200 (Json.mkObj [("rev", rev)])
+    | .conflict now => return Response.json 409 (conflictJson now)
+    | .refused why => return Response.jsonError 400 why
+  | "POST", "/api/proposal/reject" =>
+    if ← store.reject (jStr body "name") (jNat body "id") then return Response.json 200 (Json.mkObj [("rejected", true)])
+    else return Response.jsonError 404 "no such proposal"
   | "POST", "/api/save" =>
     let source := jStr body "source"
     return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev")
@@ -236,9 +266,12 @@ def serveMain (args : List String) : IO Unit := do
   IO.println s!"diagram_serve: http://{a.host}:{a.port}/"
   let loopback := a.host == "localhost" || a.host.startsWith "127."
   let token ← LeanTea.Mcp.tokenFromEnv
+  /- With LEANTEA_MCP_MODE=propose, an AI's writes wait for a person. -/
+  let propose := (← IO.getEnv "LEANTEA_MCP_MODE") == some "propose"
+  if propose then IO.println "diagram_serve: MCP writes are held as proposals"
   let mcp : Option (String → LeanTea.Mcp.HttpHandler) :=
     if loopback || token.isSome then
-      some fun by_ => LeanTea.Mcp.httpHandler (McpTools.handler store by_)
+      some fun by_ => LeanTea.Mcp.httpHandler (McpTools.handler store by_ propose)
         { token, loopbackOnly := loopback && a.allowHosts.isEmpty }
     else none
   if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"

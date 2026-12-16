@@ -196,3 +196,4 @@ body {
 .canvas .handle.pin { fill: #fff; stroke: #e8336b; }
 .canvas-wrap.drawing, .canvas-wrap.drawing .canvas * { cursor: crosshair !important; }
 .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
+.bar.proposal { background: var(--accent-soft); border-bottom-color: var(--accent); }
