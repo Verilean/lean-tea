@@ -25,10 +25,13 @@ which is what actually runs.
 | `42` `-7` | `42` `-7` | integers |
 | `0xff` | `255` | hex literal is parsed; emitted as decimal |
 | `3.14` `-0.5` | `3.14` `-0.5` | float literal text copied verbatim — no round-trip rounding |
-| `"hello"` | `"hello"` | only double-quoted strings; no template literals |
+| `"hello"` | `"hello"` | double-quoted strings |
+| `` `a ${x} b` `` | `` `a ${x} b` `` | template literal; `${…}` takes any expression, nesting is fine |
 | `true` `false` `null` | `true` `false` `null` | |
 | `[1, 2, 3]` | `[1, 2, 3]` | array literal |
-| `{x: 1, y: 2}` | `{x: 1, y: 2}` | **unquoted keys only**; no computed `[k]: v` |
+| `{x: 1, y: 2}` | `{x: 1, y: 2}` | object literal; keywords are fine as keys |
+| `{"a-b": 1}` `{[k]: v}` `{x}` | same | quoted key, computed key, shorthand |
+| `[...xs, 4]` `{...o, k: v}` | same | spread in array and object literals |
 | `-- line comment` | (none) | `//` is not a comment in LeanJs |
 
 ### Access and call
@@ -36,9 +39,10 @@ which is what actually runs.
 | LeanJs | JavaScript | Notes |
 |---|---|---|
 | `obj.field` | `obj.field` | dot access |
-| `obj?.field` | `obj?.field` | optional chaining (single hop only) |
+| `obj?.a?.b` `obj?.a.b` | same | optional chaining; any number of hops, mixed with `.` |
 | `arr[i]` | `arr[i]` | indexing |
 | `f(a, b)` | `f(a, b)` | call |
+| `f(...xs)` `new C(...xs)` | same | spread arguments (the arity check is skipped for that call) |
 | `new C(a, b)` | `new C(a, b)` | constructor |
 | `obj.method(a)` | `obj.method(a)` | works as dot + call combination |
 
@@ -47,12 +51,13 @@ which is what actually runs.
 | LeanJs | JavaScript | Notes |
 |---|---|---|
 | `a + b` | `(a + b)` | always parenthesised by emitter |
-| `a == b` | `(a == b)` | **loose equality** — no `===` form |
+| `a == b` | `(a == b)` | loose equality |
 | `a != b` | `(a != b)` | |
+| `a === b` `a !== b` | `(a === b)` `(a !== b)` | strict equality (`==` / `!=` on the Lean side) |
 | `a && b` `\|\|` | `(a && b)` | logical |
 | `!cond` | `(!cond)` | unary not |
 | `0 - x` | `(0 - x)` | unary minus on a non-literal — use the binary form |
-| (no ternary) | `cond ? a : b` | use `if cond then a else b` instead |
+| (no ternary) | `cond ? a : b` | `if cond then a else b` is already an expression and emits a ternary; `?` is kept for `?.` |
 | `lhs <- value` | `(lhs = value)` | **assignment uses `<-`**, not `=`; emits as a JS assignment expression |
 
 ### Statements and control flow
@@ -63,6 +68,8 @@ which is what actually runs.
 | `let x := v; rest` | `((x) => rest)(v)` | `let` is also expression-shaped, via an IIFE |
 | `let _ := side_effect; rest` | (side effect then `rest`) | the idiomatic "do this for effect" pattern; `_` discards the value |
 | `do <stmts>` | `(() => { <stmts> })()` | statement block (sync IIFE); entry point for the loops/mutation below |
+| `let {a, b: c} := o; …` `let [x, _, y] := xs; …` | `const a = o.a; …` | destructuring, with defaults (`{a = 1}`) and array rest (`[h, ...t]`); also in parameters `fun ({x, y}) => …` |
+| `try s catch e => h finally f` | `try { s } catch (e) { h } finally { f }` | Lean's shape; each part is a statement or `( a; b )`; `catch _ =>` drops the binder; in expression position it runs in an IIFE |
 | `for v in xs do s` | `for (const v of xs) { s }` | for-of; numeric ranges via a `range(lo,hi,step)` helper |
 | `while c do s` | `while (c) { s }` | statement loop (inside `do` / async body) |
 | `let mut x := v; rest` | `let x = v; rest` | reassignable binding; `x := e` reassigns |
@@ -97,12 +104,9 @@ runtime convention so `match` can dispatch and bind fields.
 |---|---|
 | `for` / `while` | available inside a `do` block (or async body) — see the syntax table above |
 | top-level `var` mutation | a small mutable record + helper externs |
-| `===` strict equality | LeanJs only emits `==`; compare type explicitly if needed |
 | ternary `?:` | `if c then a else b` |
-| template literals | string concatenation: `"hello " + name` |
-| destructuring `{a, b} = obj` | name each one: `let a := obj.a; let b := obj.b; …` |
-| spread `...args` | wrap an FFI: `extern js "(...xs) => f(...xs)" fSpread` |
-| `try/catch` | not in the subset; let JS propagate, handle in the host |
+| object rest `{a, ...others}` in a pattern | take the fields you need; array rest `[h, ...t]` is supported |
+| `throw` | an `extern js "(e) => { throw e }" raise` |
 | classes with `this` | `inductive` + plain functions, or an `extern js` shim |
 
 ### Things LeanJs has, JavaScript doesn't
@@ -163,6 +167,8 @@ program "JS-only" in the spec runner:
 * `import` declarations
 * `obj.field <- value` and `arr[i] <- value` assignment
 * `obj?.field` optional chaining
+* `...` spread, and object literals with a spread or a computed key
+* `try` / `catch` / `finally`
 * `null`
 * Top-level expression statements (boot calls)
 
