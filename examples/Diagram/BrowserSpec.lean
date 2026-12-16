@@ -765,6 +765,40 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "deleted" gone "yes"
     settled
   ,
+  it "an image turns with its box; lines alone are exported; a half-drawn line stays with its diagram" do
+    settled
+    /- An image node turned a quarter: the picture is turned too. -/
+    let img := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZQAwAP2wF+/YBfBYAAAAASUVORK5CYII="
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'imgturn', source: " ++ jsLit ("flowchart LR\n  I@{ img: \"" ++ img ++ "\", label: \"Image\" }\n") ++
+      ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "imgturn" "Image"
+    discard <| js "(() => { S.sel = new Set(['I']); render(); return 'ok' })()"
+    click "#rotate"; waitCode "%% @look I turn:90"; settled
+    expect "the image is turned" (contains (← js "document.querySelector('.node[data-id=\"I\"] image').getAttribute('transform') || ''") "rotate(90")
+    /- A diagram with only a line exports it, whole and as a selection. -/
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'onlyline', source: " ++ jsLit "flowchart LR\n%% @line line1 40,40 200,40 200,100 stroke:#c00\n" ++
+      ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "onlyline" "@line line1"
+    let whole ← js "window.__exportSvg(false)"
+    expect "the whole diagram: the line" (whole.startsWith "<svg" && contains whole "fline") (whole.take 120).toString
+    discard <| js "(() => { clearSel(); S.selLines.add('line1'); render(); return 'ok' })()"
+    let part ← js "window.__exportSvg(true)"
+    expect "the selection: the line" (part.startsWith "<svg" && contains part "fline") (part.take 120).toString
+    /- Two points down, then another diagram opened: nothing is drawn there. -/
+    click "#tool-line"
+    let (bx, by_) ← onScreen "[300, 300]"
+    clickAt bx by_
+    clickAt (bx + 80) by_
+    discard <| js "(() => { location.hash = 'imgturn'; return 'ok' })()"
+    waitCode "Image"
+    key "Enter"
+    pause 600
+    settled
+    expect "no line on the other diagram" (!contains (← code) "@line") (← code)
+    expectEq "and the tool is off" (← js "String(S.tool)") "null"
+  ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled
     -- On a diagram of its own, so spec stays.

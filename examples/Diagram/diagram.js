@@ -468,6 +468,8 @@ async function open (name) {
     return
   }
   S.name = name
+  // A line half drawn belongs to the diagram it was drawn on.
+  if (S.tool) setTool(null)
   const me = ++S.opened
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('api/get?name=' + encodeURIComponent(name))
@@ -1432,7 +1434,10 @@ function render () {
         const tr = lookTransform(ix + size / 2, iy + size / 2, lk)
         iconInto(tr ? el('g', { transform: tr }, e) : e, n.icon, ix, iy, size)
       }
-      else if (/^(https?:|data:image\/)/.test(n.img)) el('image', { href: n.img, x: ix, y: iy, width: size, height: size }, e)
+      else if (/^(https?:|data:image\/)/.test(n.img)) {
+        const tr = lookTransform(ix + size / 2, iy + size / 2, lk)
+        el('image', Object.assign({ href: n.img, x: ix, y: iy, width: size, height: size }, tr ? { transform: tr } : {}), e)
+      }
       for (const b of e.querySelectorAll('.body')) paint(b, n.style)
       const p = textPlace(n, n.x + 8, n.x + n.w - 8)
       paintText(textInto(e, n.label, p.x, iy + size + 4 + 9 * n.label.split('\n').length, '', p.anchor), n.style)
@@ -1560,6 +1565,13 @@ function contentBox (onlySel) {
   const gb = groupBoxes(new Set())
   const gs = sc.groups.filter(g => !onlySel || sel.has(g.id)).map(g => gb.get(g.id))
   bs = bs.concat(gs)
+  // Lines on their own count too, by the box around their points.
+  for (const l of sc.lines || []) {
+    if (onlySel && !S.selLines.has(l.id)) continue
+    const xs = l.points.map(q => q.x); const ys = l.points.map(q => q.y)
+    const x = Math.min(...xs); const y = Math.min(...ys)
+    bs.push({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y })
+  }
   if (!bs.length) return null
   const x0 = Math.min(...bs.map(b => b.x)); const y0 = Math.min(...bs.map(b => b.y))
   const x1 = Math.max(...bs.map(b => b.x + b.w)); const y1 = Math.max(...bs.map(b => b.y + b.h))
@@ -1567,7 +1579,7 @@ function contentBox (onlySel) {
 }
 
 function fit () {
-  const b = contentBox(S.sel.size > 0) || contentBox(false)
+  const b = contentBox(S.sel.size > 0 || S.selLines.size > 0) || contentBox(false)
   if (!b) return
   const w = $('wrap')
   S.zoom = Math.max(0.3, Math.min(3, Math.min((w.clientWidth - 60) / (b.w + 40), (w.clientHeight - 60) / (b.h + 40))))
@@ -1669,6 +1681,7 @@ function standaloneSvg (onlySel) {
     const sel = selWithInside()
     copy.querySelectorAll('.node').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
     copy.querySelectorAll('.group').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.fline').forEach(n => { if (!S.selLines.has(n.dataset.line)) n.remove() })
     copy.querySelectorAll('.edge').forEach(n => {
       const ed = S.scene.edges[+n.dataset.edge]
       if (!ed || !sel.has(ed.src) || !sel.has(ed.dst)) n.remove()
@@ -1695,7 +1708,7 @@ async function output (how) {
   }
   if (how === 'print') { window.print(); return }
   const onlySel = how.endsWith('-sel')
-  if (onlySel && !S.sel.size) { setStatus('Select what to export first'); return }
+  if (onlySel && !S.sel.size && !S.selLines.size) { setStatus('Select what to export first'); return }
   const out = standaloneSvg(onlySel)
   if (!out) { setStatus('Nothing to export'); return }
   if (how.startsWith('svg')) {
