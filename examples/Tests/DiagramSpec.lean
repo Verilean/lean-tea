@@ -201,6 +201,19 @@ def editing : LSpec := group "Edits write only what they must" [
   it "a link keeps its linkStyle when its kind changes"
     (let t := "flowchart LR\n  A --> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"
      ok (apply t (.setEdge 0 "==>" none)) == "flowchart LR\n  A ==> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"),
+  it "a link cut out of A & B --> C by a new kind keeps its linkStyle"
+    (let t := "flowchart LR\n  A & B --> C\n  D --> E\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"
+     let out := ok (apply t (.setEdge 0 "==>" none))
+     let gg := (parse out).graph
+     let red := (List.range gg.edges.size).filter fun k => (out.splitOn s!"linkStyle {k} stroke:red").length > 1
+     red.map (fun k => gg.edges[k]!.src ++ gg.edges[k]!.kind ++ gg.edges[k]!.dst) == ["A==>C"] &&
+       (out.splitOn "stroke:blue").length == 2),
+  it "a link reconnected out of A & B --> C keeps its linkStyle"
+    (let t := "flowchart LR\n  A & B --> C\n  D\n  linkStyle 1 stroke:red\n"
+     let out := ok (apply t (.reconnect 1 "B" "D"))
+     let gg := (parse out).graph
+     let red := (List.range gg.edges.size).filter fun k => (out.splitOn s!"linkStyle {k} stroke:red").length > 1
+     red.map (fun k => gg.edges[k]!.src ++ gg.edges[k]!.dst) == ["BD"]),
   it "a link keeps its linkStyle when its kind changes and a twin follows it"
     (let t := "flowchart LR\n  A --> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"
      ok (apply t (.setEdge 0 "-.->" none)) == "flowchart LR\n  A -.-> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"),

@@ -349,6 +349,35 @@ def spec : Spec := group "Diagram editor in a browser" [
     let saved ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => j.source)"
     expect "both are saved" (contains saved "Z[Late]" && contains saved "%% typed meanwhile") saved
   ,
+  it "edits waiting in line are not made on a diagram opened after them, nor on the same one opened again" do
+    settled
+    let text := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
+    for n in ["qold", "qnew"] do
+      let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+        " body: JSON.stringify({ name: '" ++ n ++ "', source: " ++ jsLit text ++ ", baseRev: 0 }) }).then(r => String(r.status))")
+      expectEq s!"saved {n}" st "200"
+    let wait (n : String) : StepM Unit := do
+      let ok ← js ("(async () => { for (let i = 0; i < 100; i++) { if (window.diagramState().name === '" ++ n ++ "'" ++
+        " && document.getElementById('code').value.includes('Alpha')) return 'yes';" ++
+        " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+      expectEq s!"opened {n}" ok "yes"
+    discard <| js "(() => { location.hash = 'qold'; return 'ok' })()"
+    wait "qold"
+    -- Two edits in line, each held 700 ms; then away and back again.
+    discard <| js ("(async () => { const f = window.__fetch = window.fetch;" ++
+      " window.fetch = (u, o) => String(u).includes('/api/op')" ++
+      " ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o);" ++
+      " op({ type: 'label', id: 'A', label: 'First' }); op({ type: 'label', id: 'B', label: 'Second' });" ++
+      " await new Promise(r => setTimeout(r, 150)); location.hash = 'qnew';" ++
+      " await new Promise(r => setTimeout(r, 300)); location.hash = 'qold'; return 'ok' })()")
+    pause 2500
+    discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
+    settled
+    for n in ["qold", "qnew"] do
+      let got ← js ("fetch('/api/get?name=" ++ n ++ "').then(r => r.json()).then(j => j.source)")
+      expectEq s!"{n} unchanged" got text
+    expectEq "the page shows it unchanged" (← code) text
+  ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled
     -- On a diagram of its own, so spec stays.

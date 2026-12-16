@@ -27,6 +27,8 @@ const S = {
   arrow: '-->', snap: true, zoom: 1,
   undo: [], redo: [],
   saving: null, saveTimer: 0, sceneTimer: 0, conflict: null, watching: 0,
+  // One more each time a diagram is opened, the same one again too.
+  opened: 0,
   drag: null, hover: null, editing: null
 }
 
@@ -245,10 +247,11 @@ async function open (name) {
     return
   }
   S.name = name
+  const me = ++S.opened
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('/api/get?name=' + encodeURIComponent(name))
   // Another diagram was opened while this one was on its way.
-  if (S.name !== name) return
+  if (S.opened !== me) return
   S.rev = r.json.rev || 0
   S.by = r.json.by
   S.source = S.saved = r.json.source || ''
@@ -409,13 +412,15 @@ function setSource (text, scene, opts) {
 // A request made on the text, answered for the text it was sent with.
 // When the text changes on the way (typing, undo, a change from
 // elsewhere) the answer is not taken: the request is made again on the
-// text there now, so nothing written meanwhile is lost. Null when the
-// page went to another diagram.
-async function onText (path, body) {
+// text there now, so nothing written meanwhile is lost. Null when a
+// diagram was opened since the request was asked for (`opened`), even
+// the same one again: it is not made on that one.
+async function onText (path, body, opened) {
   for (let i = 0; i < 3; i++) {
-    const name = S.name, sent = S.source
+    if (S.opened !== opened) return null
+    const sent = S.source
     const r = await api(path, body(sent))
-    if (S.name !== name) return null
+    if (S.opened !== opened) return null
     if (S.source === sent || r.status !== 200) return r
   }
   return { status: 409, json: { error: 'Not made: the text kept changing; try again' } }
@@ -426,8 +431,9 @@ async function onText (path, body) {
 // what an earlier one made as "$k".
 let queue = Promise.resolve()
 function op (o) {
+  const opened = S.opened
   const p = queue.then(async () => {
-    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o })
+    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o }, opened)
     if (!r) return null
     if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); render(); return null }
     setSource(r.json.source, r.json.scene)
@@ -439,7 +445,7 @@ function op (o) {
 
 async function tidy () {
   const ids = selNodes()
-  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true })
+  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true }, S.opened)
   if (!r) return
   if (r.status === 200) setSource(r.json.source, r.json.scene)
   else setStatus(r.json.error || 'Cannot lay out this diagram')
