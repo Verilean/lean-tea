@@ -77,6 +77,8 @@ built), **planned**.
 | 5.4 | Rename a group by double-clicking its title. | done |
 | 5.5 | Fold a group into one box and open it again (`%% @fold`); links to what it holds go to its box. | done |
 | 5.6 | Links to and from a group, drawn and made by dragging. | done |
+| 5.7 | Frames for regions and zones: Frame adds an empty group; a selected group is drawn bigger by dragging its corner (`%% @pos GID X Y W H`), and still grows to hold what is in it; boxes dropped inside go into it. | done |
+| 5.8 | An icon by a group's title (`%% @look GID icon:pack:name`): Shift+click an icon in the library with the group selected. | done |
 
 ## 6. Arranging
 

@@ -497,6 +497,7 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
   | .setStyle .. => throw "architecture diagrams have no styles"
   | .setLook .. => throw "architecture services are not turned, layered or shadowed"
   | .addLine .. | .setLine .. => throw "architecture diagrams have no free lines"
+  | .addFrame .. => throw "add a group to an architecture diagram with group"
 
 /-- Make `op` in an architecture diagram. -/
 def apply (src : String) (op : Op) : Except String (String × Option String) := do

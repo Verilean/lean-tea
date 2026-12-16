@@ -239,16 +239,27 @@ def Graph.groupBoxes (g : Graph) (boxes : Array Box) : Array (String × Box) := 
     let kids := (g.nodes.mapIdx fun i n => (i, n)).filter (·.2.parent == some gr.id) |>.map (boxes[·.1]!)
     let subs := (g.groups.filter (·.parent == some gr.id)).filterMap (done.get? ·.id)
     let all := kids ++ subs
-    let b : Box :=
-      if all.isEmpty then
-        let r := boxes.foldl (fun m b => max m b.right) 0
-        { x := snap (r + 80), y := 40, w := 160, h := 100 }
+    let held : Option Box :=
+      if all.isEmpty then none
       else
         let x0 := all.foldl (fun m b => min m b.x) all[0]!.x
         let y0 := all.foldl (fun m b => min m b.y) all[0]!.y
         let x1 := all.foldl (fun m b => max m b.right) all[0]!.right
         let y1 := all.foldl (fun m b => max m b.bottom) all[0]!.bottom
-        { x := x0 - 20, y := y0 - 40, w := (x1 - x0 + 40).toNat, h := (y1 - y0 + 60).toNat }
+        some { x := x0 - 20, y := y0 - 40, w := (x1 - x0 + 40).toNat, h := (y1 - y0 + 60).toNat }
+    /- A frame drawn by hand, grown to hold what is in it. -/
+    let frame : Option Box := match gr.pos, gr.size with
+      | some (x, y), some (w, h) => some { x, y, w, h }
+      | _, _ => none
+    let b : Box := match held, frame with
+      | some a, some f =>
+        let x0 := min a.x f.x; let y0 := min a.y f.y
+        { x := x0, y := y0, w := (max a.right f.right - x0).toNat, h := (max a.bottom f.bottom - y0).toNat }
+      | some a, none => a
+      | none, some f => f
+      | none, none =>
+        let r := boxes.foldl (fun m b => max m b.right) 0
+        { x := snap (r + 80), y := 40, w := 160, h := 100 }
     done := done.insert gr.id b
   return g.groups.map fun gr => (gr.id, done.getD gr.id default)
 
@@ -289,7 +300,10 @@ def scene (src : String) : Json :=
     let groups := (g.groups.zip gbs).map fun (gr, (_, b)) =>
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[])),
-        ("folded", gr.folded)]
+        ("folded", gr.folded), ("look", sj gr.look),
+        ("frame", match gr.pos, gr.size with
+          | some (x, y), some (w, h) => Json.mkObj [("x", x), ("y", y), ("w", w), ("h", h)]
+          | _, _ => Json.null)]
     let edges := g.edges.mapIdx fun i e =>
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
