@@ -508,6 +508,45 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- Revisions after the store is opened again (a restart) never match
+    ones from before, even when the history holds one ahead of the
+    clock (the clock went back). -/
+def restart : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-rev-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let r1 := match ← st.save "d" "flowchart TB\n  A\n" 0 "test" with | .saved r => r | _ => 0
+  let r2 := match ← st.save "d" "flowchart TB\n  B\n" r1 "test" with | .saved r => r | _ => 0
+  let st2 ← Store.open (some dir)
+  let read2 := ((← st2.get? "d").map (·.rev)).getD 0
+  let r3 := match ← st2.save "d" "flowchart TB\n  C\n" read2 "test" with | .saved r => r | _ => 0
+  /- A revision far ahead in the history, as if the clock went back. -/
+  let ahead : Nat := r3 + 1000000000
+  let hf := dir / ".history" / "d.jsonl"
+  IO.FS.writeFile hf ((← IO.FS.readFile hf) ++
+    (Lean.Json.mkObj [("rev", Lean.toJson ahead), ("by", "test"), ("at", Lean.toJson (0 : Nat)), ("source", "flowchart TB\n  D\n")]).compress ++ "\n")
+  let st3 ← Store.open (some dir)
+  let read3 := ((← st3.get? "d").map (·.rev)).getD 0
+  let r4 := match ← st3.save "d" "flowchart TB\n  E\n" read3 "test" with | .saved r => r | _ => 0
+  let stale := match ← st3.save "d" "flowchart TB\n  F\n" r2 "test" with | .conflict _ => true | _ => false
+  /- A diagram removed with the highest revision, then the clock back:
+     made again after a restart, it starts past that revision. -/
+  let read4 := ((← st3.get? "d").map (·.rev)).getD 0
+  let rd := match ← st3.save "d" "flowchart TB\n  G\n" read4 "test" with | .saved r => r | _ => 0
+  let gone := match ← st3.remove "d" rd with | .saved _ => true | _ => false
+  let st4 ← Store.open (some dir)
+  let again := match ← st4.save "d" "flowchart TB\n  H\n" 0 "test" with | .saved r => r | _ => 0
+  let staleAfter := match ← st4.save "d" "flowchart TB\n  I\n" rd "test" with | .conflict _ => true | _ => false
+  IO.FS.removeDirAll dir
+  return group "Revisions across a restart" [
+    it "saves are numbered upward" (0 < r1 && r1 < r2),
+    it "opened again, the diagram and the next save are past every earlier revision"
+      (r2 < read2 && read2 < r3),
+    it "past one the history holds ahead of the clock too" (ahead < read3 && read3 < r4),
+    it "a save from before the restart is refused" stale,
+    it "a diagram removed with the highest revision and made again after a restart starts past it; a save from before is refused"
+      (gone && rd > ahead && again > rd && staleAfter) s!"{rd} {again}"
+  ]
+
 /-- A wait for a change wakes when the diagram is saved, not on a timer;
     a save of another diagram does not end it; nothing saved, it ends at
     its time. -/
@@ -575,8 +614,9 @@ end DiagramSpec
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let rv ← DiagramSpec.restart
   let wt ← DiagramSpec.waiting
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, wt, t])
+    DiagramSpec.architecture, m, k, rv, wt, t])
   if code != 0 then IO.Process.exit code.toUInt8

@@ -308,12 +308,16 @@ private def nowMs : IO Nat := do
   let t ← Std.Time.Timestamp.now
   return t.toMillisecondsSinceUnixEpoch.val.toNat
 
-/-- A store, with the diagrams found in `dir` (if given). -/
+/-- A store, with the diagrams found in `dir` (if given).
+
+    Revisions are numbered from the wall clock in milliseconds, and never
+    at or below one kept in the history on disk, so a revision read
+    before a restart (of the process or the machine) never matches one
+    handed out after it, even if the clock went back. -/
 def Store.open (dir : Option System.FilePath) : IO Store := do
-  let start ← IO.monoMsNow
-  let clock ← IO.mkRef start
   let mut m : Std.HashMap String Entry := {}
   let mut h : Std.HashMap String (Array Revision) := {}
+  let mut found : Array (String × String) := #[]
   if let some d := dir then
     if ← d.pathExists then
       for e in ← d.readDir do
@@ -321,13 +325,26 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
         if n.endsWith ".mmd" then
           let name := (n.dropEnd 4).toString
           if validName name then
-            let src ← IO.FS.readFile e.path
-            m := m.insert name { source := src, rev := start, by_ := "file" }
+            found := found.push (name, ← IO.FS.readFile e.path)
             let hf := historyFile d name
             if ← hf.pathExists then
               let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
                 (Json.parse l).toOption.bind revisionOf?
               h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
+  /- Every history on disk counts, a removed diagram's too (its history
+     stays), so a revision it had is never handed out again. -/
+  let mut kept := h.fold (fun acc _ revs => revs.foldl (fun a r => max a r.rev) acc) 0
+  if let some d := dir then
+    let hd := d / ".history"
+    if ← hd.pathExists then
+      for e in ← hd.readDir do
+        if e.fileName.endsWith ".jsonl" then
+          for l in (← IO.FS.readFile e.path).splitOn "\n" do
+            if let some r := (Json.parse l).toOption.bind revisionOf? then kept := max kept r.rev
+  let start := max (← nowMs) (kept + 1)
+  for (name, src) in found do
+    m := m.insert name { source := src, rev := start, by_ := "file" }
+  let clock ← IO.mkRef start
   return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock, changed := ← LeanTea.Wake.new }
 
 /-- The revisions kept of `name`, oldest first. -/
@@ -354,7 +371,7 @@ private def Store.remember (s : Store) (name : String) (r : Revision) : IO Unit 
     catch e => IO.eprintln s!"diagram: could not keep the history of {name}: {e}"
 
 private def Store.nextRev (s : Store) : IO Nat := do
-  let now ← IO.monoMsNow
+  let now ← nowMs
   s.clock.modifyGet fun c => let r := max (c + 1) now; (r, r)
 
 def Store.list (s : Store) : IO (Array (String × Nat)) := do
