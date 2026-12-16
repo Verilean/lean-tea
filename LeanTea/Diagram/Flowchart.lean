@@ -109,6 +109,9 @@ inductive LineKind where
   | header (dir : String)
   /-- `%% @pos id x y [w h]` -/
   | pos (id : String) (x y : Int) (size : Option (Nat × Nat))
+  /-- `%% @route src dst style`: how links from `src` to `dst` are drawn
+      (`*` `*` for every link without one of its own). -/
+  | route (src dst style : String)
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -324,8 +327,12 @@ private partial def splitStmts (cs : List Char) (depth : Nat := 0) (inQ : Bool :
 private def parseInt? (s : String) : Option Int :=
   if s.startsWith "-" then (s.drop 1).toString.toNat?.map (fun n => -(n : Int)) else s.toNat?.map Int.ofNat
 
+/-- How a link may be drawn. -/
+def routeStyles : List String := ["elbow", "straight", "curved"]
+
 private def parsePos? (body : String) : Option LineKind :=
   match (body.splitOn " ").filter (!·.isEmpty) with
+  | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
   | ["@pos", id, x, y] => do
     return .pos id (← parseInt? x) (← parseInt? y) none
   | ["@pos", id, x, y, w, h] => do
@@ -407,6 +414,7 @@ def LineKind.print (indent : String) : LineKind → String
   | .header d => "flowchart " ++ d
   | .pos id x y none => s!"%% @pos {id} {x} {y}"
   | .pos id x y (some (w, h)) => s!"%% @pos {id} {x} {y} {w} {h}"
+  | .route a b st => s!"%% @route {a} {b} {st}"
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -443,6 +451,8 @@ structure Edge where
   kind : String
   label : Option String
   site : Site
+  /-- `elbow`, `straight` or `curved` (`%% @route`). -/
+  route : String := "elbow"
   deriving Repr, Inhabited
 
 structure Group where
@@ -526,10 +536,12 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut info : Std.HashMap String Node := {}
   let mut edges : Array Edge := #[]
   let mut pos : Std.HashMap String ((Int × Int) × Option (Nat × Nat)) := {}
+  let mut routes : Std.HashMap (String × String) String := {}
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
     | .pos id x y sz => pos := pos.insert id ((x, y), sz)
+    | .route a b st => routes := routes.insert (a, b) st
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -556,6 +568,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
                     label := l.label.map displayText,
                     site := { line := i, stmt := si, link := li, a, b } }
     | _ => pure ()
+  let dflt := routes.getD ("*", "*") "elbow"
+  edges := edges.map fun e => { e with route := routes.getD (e.src, e.dst) dflt }
   let nodes := order.map fun id =>
     let n := info.getD id { id, label := id }
     let p := pos.get? id

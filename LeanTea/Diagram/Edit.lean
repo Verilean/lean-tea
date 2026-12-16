@@ -33,6 +33,9 @@ inductive Op where
   | group (ids : Array String) (title : String)
   | ungroup (gid : String)
   | moveToGroup (ids : Array String) (target : Option String)
+  /-- How links are drawn (`routeStyles`); no edges: every link that
+      has no style of its own. -/
+  | setRoute (edges : Array Nat) (style : String)
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -98,7 +101,19 @@ private def setPos (d : Doc) (id : String) (x y : Int) (size : Option (Nat × Na
 
 private def dropPos (d : Doc) (ids : Std.HashSet String) : Doc :=
   { d with lines := d.lines.filter fun l =>
-      match l.kind with | .pos i _ _ _ => !ids.contains i | _ => true }
+      match l.kind with
+      | .pos i _ _ _ => !ids.contains i
+      | .route a b _ => !ids.contains a && !ids.contains b
+      | _ => true }
+
+/-- Write `%% @route a b style`, replacing the one for `a b`; `elbow`
+    for one pair removes its line (elbow is what a link without one gets
+    unless `* *` says otherwise). -/
+private def setRouteLine (d : Doc) (a b st : String) : Doc :=
+  let k := LineKind.route a b st
+  match d.lines.findIdx? (fun l => match l.kind with | .route x y _ => x == a && y == b | _ => false) with
+  | some i => { d with lines := d.lines.set! i (mkLine "" k) }
+  | none => { d with lines := d.lines.push (mkLine "" k) }
 
 /-- An unused id: `pfx1`, `pfx2`, … -/
 private def fresh (g : Graph) (pfx : String) : String := Id.run do
@@ -419,6 +434,14 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       (cut.filter (fun s => s.line == li && s.stmt == si)).map (fun s => (s.link, s.a, s.b)))
     let some gr' := d.graph.group? gid | throw s!"no group {gr.id}"
     return ((dropPos (unwrap d gr') (({} : Std.HashSet String).insert gid)).render, none)
+  | .setRoute idxs st =>
+    unless routeStyles.contains st do throw s!"unknown line style {st}"
+    if idxs.isEmpty then return ((setRouteLine d "*" "*" st).render, none)
+    let mut d := d
+    for i in idxs do
+      let some e := g.edges[i]? | throw s!"no edge {i}"
+      d := setRouteLine d e.src e.dst st
+    return (d.render, none)
   | .moveToGroup ids target =>
     for id in ids do unless known g id do throw s!"no node {id}"
     match target with

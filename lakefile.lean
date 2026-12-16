@@ -751,6 +751,17 @@ lean_exe diagram_spec where
   srcDir := "examples"
   root := `Tests.DiagramSpec
 
+/-- The diagram editor: Mermaid text and picture edited together. -/
+lean_exe diagram_serve where
+  srcDir := "examples"
+  root := `Diagram.Serve
+
+/-- The diagram editor in a real browser over CDP; needs `diagram_serve`
+    and a Chrome with remote debugging. -/
+lean_exe diagram_browser_spec where
+  srcDir := "examples"
+  root := `Diagram.BrowserSpec
+
 /-- Offline tests for `LeanTea.Vision` (parsing, frames, image FFI,
     ANSI rendering, script actions, answer-cache replay). No model. -/
 lean_exe vision_spec where

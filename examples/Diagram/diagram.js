@@ -1,0 +1,921 @@
+'use strict'
+// The diagram editor: the picture on the left, its Mermaid text on the
+// right, one diagram behind both. Typing redraws the picture; work on the
+// picture is sent to the server as an edit (`/api/op`), which rewrites only
+// the lines that change and hands back the new text and picture. Every
+// change is saved from the revision it was made on (`/api/save`); a change
+// made meanwhile elsewhere is never written over.
+
+const SVGNS = 'http://www.w3.org/2000/svg'
+const GRID = 20
+const SHAPES = [
+  ['rect', 'Box'], ['round', 'Rounded'], ['stadium', 'Pill'], ['decision', 'Decision'],
+  ['circle', 'Circle'], ['cylinder', 'Database'], ['hexagon', 'Hexagon'],
+  ['subroutine', 'Subroutine'], ['lean-right', 'Input / output'], ['trapezoid', 'Trapezoid'],
+  ['flag', 'Flag'], ['double-circle', 'Double circle']
+]
+const ARROWS = [
+  ['-->', 'Arrow'], ['---', 'Line'], ['-.->', 'Dotted arrow'], ['-.-', 'Dotted line'],
+  ['==>', 'Thick arrow'], ['===', 'Thick line'], ['--o', 'Circle end'], ['--x', 'Cross end'],
+  ['<-->', 'Both ways']
+]
+
+const S = {
+  name: 'main', rev: 0, by: null,
+  source: '', saved: '', scene: null,
+  sel: new Set(), selEdges: new Set(),
+  arrow: '-->', snap: true, zoom: 1,
+  undo: [], redo: [],
+  saving: null, saveTimer: 0, sceneTimer: 0, conflict: null, watching: 0,
+  drag: null, hover: null, editing: null
+}
+
+const $ = id => document.getElementById(id)
+const el = (tag, attrs, parent) => {
+  const e = document.createElementNS(SVGNS, tag)
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k])
+  if (parent) parent.appendChild(e)
+  return e
+}
+const snapV = v => S.snap ? Math.round(v / GRID) * GRID : Math.round(v)
+
+async function api (path, body) {
+  const opts = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  }
+  const r = await fetch(path, opts)
+  let j = null
+  try { j = await r.json() } catch (_) {}
+  return { status: r.status, json: j || {} }
+}
+
+// ── Page ──
+
+function build () {
+  const app = $('app')
+  app.innerHTML = ''
+  const tb = document.createElement('div')
+  tb.className = 'toolbar'
+  tb.innerHTML =
+    '<select id="pick" title="Diagram"></select>' +
+    '<button id="new" title="New diagram">New</button>' +
+    '<span class="sep"></span><span class="palette" id="palette"></span>' +
+    '<span class="sep"></span>' +
+    '<select id="arrow" title="Arrow for new links"></select>' +
+    '<select id="line" title="How links are drawn: the selected links, or every link when none is selected">' +
+    '<option value="elbow">Elbow</option><option value="straight">Straight</option><option value="curved">Curved</option></select>' +
+    '<select id="shape" title="Shape of the selected boxes" disabled><option value="">Shape…</option></select>' +
+    '<span class="sep"></span>' +
+    '<button id="group" title="Group (Ctrl+G)">Group</button>' +
+    '<button id="ungroup" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>' +
+    '<button id="delete" title="Delete (Del)">Delete</button>' +
+    '<span class="sep"></span>' +
+    '<button id="undo" title="Undo (Ctrl+Z)">Undo</button>' +
+    '<button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>' +
+    '<button id="tidy" title="Lay out every box again">Tidy</button>' +
+    '<span class="sep"></span>' +
+    '<button id="zoomout" title="Zoom out">−</button><button id="zoomin" title="Zoom in">+</button>' +
+    '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
+    '<span class="status" id="status"></span>'
+  app.appendChild(tb)
+  const bar = document.createElement('div')
+  bar.className = 'bar'; bar.id = 'bar'; bar.hidden = true
+  bar.innerHTML = '<span id="bar-text"></span>' +
+    '<button id="keep">Save mine over theirs</button><button id="take">Take theirs</button>'
+  app.appendChild(bar)
+  const main = document.createElement('div')
+  main.className = 'main'
+  main.innerHTML =
+    '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
+    '<div class="notice" id="notice" hidden></div></div>' +
+    '<div class="code"><div class="code-head">Mermaid</div>' +
+    '<textarea id="code" spellcheck="false" autocomplete="off"></textarea>' +
+    '<div class="hint">Drag boxes; drag from a dot to link; double-click to rename or to add a box. ' +
+    'Places are kept as %% @pos comments.</div></div>'
+  app.appendChild(main)
+
+  const pal = $('palette')
+  for (const [shape, title] of SHAPES.slice(0, 8)) {
+    const b = document.createElement('button')
+    b.className = 'shape'; b.title = title; b.draggable = true; b.dataset.shape = shape
+    const s = el('svg', { viewBox: '0 0 52 36' }, b)
+    shapeInto(s, shape, 3, 3, 46, 30)
+    b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-shape', shape) })
+    b.addEventListener('click', () => addAtView(shape))
+    pal.appendChild(b)
+  }
+  for (const [k, t] of ARROWS) $('arrow').add(new Option(t + '  ' + k, k))
+  for (const [k, t] of SHAPES) $('shape').add(new Option(t, k))
+
+  $('arrow').addEventListener('change', e => { S.arrow = e.target.value })
+  $('line').addEventListener('change', e => {
+    const edges = [...S.selEdges]
+    op(edges.length ? { type: 'route', edges, style: e.target.value } : { type: 'route', style: e.target.value })
+  })
+  $('shape').addEventListener('change', e => {
+    const v = e.target.value
+    e.target.value = ''
+    if (v) for (const id of selNodes()) op({ type: 'shape', id, shape: v })
+  })
+  $('group').addEventListener('click', groupSel)
+  $('ungroup').addEventListener('click', ungroupSel)
+  $('delete').addEventListener('click', deleteSel)
+  $('undo').addEventListener('click', undo)
+  $('redo').addEventListener('click', redo)
+  $('tidy').addEventListener('click', tidy)
+  $('zoomin').addEventListener('click', () => setZoom(S.zoom * 1.25))
+  $('zoomout').addEventListener('click', () => setZoom(S.zoom / 1.25))
+  $('snap').addEventListener('change', e => { S.snap = e.target.checked })
+  $('new').addEventListener('click', newDiagram)
+  $('pick').addEventListener('change', e => open(e.target.value))
+  $('keep').addEventListener('click', keepMine)
+  $('take').addEventListener('click', takeTheirs)
+
+  const code = $('code')
+  code.addEventListener('input', () => {
+    if (S.undo[S.undo.length - 1] !== S.source && !S.typing) S.undo.push(S.source)
+    S.typing = true
+    S.redo = []
+    S.source = code.value
+    clearTimeout(S.sceneTimer)
+    S.sceneTimer = setTimeout(() => { S.typing = false; redrawFromText() }, 220)
+    scheduleSave()
+  })
+  code.addEventListener('keydown', e => {
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      const a = code.selectionStart
+      code.setRangeText('    ', a, code.selectionEnd, 'end')
+      code.dispatchEvent(new Event('input'))
+    }
+  })
+
+  const svg = $('svg')
+  svg.addEventListener('pointerdown', onDown)
+  svg.addEventListener('pointermove', onMove)
+  svg.addEventListener('pointerup', onUp)
+  // The picture is drawn again on every press, so the two presses of a
+  // double click land on different elements and no dblclick comes:
+  // count them on mousedown instead.
+  svg.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 2) onDouble(e) })
+  svg.addEventListener('pointerleave', () => { if (!S.drag) setHover(null) })
+  const wrap = $('wrap')
+  wrap.addEventListener('keydown', onKey)
+  wrap.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/x-shape')) e.preventDefault() })
+  wrap.addEventListener('drop', e => {
+    const shape = e.dataTransfer.getData('text/x-shape')
+    if (!shape) return
+    e.preventDefault()
+    const p = toDiagram(e)
+    addNode(shape, p.x - 50, p.y - 20, groupAt(p, new Set()))
+  })
+  wrap.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return
+    e.preventDefault()
+    setZoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))
+  }, { passive: false })
+}
+
+function setStatus (t) { $('status').textContent = t }
+
+function setZoom (z) {
+  S.zoom = Math.max(0.3, Math.min(3, z))
+  render()
+}
+
+// ── Loading and saving ──
+
+async function refreshList () {
+  const r = await api('/api/list')
+  const pick = $('pick')
+  const names = (r.json.diagrams || []).map(d => d.name)
+  if (!names.includes(S.name)) names.push(S.name)
+  names.sort()
+  pick.innerHTML = ''
+  for (const n of names) pick.add(new Option(n, n))
+  pick.value = S.name
+}
+
+async function open (name) {
+  if (S.source !== S.saved && !confirm('This diagram has changes not saved yet. Leave it?')) {
+    $('pick').value = S.name
+    return
+  }
+  S.name = name
+  history.replaceState(null, '', '#' + encodeURIComponent(name))
+  const r = await api('/api/get?name=' + encodeURIComponent(name))
+  S.rev = r.json.rev || 0
+  S.by = r.json.by
+  S.source = S.saved = r.json.source || ''
+  if (S.rev === 0 && !S.source) {
+    S.source = 'flowchart TB\n'
+    S.saved = ''
+  }
+  S.undo = []; S.redo = []
+  S.sel.clear(); S.selEdges.clear()
+  hideConflict()
+  $('code').value = S.source
+  S.scene = r.json.scene || null
+  if (!S.scene) await redrawFromText()
+  else render()
+  await refreshList()
+  watch()
+  setStatus(S.rev ? 'Saved' : 'New')
+}
+
+async function newDiagram () {
+  const n = prompt('Name of the new diagram (letters, digits, - _ .)', '')
+  if (!n) return
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(n)) { alert('Letters, digits, - _ and . only'); return }
+  await open(n)
+}
+
+function scheduleSave () {
+  clearTimeout(S.saveTimer)
+  setStatus('Editing…')
+  S.saveTimer = setTimeout(save, 700)
+}
+
+// One save at a time; a change made while one is on its way is saved
+// when it comes back.
+async function save () {
+  if (S.conflict) return
+  if (S.saving) { S.saveAgain = true; return }
+  const text = S.source
+  if (text === S.saved) { setStatus('Saved'); return }
+  if (!text.trim()) { setStatus('Empty text is not saved'); return }
+  S.saving = text
+  setStatus('Saving…')
+  try {
+    const r = await api('/api/save', { name: S.name, source: text, baseRev: S.rev })
+    if (r.status === 200) {
+      S.rev = r.json.rev
+      S.saved = text
+      S.by = 'page'
+      setStatus('Saved')
+      if (S.rev && !$('pick').querySelector('option[value="' + CSS.escape(S.name) + '"]')) refreshList()
+    } else if (r.status === 409) {
+      showConflict(r.json)
+    } else {
+      setStatus('Not saved: ' + (r.json.error || ('HTTP ' + r.status)))
+    }
+  } catch (e) {
+    setStatus('Not saved: ' + e.message)
+  } finally {
+    S.saving = null
+  }
+  if (S.saveAgain || (S.source !== S.saved && !S.conflict)) { S.saveAgain = false; scheduleSave() }
+}
+
+function showConflict (c) {
+  S.conflict = c
+  $('bar-text').textContent = c.rev
+    ? 'This diagram was changed elsewhere' + (c.by ? ' (by ' + c.by + ')' : '') + ' while you were editing. Your text is kept here.'
+    : 'This diagram was removed elsewhere while you were editing. Your text is kept here.'
+  $('bar').hidden = false
+  setStatus('Not saved')
+}
+
+function hideConflict () { S.conflict = null; $('bar').hidden = true }
+
+async function keepMine () {
+  const c = S.conflict
+  if (!c) return
+  S.rev = c.rev || 0
+  hideConflict()
+  await save()
+}
+
+async function takeTheirs () {
+  const c = S.conflict
+  hideConflict()
+  if (!c || c.source == null) { S.rev = 0; S.saved = ''; return }
+  S.rev = c.rev; S.by = c.by
+  setSource(c.source, null, { save: false })
+  S.saved = c.source
+  setStatus('Saved')
+}
+
+// Changes made elsewhere (another page, an AI over MCP) come in here.
+async function watch () {
+  const me = ++S.watching
+  while (me === S.watching) {
+    let r
+    try {
+      r = await api('/api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev)
+    } catch (_) {
+      await new Promise(res => setTimeout(res, 2000))
+      continue
+    }
+    if (me !== S.watching) return
+    const rev = r.json.rev
+    if (rev === undefined || rev === S.rev || S.saving) continue
+    const g = await api('/api/get?name=' + encodeURIComponent(S.name))
+    if (me !== S.watching || g.json.rev === S.rev) continue
+    if (S.source === S.saved && !S.drag && !S.editing) {
+      S.rev = g.json.rev; S.by = g.json.by
+      S.undo.push(S.source)
+      S.source = S.saved = g.json.source || ''
+      $('code').value = S.source
+      S.scene = g.json.scene
+      render()
+      setStatus('Updated by ' + (g.json.by || 'someone'))
+    } else {
+      showConflict({ rev: g.json.rev, source: g.json.rev ? g.json.source : null, by: g.json.by })
+    }
+  }
+}
+
+// ── Text and picture ──
+
+async function redrawFromText () {
+  const text = S.source
+  const r = await api('/api/scene', { source: text })
+  if (text !== S.source) return
+  S.scene = r.json
+  render()
+}
+
+// A new text from an edit: into the editor, the picture, the undo list.
+function setSource (text, scene, opts) {
+  opts = opts || {}
+  if (opts.undo !== false && text !== S.source) { S.undo.push(S.source); S.redo = [] }
+  S.source = text
+  const code = $('code')
+  if (code.value !== text) {
+    const top = code.scrollTop
+    code.value = text
+    code.scrollTop = top
+  }
+  if (scene) { S.scene = scene; render() } else redrawFromText()
+  if (opts.save !== false) scheduleSave()
+}
+
+// Edits go one after another, each on the text the last one left.
+let queue = Promise.resolve()
+function op (o) {
+  const p = queue.then(async () => {
+    const r = await api('/api/op', { source: S.source, op: o })
+    if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); return null }
+    setSource(r.json.source, r.json.scene)
+    return r.json.id
+  })
+  queue = p.catch(() => null)
+  return p
+}
+
+async function tidy () {
+  const r = await api('/api/layout', { source: S.source, fresh: true })
+  if (r.status === 200) setSource(r.json.source, r.json.scene)
+  else setStatus(r.json.error || 'Cannot lay out this diagram')
+}
+
+function undo () {
+  if (!S.undo.length) return
+  S.redo.push(S.source)
+  setSource(S.undo.pop(), null, { undo: false })
+}
+
+function redo () {
+  if (!S.redo.length) return
+  S.undo.push(S.source)
+  setSource(S.redo.pop(), null, { undo: false })
+}
+
+// ── Drawing ──
+
+function shapeInto (parent, shape, x, y, w, h) {
+  const cls = { class: 'body' }
+  const poly = pts => el('polygon', Object.assign({ points: pts.map(p => p.join(',')).join(' ') }, cls), parent)
+  const r = x + w; const b = y + h; const cx = x + w / 2; const cy = y + h / 2
+  const k = Math.min(16, w / 5)
+  switch (shape) {
+    case 'round': return el('rect', Object.assign({ x, y, width: w, height: h, rx: 10 }, cls), parent)
+    case 'stadium': return el('rect', Object.assign({ x, y, width: w, height: h, rx: h / 2 }, cls), parent)
+    case 'circle': return el('ellipse', Object.assign({ cx, cy, rx: w / 2, ry: h / 2 }, cls), parent)
+    case 'double-circle': {
+      el('ellipse', Object.assign({ cx, cy, rx: w / 2, ry: h / 2 }, cls), parent)
+      return el('ellipse', Object.assign({ cx, cy, rx: w / 2 - 5, ry: h / 2 - 5 }, cls), parent)
+    }
+    case 'decision': return poly([[cx, y], [r, cy], [cx, b], [x, cy]])
+    case 'hexagon': return poly([[x + k, y], [r - k, y], [r, cy], [r - k, b], [x + k, b], [x, cy]])
+    case 'lean-right': return poly([[x + k, y], [r, y], [r - k, b], [x, b]])
+    case 'lean-left': return poly([[x, y], [r - k, y], [r, b], [x + k, b]])
+    case 'trapezoid': return poly([[x + k, y], [r - k, y], [r, b], [x, b]])
+    case 'trapezoid-alt': return poly([[x, y], [r, y], [r - k, b], [x + k, b]])
+    case 'flag': return poly([[x, y], [r, y], [r, b], [x, b], [x + k, cy]])
+    case 'cylinder': {
+      const e = Math.min(8, h / 5)
+      el('path', Object.assign({
+        d: `M${x},${y + e} A${w / 2},${e} 0 0 1 ${r},${y + e} V${b - e} A${w / 2},${e} 0 0 1 ${x},${b - e} Z`
+      }, cls), parent)
+      return el('path', { d: `M${x},${y + e} A${w / 2},${e} 0 0 0 ${r},${y + e}`, class: 'body', 'fill-opacity': 0 }, parent)
+    }
+    case 'subroutine': {
+      el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent)
+      el('line', { x1: x + 8, y1: y, x2: x + 8, y2: b, class: 'body' }, parent)
+      return el('line', { x1: r - 8, y1: y, x2: r - 8, y2: b, class: 'body' }, parent)
+    }
+    default: return el('rect', Object.assign({ x, y, width: w, height: h, rx: 2 }, cls), parent)
+  }
+}
+
+function textInto (parent, label, cx, cy, cls) {
+  const lines = String(label).split('\n')
+  const t = el('text', { x: cx, y: cy - (lines.length - 1) * 8.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
+  lines.forEach((l, i) => {
+    const s = el('tspan', { x: cx, dy: i ? 17 : 0 }, t)
+    s.textContent = l
+  })
+  return t
+}
+
+function boxOf (id) {
+  const sc = S.scene
+  return sc.nodes.find(n => n.id === id) || sc.groups.find(g => g.id === id)
+}
+
+// The group boxes, computed again around what they hold (as the server
+// does), leaving out boxes being dragged so a group does not follow them.
+function groupBoxes (skip) {
+  const sc = S.scene
+  const out = new Map()
+  for (const g of sc.groups.slice().reverse()) {
+    const kids = sc.nodes.filter(n => n.parent === g.id && !skip.has(n.id))
+      .concat(sc.groups.filter(c => c.parent === g.id && !skip.has(c.id)).map(c => out.get(c.id)))
+    if (!kids.length) { out.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h }); continue }
+    const x0 = Math.min(...kids.map(b => b.x)); const y0 = Math.min(...kids.map(b => b.y))
+    const x1 = Math.max(...kids.map(b => b.x + b.w)); const y1 = Math.max(...kids.map(b => b.y + b.h))
+    out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
+  }
+  return out
+}
+
+// An orthogonal connector between two boxes, leaving and entering by the
+// sides that face each other.
+// Where the segment from a box's center towards p leaves the box.
+function border (b, p) {
+  const cx = b.x + b.w / 2; const cy = b.y + b.h / 2
+  const dx = p[0] - cx; const dy = p[1] - cy
+  if (!dx && !dy) return [cx, cy]
+  const t = Math.min(dx ? (b.w / 2) / Math.abs(dx) : Infinity, dy ? (b.h / 2) / Math.abs(dy) : Infinity)
+  return [cx + dx * t, cy + dy * t]
+}
+
+// A link between two boxes: `elbow` (orthogonal, leaving and entering by
+// the sides that face each other), `straight`, or `curved`.
+function route (a, b, style) {
+  const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }
+  const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+  if (a === b) {
+    const x = a.x + a.w; const y = a.y + a.h / 2
+    return path([[x, y - 8], [x + 24, y - 8], [x + 24, y + 8], [x, y + 8]], [x + 24, y])
+  }
+  if (style === 'straight') {
+    const p1 = border(a, [cb.x, cb.y]); const p2 = border(b, [ca.x, ca.y])
+    return path([p1, p2], [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2])
+  }
+  const e = elbow(a, b, ca, cb)
+  if (style === 'curved') {
+    const [p1, q1, q2, p2] = e.pts
+    const c1 = [(p1[0] + q1[0]) / 2 + (q1[0] - p1[0]) / 2, (p1[1] + q1[1]) / 2 + (q1[1] - p1[1]) / 2]
+    const c2 = [(p2[0] + q2[0]) / 2 + (q2[0] - p2[0]) / 2, (p2[1] + q2[1]) / 2 + (q2[1] - p2[1]) / 2]
+    return { d: `M${p1.join(',')} C${c1.join(',')} ${c2.join(',')} ${p2.join(',')}`, mid: [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2] }
+  }
+  return path(e.pts, e.mid)
+}
+
+function path (pts, mid) { return { d: 'M' + pts.map(p => p.join(',')).join(' L'), mid } }
+
+function elbow (a, b, ca, cb) {
+  const dx = cb.x - ca.x; const dy = cb.y - ca.y
+  const apart = (lo1, hi1, lo2, hi2) => hi1 < lo2 || hi2 < lo1
+  const horiz = apart(a.x, a.x + a.w, b.x, b.x + b.w) &&
+    (Math.abs(dx) * (a.h + b.h) >= Math.abs(dy) * (a.w + b.w) || !apart(a.y, a.y + a.h, b.y, b.y + b.h))
+  if (horiz) {
+    const x1 = dx > 0 ? a.x + a.w : a.x; const x2 = dx > 0 ? b.x : b.x + b.w
+    const mx = Math.round((x1 + x2) / 2)
+    return { pts: [[x1, ca.y], [mx, ca.y], [mx, cb.y], [x2, cb.y]], mid: [mx, (ca.y + cb.y) / 2] }
+  }
+  const y1 = dy > 0 ? a.y + a.h : a.y; const y2 = dy > 0 ? b.y : b.y + b.h
+  const my = Math.round((y1 + y2) / 2)
+  return { pts: [[ca.x, y1], [ca.x, my], [cb.x, my], [cb.x, y2]], mid: [(ca.x + cb.x) / 2, my] }
+}
+
+function defs (svg) {
+  const d = el('defs', {}, svg)
+  const p = el('pattern', { id: 'grid', width: 100, height: 100, patternUnits: 'userSpaceOnUse' }, d)
+  for (let i = 0; i < 100; i += GRID) {
+    el('line', { x1: i, y1: 0, x2: i, y2: 100, stroke: i ? 'var(--grid-minor)' : 'var(--grid-major)' }, p)
+    el('line', { x1: 0, y1: i, x2: 100, y2: i, stroke: i ? 'var(--grid-minor)' : 'var(--grid-major)' }, p)
+  }
+  const marker = (id, build, start) => {
+    const m = el('marker', { id, viewBox: '0 0 10 10', refX: start ? 1 : 9, refY: 5, markerWidth: 9, markerHeight: 9, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, d)
+    build(m)
+  }
+  marker('m-arrow', m => el('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#3c4043' }, m))
+  marker('m-circle', m => el('circle', { cx: 5, cy: 5, r: 4, fill: '#fff', stroke: '#3c4043', 'stroke-width': 1.5 }, m))
+  marker('m-cross', m => el('path', { d: 'M1,1 L9,9 M9,1 L1,9', stroke: '#3c4043', 'stroke-width': 1.6 }, m))
+}
+
+function render () {
+  const svg = $('svg')
+  svg.innerHTML = ''
+  const sc = S.scene
+  const notice = $('notice')
+  if (!sc || !sc.flowchart) {
+    svg.setAttribute('width', 0); svg.setAttribute('height', 0)
+    notice.hidden = false
+    notice.textContent = sc ? 'Only flowcharts are drawn here; this diagram is edited as text.' : ''
+    updateButtons()
+    return
+  }
+  notice.hidden = true
+  const drag = S.drag && S.drag.kind === 'move' ? S.drag : null
+  const moving = drag ? drag.moving : new Set()
+  const gb = groupBoxes(moving)
+  const all = sc.nodes.map(n => ({ x: n.x, y: n.y, w: n.w, h: n.h })).concat([...gb.values()])
+  const maxX = Math.max(800, ...all.map(b => b.x + b.w)) + 400
+  const maxY = Math.max(600, ...all.map(b => b.y + b.h)) + 400
+  svg.setAttribute('width', maxX * S.zoom)
+  svg.setAttribute('height', maxY * S.zoom)
+  svg.setAttribute('viewBox', `0 0 ${maxX} ${maxY}`)
+  defs(svg)
+  el('rect', { x: 0, y: 0, width: maxX, height: maxY, fill: 'url(#grid)', class: 'bg' }, svg)
+
+  const layerG = el('g', {}, svg)
+  for (const g of sc.groups) {
+    const b = gb.get(g.id)
+    const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
+    const e = el('g', { class: cls, 'data-id': g.id }, layerG)
+    el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e)
+    el('rect', { class: 'band', x: b.x, y: b.y, width: b.w, height: 28, 'data-band': g.id }, e)
+    const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
+    t.textContent = g.title
+  }
+  const boxes = new Map(sc.nodes.map(n => [n.id, n]))
+  for (const [k, v] of gb) boxes.set(k, v)
+  const layerE = el('g', {}, svg)
+  for (const ed of sc.edges) {
+    const a = boxes.get(ed.src); const b = boxes.get(ed.dst)
+    if (!a || !b) continue
+    const { d, mid } = route(a, b, ed.route)
+    const k = ed.kind
+    const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
+    const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
+    const line = el('path', { class: 'line', d }, e)
+    const end = k[k.length - 1]
+    if (end === '>') line.setAttribute('marker-end', 'url(#m-arrow)')
+    else if (end === 'o') line.setAttribute('marker-end', 'url(#m-circle)')
+    else if (end === 'x') line.setAttribute('marker-end', 'url(#m-cross)')
+    if (k[0] === '<') line.setAttribute('marker-start', 'url(#m-arrow)')
+    el('path', { class: 'hit', d, 'data-edge': ed.i }, e)
+    if (ed.label) {
+      const lg = el('g', { class: 'elabel', 'data-edge': ed.i }, e)
+      const w = Math.max(24, ed.label.length * 7 + 12)
+      el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i }, lg)
+      textInto(lg, ed.label, mid[0], mid[1])
+    }
+  }
+  const layerN = el('g', {}, svg)
+  for (const n of sc.nodes) {
+    const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
+    const e = el('g', { class: cls, 'data-id': n.id }, layerN)
+    shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
+    textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2)
+    if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
+  }
+  const over = el('g', { id: 'overlay' }, svg)
+  const one = selNodes()
+  if (one.length === 1 && !S.drag) {
+    const n = boxes.get(one[0])
+    el('rect', { class: 'resize', x: n.x + n.w - 4, y: n.y + n.h - 4, width: 9, height: 9, 'data-resize': n.id }, over)
+  }
+  if (S.hover && !S.drag) {
+    const n = boxes.get(S.hover)
+    if (n) {
+      const sides = [[n.x + n.w / 2, n.y], [n.x + n.w, n.y + n.h / 2], [n.x + n.w / 2, n.y + n.h], [n.x, n.y + n.h / 2]]
+      for (const [x, y] of sides) el('circle', { class: 'handle', cx: x, cy: y, r: 5, 'data-link': n.id }, over)
+    }
+  }
+  if (S.drag && S.drag.kind === 'marquee') {
+    const m = S.drag
+    el('rect', { class: 'marquee', x: Math.min(m.x0, m.x1), y: Math.min(m.y0, m.y1), width: Math.abs(m.x1 - m.x0), height: Math.abs(m.y1 - m.y0) }, over)
+  }
+  if (S.drag && S.drag.kind === 'link') {
+    const a = boxes.get(S.drag.src)
+    el('path', { class: 'rubber', d: `M${a.x + a.w / 2},${a.y + a.h / 2} L${S.drag.x},${S.drag.y}` }, over)
+  }
+  updateButtons()
+}
+
+function updateButtons () {
+  const flow = S.scene && S.scene.flowchart
+  $('group').disabled = !flow || S.sel.size === 0
+  $('ungroup').disabled = !flow || ![...S.sel].some(id => isGroup(id))
+  $('delete').disabled = !flow || (S.sel.size === 0 && S.selEdges.size === 0)
+  $('shape').disabled = !flow || selNodes().length === 0
+  $('undo').disabled = !S.undo.length
+  $('redo').disabled = !S.redo.length
+  $('tidy').disabled = !flow
+  $('line').disabled = !flow
+  const one = S.selEdges.size === 1 && S.scene && S.scene.edges[[...S.selEdges][0]]
+  if (one) $('line').value = one.route
+}
+
+// ── Selection and the mouse ──
+
+const isGroup = id => !!(S.scene && S.scene.groups.some(g => g.id === id))
+const selNodes = () => [...S.sel].filter(id => S.scene && S.scene.nodes.some(n => n.id === id))
+
+function toDiagram (e) {
+  const r = $('svg').getBoundingClientRect()
+  return { x: (e.clientX - r.left) / S.zoom, y: (e.clientY - r.top) / S.zoom }
+}
+
+// Everything inside a group, at any depth.
+function inside (gid) {
+  const sc = S.scene
+  const out = []
+  for (const n of sc.nodes) if (n.parent === gid) out.push(n.id)
+  for (const g of sc.groups) if (g.parent === gid) { out.push(g.id); out.push(...inside(g.id)) }
+  return out
+}
+
+// The innermost group whose box holds point p, leaving out `skip`.
+function groupAt (p, skip) {
+  const gb = groupBoxes(skip)
+  let best = null
+  for (const g of S.scene.groups) {
+    if (skip.has(g.id)) continue
+    const b = gb.get(g.id)
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) best = g.id
+  }
+  return best
+}
+
+function setHover (id) {
+  if (S.hover === id) return
+  S.hover = id
+  render()
+}
+
+function onDown (e) {
+  if (e.button !== 0 || !S.scene || !S.scene.flowchart) return
+  $('wrap').focus({ preventScroll: true })
+  const p = toDiagram(e)
+  const t = e.target
+  if (t.dataset.resize) {
+    const n = boxOf(t.dataset.resize)
+    S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
+  } else if (t.dataset.link) {
+    S.drag = { kind: 'link', src: t.dataset.link, x: p.x, y: p.y }
+  } else if (t.closest('[data-edge]') && !t.closest('.node')) {
+    const i = +t.closest('[data-edge]').dataset.edge
+    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    S.selEdges.add(i)
+    render()
+    return
+  } else if (t.closest('.node') || t.dataset.band) {
+    const id = t.dataset.band || t.closest('.node').dataset.id
+    if (!S.sel.has(id)) {
+      if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+      S.sel.add(id)
+    } else if (e.shiftKey) { S.sel.delete(id); render(); return }
+    startMove(p)
+  } else if (t.closest('.group')) {
+    // Inside a group but not on a box: select the group, or draw a
+    // selection box with Shift.
+    const id = t.closest('.group').dataset.id
+    if (e.shiftKey) S.drag = { kind: 'marquee', x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: true }
+    else {
+      if (!S.sel.has(id)) { S.sel.clear(); S.selEdges.clear(); S.sel.add(id) }
+      startMove(p)
+    }
+  } else {
+    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    S.drag = { kind: 'marquee', x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey }
+  }
+  $('svg').setPointerCapture(e.pointerId)
+  render()
+}
+
+function startMove (p) {
+  const moving = new Set()
+  for (const id of S.sel) { moving.add(id); if (isGroup(id)) inside(id).forEach(x => moving.add(x)) }
+  const start = new Map()
+  for (const n of S.scene.nodes) if (moving.has(n.id)) start.set(n.id, [n.x, n.y])
+  S.drag = { kind: 'move', x0: p.x, y0: p.y, moving, start, moved: false, target: undefined }
+}
+
+function onMove (e) {
+  const p = toDiagram(e)
+  const d = S.drag
+  if (!d) {
+    const n = e.target.closest && e.target.closest('.node')
+    if (n) setHover(n.dataset.id)
+    else if (!(e.target.dataset && e.target.dataset.link)) setHover(null)
+    return
+  }
+  if (d.kind === 'move') {
+    let dx = p.x - d.x0; let dy = p.y - d.y0
+    if (!d.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
+    d.moved = true
+    // Snap the first box's corner to the grid; the rest keep their offsets.
+    const [fx, fy] = d.start.values().next().value || [0, 0]
+    dx = snapV(fx + dx) - fx; dy = snapV(fy + dy) - fy
+    for (const n of S.scene.nodes) {
+      const s = d.start.get(n.id)
+      if (s) { n.x = s[0] + dx; n.y = s[1] + dy }
+    }
+    d.dx = dx; d.dy = dy
+    d.target = groupAt(p, d.moving)
+    render()
+  } else if (d.kind === 'marquee') {
+    d.x1 = p.x; d.y1 = p.y
+    const x0 = Math.min(d.x0, d.x1); const x1 = Math.max(d.x0, d.x1)
+    const y0 = Math.min(d.y0, d.y1); const y1 = Math.max(d.y0, d.y1)
+    if (!d.add) S.sel.clear()
+    for (const n of S.scene.nodes) {
+      if (n.x >= x0 && n.y >= y0 && n.x + n.w <= x1 && n.y + n.h <= y1) S.sel.add(n.id)
+    }
+    render()
+  } else if (d.kind === 'link') {
+    d.x = p.x; d.y = p.y
+    const over = document.elementsFromPoint(e.clientX, e.clientY)
+      .map(x => x.closest && x.closest('.node, .group')).find(x => x)
+    S.hoverTarget = over ? over.dataset.id : null
+    render()
+  } else if (d.kind === 'resize') {
+    const n = boxOf(d.id)
+    n.w = Math.max(40, snapV(d.w0 + p.x - d.x0))
+    n.h = Math.max(20, snapV(d.h0 + p.y - d.y0))
+    d.moved = true
+    render()
+  }
+}
+
+async function onUp (e) {
+  const d = S.drag
+  if (!d) return
+  S.drag = null
+  const p = toDiagram(e)
+  if (d.kind === 'move') {
+    if (!d.moved) { render(); return }
+    const moves = []
+    for (const n of S.scene.nodes) if (d.start.has(n.id)) moves.push({ id: n.id, x: n.x, y: n.y })
+    const top = [...S.sel]
+    const parentOf = id => (boxOf(id) || {}).parent || null
+    const target = d.target || null
+    render()
+    await op({ type: 'move', moves })
+    const going = top.filter(id => parentOf(id) !== target && !(target && inside(id).includes(target)) && id !== target)
+    if (going.length) await op({ type: 'moveTo', ids: going, group: target || undefined })
+  } else if (d.kind === 'marquee') {
+    render()
+  } else if (d.kind === 'link') {
+    const dst = S.hoverTarget
+    S.hoverTarget = null
+    render()
+    if (dst) await op({ type: 'connect', src: d.src, dst, kind: S.arrow })
+  } else if (d.kind === 'resize') {
+    const n = boxOf(d.id)
+    render()
+    if (d.moved) await op({ type: 'resize', id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })
+  }
+  void p
+}
+
+function onDouble (e) {
+  if (!S.scene || !S.scene.flowchart) return
+  const t = e.target
+  const p = toDiagram(e)
+  const nodeEl = t.closest('.node')
+  const edgeEl = t.closest('[data-edge]')
+  if (nodeEl) {
+    const n = boxOf(nodeEl.dataset.id)
+    editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
+  } else if (edgeEl) {
+    const ed = S.scene.edges[+edgeEl.dataset.edge]
+    const a = boxOf(ed.src); const b = boxOf(ed.dst)
+    const { mid } = route(a, b, ed.route)
+    editText(ed.label || '', { x: mid[0] - 60, y: mid[1] - 14, w: 120, h: 28 },
+      text => op({ type: 'edge', index: ed.i, kind: ed.kind, label: text || undefined }))
+  } else if (t.dataset.band || (t.closest('.group') && t.classList.contains('title'))) {
+    const g = S.scene.groups.find(x => x.id === (t.dataset.band || t.closest('.group').dataset.id))
+    const b = groupBoxes(new Set()).get(g.id)
+    editText(g.title, { x: b.x, y: b.y, w: Math.max(160, b.w), h: 28 }, text => op({ type: 'label', id: g.id, label: text }))
+  } else {
+    addNode('rect', p.x - 50, p.y - 20, groupAt(p, new Set()), true)
+  }
+}
+
+async function addNode (shape, x, y, group, edit) {
+  const id = await op({ type: 'add', label: 'New', shape, x: snapV(x), y: snapV(y), group: group || undefined })
+  if (!id) return
+  S.sel.clear(); S.selEdges.clear(); S.sel.add(id)
+  render()
+  const n = boxOf(id)
+  if (edit !== false && n) editText(n.label, n, text => op({ type: 'label', id, label: text }))
+}
+
+function addAtView (shape) {
+  const w = $('wrap')
+  addNode(shape, (w.scrollLeft + w.clientWidth / 2) / S.zoom - 50, (w.scrollTop + w.clientHeight / 2) / S.zoom - 20, null)
+}
+
+// A text field over a box; Enter keeps the text, Shift+Enter starts a new
+// line, Escape leaves it as it was.
+function editText (value, box, done) {
+  closeEditor()
+  const wrap = $('wrap')
+  const svgR = $('svg').getBoundingClientRect(); const wr = wrap.getBoundingClientRect()
+  const ta = document.createElement('textarea')
+  ta.className = 'inline-edit'
+  ta.value = value
+  ta.style.left = (svgR.left - wr.left + wrap.scrollLeft + box.x * S.zoom) + 'px'
+  ta.style.top = (svgR.top - wr.top + wrap.scrollTop + box.y * S.zoom) + 'px'
+  ta.style.width = Math.max(100, box.w * S.zoom) + 'px'
+  ta.style.height = Math.max(28, box.h * S.zoom) + 'px'
+  wrap.appendChild(ta)
+  S.editing = { ta, done, value }
+  ta.focus(); ta.select()
+  ta.addEventListener('keydown', e => {
+    e.stopPropagation()
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); closeEditor(true) }
+    if (e.key === 'Escape') { e.preventDefault(); closeEditor(false) }
+  })
+  ta.addEventListener('blur', () => closeEditor(true))
+}
+
+function closeEditor (keep) {
+  const ed = S.editing
+  if (!ed) return
+  S.editing = null
+  ed.ta.remove()
+  const text = ed.ta.value.trim()
+  $('wrap').focus({ preventScroll: true })
+  if (keep && text !== ed.value) ed.done(text)
+}
+
+// ── Commands ──
+
+async function groupSel () {
+  const ids = [...S.sel]
+  if (!ids.length) return
+  const id = await op({ type: 'group', ids, title: 'Group' })
+  if (!id) return
+  S.sel.clear(); S.sel.add(id)
+  render()
+  const b = groupBoxes(new Set()).get(id)
+  if (b) editText('Group', { x: b.x, y: b.y, w: Math.max(160, b.w), h: 28 }, text => op({ type: 'label', id, label: text }))
+}
+
+async function ungroupSel () {
+  for (const id of [...S.sel].filter(isGroup)) await op({ type: 'ungroup', id })
+  S.sel.clear()
+  render()
+}
+
+async function deleteSel () {
+  if (!S.sel.size && !S.selEdges.size) return
+  const ids = [...S.sel]; const edges = [...S.selEdges]
+  S.sel.clear(); S.selEdges.clear()
+  await op({ type: 'delete', ids, edges })
+}
+
+function nudge (dx, dy) {
+  const moving = new Set()
+  for (const id of S.sel) { moving.add(id); if (isGroup(id)) inside(id).forEach(x => moving.add(x)) }
+  const moves = S.scene.nodes.filter(n => moving.has(n.id)).map(n => ({ id: n.id, x: n.x + dx, y: n.y + dy }))
+  if (moves.length) op({ type: 'move', moves })
+}
+
+function onKey (e) {
+  if (S.editing || e.target.tagName === 'TEXTAREA') return
+  const mod = e.ctrlKey || e.metaKey
+  const k = e.key
+  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel() } else if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo() } else if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); redo() } else if (mod && (k === 'g' || k === 'G')) { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel() } else if (mod && (k === 'a' || k === 'A')) {
+    e.preventDefault()
+    S.sel = new Set(S.scene.nodes.map(n => n.id))
+    render()
+  } else if (k === 'Escape') { S.sel.clear(); S.selEdges.clear(); render() } else if (k.startsWith('Arrow') && S.sel.size) {
+    e.preventDefault()
+    const step = e.shiftKey ? 1 : GRID
+    nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)
+  } else if (k === 'F2' && selNodes().length === 1) {
+    const n = boxOf(selNodes()[0])
+    editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
+  }
+}
+
+// For tests and for a page that hosts the editor: nothing is on its way.
+window.diagramState = () => ({ name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
+window.diagramIdle = () => !S.saving && S.source === S.saved && !S.drag && !S.conflict
+
+window.addEventListener('beforeunload', e => {
+  if (S.source !== S.saved && S.source.trim()) { e.preventDefault(); e.returnValue = '' }
+})
+
+build()
+open(decodeURIComponent(location.hash.slice(1)) || 'main')
