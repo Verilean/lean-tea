@@ -455,6 +455,50 @@ def spec : Spec := group "Diagram editor in a browser" [
       " body: JSON.stringify({ name: 'spec', source: 'flowchart TB\\n  X\\n', baseRev: 1 }) }).then(r => String(r.status))")
     expectEq "status" st "409"
     expect "kept" (contains (← code) "Z[From elsewhere]")
+  ,
+  it "text typed while a picture edit is on its way is kept" do
+    settled
+    -- Hold every edit request 700 ms, then start one and type meanwhile.
+    discard <| js ("(() => { const f = window.__fetch = window.fetch;" ++
+      " window.fetch = (u, o) => String(u).includes('/api/op')" ++
+      " ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o);" ++
+      " op({ type: 'label', id: 'Z', label: 'Late' }); return 'ok' })()")
+    discard <| js ("(() => { const c = document.getElementById('code'); c.focus();" ++
+      " c.setSelectionRange(c.value.length, c.value.length); return 'ok' })()")
+    typeText "%% typed meanwhile\n"
+    waitCode "Z[Late]"
+    discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
+    expect "the typed line is kept" (contains (← code) "%% typed meanwhile") (← code)
+    settled
+    let saved ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => j.source)"
+    expect "both are saved" (contains saved "Z[Late]" && contains saved "%% typed meanwhile") saved
+  ,
+  it "taking a remove made elsewhere drops the text here, and it is not saved again" do
+    settled
+    -- On a diagram of its own, so spec stays.
+    discard <| js "(() => { location.hash = 'gone'; return 'ok' })()"
+    let opened ← js ("(async () => { for (let i = 0; i < 100; i++) { const s = window.diagramState();" ++
+      " if (s.name === 'gone' && document.getElementById('code').value) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "opened" opened "yes"
+    discard <| js ("(() => { const c = document.getElementById('code'); c.focus();" ++
+      " c.setSelectionRange(c.value.length, c.value.length); return 'ok' })()")
+    typeText "  G[Gone]\n"
+    settled
+    let rev ← js "fetch('/api/get?name=gone').then(r => r.json()).then(j => String(j.rev))"
+    typeText "%% not saved\n"
+    let st ← js ("fetch('/api/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'gone', baseRev: " ++ rev ++ " }) }).then(r => String(r.status))")
+    expectEq "removed" st "200"
+    waitFor "#bar:not([hidden])" (timeoutMs := 10000)
+    let (x, y) ← center "#take"
+    clickAt x y
+    pause 1500
+    let state ← js "JSON.stringify(window.diagramState())"
+    expect "nothing unsaved" (contains state "\"unsaved\":false" && contains state "\"conflict\":false") state
+    expectEq "text" (← code) ""
+    let got ← js "fetch('/api/get?name=gone').then(r => r.json()).then(j => String(j.rev || 0))"
+    expectEq "still removed" got "0"
 ]
 
 end DiagramBrowserSpec
@@ -462,6 +506,9 @@ end DiagramBrowserSpec
 def main : IO Unit := do
   let cdpBase := (← IO.getEnv "CHROME_CDP_URL").getD "http://127.0.0.1:9222"
   let appBase := (← IO.getEnv "APP_BASE_URL").getD "http://127.0.0.1:8017"
-  let d ← Driver.openFresh cdpBase appBase
+  -- A blank first page: the tests open the editor at #spec themselves,
+  -- so it never starts on the default diagram.
+  let d ← Driver.openFresh cdpBase
+  let d := { d with appBase }
   let code ← try runSpec d DiagramBrowserSpec.spec finally d.close
   if code != 0 then IO.Process.exit code.toUInt8

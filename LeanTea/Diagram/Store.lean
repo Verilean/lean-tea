@@ -334,7 +334,11 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
     | some e =>
       if e.rev != baseRev then return .conflict (some e)
       if let some d := s.dir then
-        try IO.FS.removeFile (fileOf d name) catch _ => pure ()
+        -- The file goes first: when it cannot, the diagram stays, here and
+        -- on disk, and the remove is refused.
+        if ← (fileOf d name).pathExists then
+          try IO.FS.removeFile (fileOf d name)
+          catch e => return .refused s!"could not remove: {e}"
       set (m.erase name)
       return .saved 0
 

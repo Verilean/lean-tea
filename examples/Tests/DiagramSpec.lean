@@ -227,6 +227,12 @@ def editing : LSpec := group "Edits write only what they must" [
      t == sample ++ "%% @label B C 250\n" && ((parse t).graph.edges[1]?.bind (·.labelAt)) == some 250 &&
      ok (apply t (.setLabelAt 1 none)) == sample &&
      (ok (apply sample (.setLabelAt 1 (some 1001)))).startsWith "ERROR"),
+  it "a link keeps its linkStyle when its kind changes"
+    (let t := "flowchart LR\n  A --> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"
+     ok (apply t (.setEdge 0 "==>" none)) == "flowchart LR\n  A ==> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"),
+  it "a link keeps its linkStyle when its kind changes and a twin follows it"
+    (let t := "flowchart LR\n  A --> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"
+     ok (apply t (.setEdge 0 "-.->" none)) == "flowchart LR\n  A -.-> B\n  A --> B\n  linkStyle 0 stroke:red\n  linkStyle 1 stroke:blue\n"),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]
@@ -372,10 +378,35 @@ def mcp : IO LSpec := do
 where
   contains' (s part : String) : Bool := (s.splitOn part).length > 1
 
+/-- A remove the disk refuses (a directory that cannot be written)
+    leaves the diagram in the store and in the file; one it allows takes
+    it from both. Either way the store read again agrees with the one
+    that removed. -/
+def disk : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let _ ← st.save "d" "flowchart TB\n  A --> B\n" 0 "test"
+  let rev : Nat := ((← st.get? "d").map (·.rev)).getD 0
+  IO.setAccessRights dir { user := { read := true, execution := true } }
+  let r ← st.remove "d" rev
+  IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+  let inMemory := (← st.get? "d").isSome
+  let onDisk ← (dir / "d.mmd").pathExists
+  let again := (← (← Store.open (some dir)).get? "d").isSome
+  let refused := match r with | .refused _ => true | _ => false
+  let removed := match r with | .saved _ => true | _ => false
+  IO.FS.removeDirAll dir
+  return group "Store on disk" [
+    it "a remove the disk refuses keeps the diagram; one it allows takes it"
+      ((refused && inMemory && onDisk) || (removed && !inMemory && !onDisk)),
+    it "the store read again agrees" (again == inMemory)
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
+  let k ← DiagramSpec.disk
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m])
+    DiagramSpec.architecture, m, k])
   if code != 0 then IO.Process.exit code.toUInt8

@@ -777,10 +777,12 @@ private def setStyles (d : Doc) (g : Graph) (ids : Array String) (edges : Array 
   return d
 
 /-- After an edit, `linkStyle` numbers follow their links: each link of
-    `old` is found again in `new` (same ends and kind, in order; `moved`
-    says where a reconnected link went), and a style whose link is gone
-    goes with it. -/
-private def renumberLinkStyles (old : Graph) (src : String) (moved : Option (Nat × String × String)) : String := Id.run do
+    `old` is found again in `new` (same ends and kind, in order;
+    `changed` names a link the edit itself changed: where a reconnected
+    link went, or that its kind is now the one at the same number), and a
+    style whose link is gone goes with it. -/
+private def renumberLinkStyles (old : Graph) (src : String)
+    (changed : Option (Nat × Option (String × String) × Bool)) : String := Id.run do
   let d := parse src
   let neu := d.graph
   if old.edges.size == 0 then return src
@@ -792,8 +794,13 @@ private def renumberLinkStyles (old : Graph) (src : String) (moved : Option (Nat
   let mut map : Std.HashMap Nat Nat := {}
   for i in [0:old.edges.size] do
     let e := old.edges[i]!
-    let want := match moved with
-      | some (j, a, b) => if j == i then (a, b, e.kind) else key e
+    let want := match changed with
+      | some (j, ends, newKind) =>
+        if j == i then
+          let (a, b) := ends.getD (e.src, e.dst)
+          let k := if newKind then (neu.edges[i]?.map (·.kind)).getD e.kind else e.kind
+          (a, b, k)
+        else key e
       | none => key e
     let found := (List.range neu.edges.size).find? fun k => !used.contains k && key neu.edges[k]! == want
     if let some k := found then
@@ -824,9 +831,10 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
   | _ =>
     let old := (parse src).graph
     let (out, id) ← applyCore src op
-    let moved := match op with
-      | .reconnect i a b => some (i, a, b)
+    let changed := match op with
+      | .reconnect i a b => some (i, some (a, b), false)
+      | .setEdge i _ _ => some (i, none, true)
       | _ => none
-    return (renumberLinkStyles old out moved, id)
+    return (renumberLinkStyles old out changed, id)
 
 end LeanTea.Diagram
