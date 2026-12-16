@@ -1,6 +1,6 @@
 import LeanTea
-import LeanTea.Diagram.Layout
-import LeanTea.Diagram.Mcp
+import Diagram.Layout
+import Diagram.Mcp
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -9,7 +9,7 @@ they describe (nodes, links, groups, with Mermaid's rule for which group
 a node is in); each edit and the exact text it leaves; and the places
 found for boxes nobody placed. -/
 
-open LeanTea.Diagram LeanTea.LSpec
+open Diagram LeanTea.LSpec
 
 namespace DiagramSpec
 
