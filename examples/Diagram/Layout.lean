@@ -285,7 +285,7 @@ def scene (src : String) : Json :=
         ("icon", jStr? n.icon), ("form", jStr? n.form), ("img", jStr? n.img),
         ("cls", jStr? n.cls), ("parent", jStr? n.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("placed", n.pos.isSome),
-        ("style", sj (nodeStyles.getD n.id #[]))]
+        ("style", sj (nodeStyles.getD n.id #[])), ("look", sj n.look)]
     let groups := (g.groups.zip gbs).map fun (gr, (_, b)) =>
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[])),
@@ -296,7 +296,9 @@ def scene (src : String) : Json :=
         ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[])),
         ("labelAt", match e.labelAt with | some k => (k : Json) | none => Json.null)]
     Json.mkObj [("flowchart", true), ("kind", if arch then "architecture" else "flowchart"), ("dir", g.dir), ("grid", grid),
-      ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
+      ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges),
+      ("lines", Json.arr (g.lines.map fun l => Json.mkObj [("id", l.id),
+        ("points", Json.arr (l.pts.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])), ("style", sj l.props)]))]
 
 /-- Write every box's place as it is now shown (the boxes placed by hand
     keep theirs; the others get the ones found for them). With `fresh`,

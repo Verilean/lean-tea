@@ -133,6 +133,12 @@ inductive LineKind where
   /-- `%% @label src dst N`: where a link's text sits along it, in
       thousandths of its length from `src`. -/
   | labelAt (src dst : String) (at_ : Nat)
+  /-- `%% @look id key:value …`: how a node is drawn beyond what Mermaid
+      says (`turn`, `flip`, `z`, `shadow`). -/
+  | look (id : String) (props : Array (String × String))
+  /-- `%% @line id x,y x,y … key:value …`: a line drawn on its own, not
+      joining nodes (a waveform, a mark); Mermaid does not draw it. -/
+  | line (id : String) (pts : Array (Int × Int)) (props : Array (String × String))
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -392,6 +398,16 @@ def routeStyles : List String := ["elbow", "straight", "curved"]
 /-- The sides a link may be glued to. -/
 def sides : List String := ["T", "R", "B", "L", "auto"]
 
+/-- A side, or a pin of an icon (`p0`, `p1`, …, numbered as its pack
+    lists them). -/
+def isEnd (s : String) : Bool :=
+  sides.contains s || (s.startsWith "p" && ((s.drop 1).toString.toNat?.any (· < 100)) && s.length ≤ 3)
+
+private def parseProp? (s : String) : Option (String × String) :=
+  match s.splitOn ":" with
+  | [k, v] => if k.isEmpty || v.isEmpty then none else some (k, v)
+  | _ => none
+
 private def parsePoint? (s : String) : Option (Int × Int) :=
   match s.splitOn "," with
   | [x, y] => do
@@ -403,7 +419,16 @@ private def parsePoint? (s : String) : Option (Int × Int) :=
 private def parsePos? (body : String) : Option LineKind :=
   match (body.splitOn " ").filter (!·.isEmpty) with
   | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
-  | ["@port", a, b, o, i] => if sides.contains o && sides.contains i then some (.port a b o i) else none
+  | ["@port", a, b, o, i] => if isEnd o && isEnd i then some (.port a b o i) else none
+  | "@line" :: id :: rest => do
+    let pts := rest.filterMap fun t => if t.contains ':' then none else parsePoint? t
+    let ps := rest.filterMap fun t => if t.contains ':' then parseProp? t else none
+    if pts.length < 2 || pts.length + ps.length != rest.length then none
+    return .line id pts.toArray ps.toArray
+  | "@look" :: id :: kvs => do
+    let ps ← kvs.mapM parseProp?
+    if ps.isEmpty then none
+    return .look id ps.toArray
   | ["@fold", g] => some (.fold g)
   | ["@label", a, b, n] => do
     let k ← n.toNat?
@@ -507,6 +532,9 @@ def LineKind.print (indent : String) : LineKind → String
   | .port a b o i => s!"%% @port {a} {b} {o} {i}"
   | .fold g => s!"%% @fold {g}"
   | .labelAt a b k => s!"%% @label {a} {b} {k}"
+  | .look id ps => s!"%% @look {id} " ++ " ".intercalate (ps.toList.map fun (k, v) => k ++ ":" ++ v)
+  | .line id pts ps => s!"%% @line {id} " ++ " ".intercalate (pts.toList.map (fun (x, y) => s!"{x},{y}") ++
+      ps.toList.map fun (k, v) => k ++ ":" ++ v)
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -531,6 +559,8 @@ structure Node where
   parent : Option String := none
   pos : Option (Int × Int) := none
   size : Option (Nat × Nat) := none
+  /-- `%% @look`: turn, flip, z, shadow. -/
+  look : Array (String × String) := #[]
   deriving Repr, Inhabited
 
 /-- Where an edge was written: line, statement, link and the two places
@@ -558,6 +588,13 @@ structure Edge where
   labelAt : Option Nat := none
   deriving Repr, Inhabited
 
+/-- A line on its own (`%% @line`). -/
+structure FreeLine where
+  id : String
+  pts : Array (Int × Int)
+  props : Array (String × String) := #[]
+  deriving Repr, Inhabited
+
 structure Group where
   id : String
   title : String
@@ -575,6 +612,7 @@ structure Graph where
   nodes : Array Node := #[]
   edges : Array Edge := #[]
   groups : Array Group := #[]
+  lines : Array FreeLine := #[]
   deriving Repr, Inhabited
 
 /-- Mermaid's entities and `<br>` in a label, as text to show. -/
@@ -646,6 +684,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut ports : Std.HashMap (String × String) (String × String) := {}
   let mut folds : Std.HashSet String := {}
   let mut labelAts : Std.HashMap (String × String) Nat := {}
+  let mut looks : Std.HashMap String (Array (String × String)) := {}
+  let mut free : Array FreeLine := #[]
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
@@ -655,6 +695,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     | .port a b o i => ports := ports.insert (a, b) (o, i)
     | .fold gid => folds := folds.insert gid
     | .labelAt a b k => labelAts := labelAts.insert (a, b) k
+    | .look id ps => looks := looks.insert id ps
+    | .line id pts ps => free := free.push { id, pts, props := ps }
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -694,7 +736,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let nodes := order.map fun id =>
     let n := info.getD id { id, label := id }
     let p := pos.get? id
-    { n with parent := memb.get? id, pos := p.map (·.1), size := p.bind (·.2) }
+    { n with parent := memb.get? id, pos := p.map (·.1), size := p.bind (·.2), look := looks.getD id #[] }
   let groups := bs.map fun b =>
     { id := b.id, title := displayText (b.title.getD b.id), parent := memb.get? b.id,
       dir := b.dir, first := b.first, last := b.last, folded := folds.contains b.id : Group }
@@ -709,7 +751,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
       | none => break
     return k
   let groups := groups.qsort (fun a b => depth a < depth b)
-  return { dir, nodes, edges, groups }
+  return { dir, nodes, edges, groups, lines := free }
 
 def Graph.node? (g : Graph) (id : String) : Option Node := g.nodes.find? (·.id == id)
 def Graph.group? (g : Graph) (id : String) : Option Group := g.groups.find? (·.id == id)
