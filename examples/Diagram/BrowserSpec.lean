@@ -796,6 +796,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     expect "drawn by the title" ((← js "String(document.querySelectorAll('.group[data-id=\"g1\"] .title-icon path, .group[data-id=\"g1\"] .title-icon rect').length)").toNat?.getD 0 ≥ 1)
     discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = ''; s.dispatchEvent(new Event('input')) })()"
+  ,
   it "an image turns with its box; lines alone are exported; a half-drawn line stays with its diagram" do
     settled
     /- An image node turned a quarter: the picture is turned too. -/
