@@ -82,7 +82,8 @@ private def answer (r : SaveResult) (extra : List (String × Json)) : Json :=
   | .conflict none => errContent "the diagram does not exist (or was removed); read the list again"
   | .refused why => errContent why
 
-def callTool (store : Store) (name : String) (args : Json) : IO Json := do
+/-- `by_` is who the changes are kept as made by (`mcp`, or `mcp:NAME`). -/
+def callTool (store : Store) (by_ : String) (name : String) (args : Json) : IO Json := do
   let str (k : String) := argStr args k
   let base := argNat args "baseRev"
   match name with
@@ -98,7 +99,7 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
   | "diagram_set" =>
     match argStr? args "source" with
     | .error e => return errContent e
-    | .ok source => return answer (← store.save (str "name") source base "mcp") []
+    | .ok source => return answer (← store.save (str "name") source base by_) []
   | "diagram_edit" =>
     let some e ← store.get? (str "name") | return errContent s!"no diagram {str "name"}"
     if e.rev != base then
@@ -108,12 +109,12 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
       | .ok r => pure r
       | .error err => return errContent s!"{err} (nothing was saved)"
     let made := ids.map fun (i, id) => Json.mkObj [("op", i), ("id", id)]
-    return answer (← store.save (str "name") src base "mcp") [("made", Json.arr made), ("source", src)]
+    return answer (← store.save (str "name") src base by_) [("made", Json.arr made), ("source", src)]
   | "diagram_layout" =>
     let some e ← store.get? (str "name") | return errContent s!"no diagram {str "name"}"
     let fresh := argBool args "fresh" true
     match layoutAll e.source fresh with
-    | .ok src => return answer (← store.save (str "name") src base "mcp") []
+    | .ok src => return answer (← store.save (str "name") src base by_) []
     | .error err => return errContent err
   | "diagram_remove" =>
     match ← store.remove (str "name") base with
@@ -121,7 +122,7 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
     | r => return answer r []
   | _ => return errContent s!"unknown tool {name}"
 
-def handler (store : Store) : Handler :=
-  { initializeResult := defaultInitializeResult "diagram", toolsList, callTool := callTool store }
+def handler (store : Store) (by_ : String := "mcp") : Handler :=
+  { initializeResult := defaultInitializeResult "diagram", toolsList, callTool := callTool store by_ }
 
 end Diagram.McpTools

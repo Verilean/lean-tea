@@ -1,6 +1,7 @@
 import LeanTea
 import Diagram.Layout
 import Diagram.Mcp
+import Diagram.Guard
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -445,7 +446,7 @@ def mcpText (j : Lean.Json) : String × Bool :=
 def mcp : IO LSpec := do
   let st ← Store.open none
   let call (tool : String) (args : List (String × Lean.Json)) :=
-    McpTools.callTool st tool (Lean.Json.mkObj args)
+    McpTools.callTool st "mcp" tool (Lean.Json.mkObj args)
   let (_, e0) := mcpText (← call "diagram_set" [("name", "m"), ("source", "flowchart TB\n  A --> B\n"), ("baseRev", 0)])
   let rev : Nat := ((← st.get? "m").map (·.rev)).getD 0
   let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "C"), ("x", 200), ("y", 40)],
@@ -460,6 +461,11 @@ def mcp : IO LSpec := do
   let (t4, _) := mcpText (← call "diagram_get" [("name", "m")])
   let by_ := ((← st.get? "m").map (·.by_)).getD ""
   let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  /- A host that names the AI: kept with the revision and in the history. -/
+  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" "diagram_set"
+    (Lean.Json.mkObj [("name", "m"), ("source", "flowchart TB\n  Z\n"), ("baseRev", (rev3 : Lean.Json))]))
+  let named := ((← st.get? "m").map (·.by_)).getD ""
+  let kept := ((← st.revisions "m").back?.map (·.by_)).getD ""
   return group "MCP" [
     it "diagram_set makes a diagram from revision 0" (!e0),
     it "diagram_edit makes the ops in order and names what it made"
@@ -467,7 +473,13 @@ def mcp : IO LSpec := do
     it "an edit from an old revision is refused" (e2 && contains' t2 "not") t2,
     it "an op that fails saves nothing" (e3 && contains' t3 "op 1" && rev3 == rev2) t3,
     it "diagram_get gives the text and the picture" (contains' t4 "\"picture\"" && contains' t4 "\"rev\""),
-    it "changes are recorded as made by mcp" (by_ == "mcp")
+    it "changes are recorded as made by mcp" (by_ == "mcp"),
+    it "or by the author the host names, in the history too" (!e5 && named == "mcp:agent-7" && kept == "mcp:agent-7"),
+    it "an author name: printable, 1 to 64 characters, else only the kind"
+      (authorBy "page" (some " alice@example ") == "page:alice@example" && authorBy "page" none == "page" &&
+       authorBy "page" (some "") == "page" && authorBy "page" (some "a\nb") == "page" &&
+       authorBy "mcp" (some (String.mk (List.replicate 65 'x'))) == "mcp" &&
+       authorBy "mcp" (some ":x") == "mcp" && authorBy "mcp" (some "日本語 ok") == "mcp:日本語 ok")
   ]
 where
   contains' (s part : String) : Bool := (s.splitOn part).length > 1
@@ -496,11 +508,115 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- Revisions after the store is opened again (a restart) never match
+    ones from before, even when the history holds one ahead of the
+    clock (the clock went back). -/
+def restart : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-rev-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let r1 := match ← st.save "d" "flowchart TB\n  A\n" 0 "test" with | .saved r => r | _ => 0
+  let r2 := match ← st.save "d" "flowchart TB\n  B\n" r1 "test" with | .saved r => r | _ => 0
+  let st2 ← Store.open (some dir)
+  let read2 := ((← st2.get? "d").map (·.rev)).getD 0
+  let r3 := match ← st2.save "d" "flowchart TB\n  C\n" read2 "test" with | .saved r => r | _ => 0
+  /- A revision far ahead in the history, as if the clock went back. -/
+  let ahead : Nat := r3 + 1000000000
+  let hf := dir / ".history" / "d.jsonl"
+  IO.FS.writeFile hf ((← IO.FS.readFile hf) ++
+    (Lean.Json.mkObj [("rev", Lean.toJson ahead), ("by", "test"), ("at", Lean.toJson (0 : Nat)), ("source", "flowchart TB\n  D\n")]).compress ++ "\n")
+  let st3 ← Store.open (some dir)
+  let read3 := ((← st3.get? "d").map (·.rev)).getD 0
+  let r4 := match ← st3.save "d" "flowchart TB\n  E\n" read3 "test" with | .saved r => r | _ => 0
+  let stale := match ← st3.save "d" "flowchart TB\n  F\n" r2 "test" with | .conflict _ => true | _ => false
+  /- A diagram removed with the highest revision, then the clock back:
+     made again after a restart, it starts past that revision. -/
+  let read4 := ((← st3.get? "d").map (·.rev)).getD 0
+  let rd := match ← st3.save "d" "flowchart TB\n  G\n" read4 "test" with | .saved r => r | _ => 0
+  let gone := match ← st3.remove "d" rd with | .saved _ => true | _ => false
+  let st4 ← Store.open (some dir)
+  let again := match ← st4.save "d" "flowchart TB\n  H\n" 0 "test" with | .saved r => r | _ => 0
+  let staleAfter := match ← st4.save "d" "flowchart TB\n  I\n" rd "test" with | .conflict _ => true | _ => false
+  IO.FS.removeDirAll dir
+  return group "Revisions across a restart" [
+    it "saves are numbered upward" (0 < r1 && r1 < r2),
+    it "opened again, the diagram and the next save are past every earlier revision"
+      (r2 < read2 && read2 < r3),
+    it "past one the history holds ahead of the clock too" (ahead < read3 && read3 < r4),
+    it "a save from before the restart is refused" stale,
+    it "a diagram removed with the highest revision and made again after a restart starts past it; a save from before is refused"
+      (gone && rd > ahead && again > rd && staleAfter) s!"{rd} {again}"
+  ]
+
+/-- A wait for a change wakes when the diagram is saved, not on a timer;
+    a save of another diagram does not end it; nothing saved, it ends at
+    its time. -/
+def waiting : IO LSpec := do
+  let st ← Store.open none
+  let r0 := match ← st.save "a" "flowchart TB\n  A\n" 0 "test" with | .saved r => r | _ => 0
+  let _ ← st.save "b" "flowchart TB\n  B\n" 0 "test"
+  -- Saved meanwhile: back as soon as it is.
+  let t0 ← IO.monoMsNow
+  let w ← IO.asTask (st.waitChange "a" r0 5000)
+  IO.sleep 100
+  let r1 := match ← st.save "a" "flowchart TB\n  A2\n" r0 "test" with | .saved r => r | _ => 0
+  let got ← IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
+  -- Another diagram saved meanwhile: still waiting, until its time.
+  let t1 ← IO.monoMsNow
+  let w2 ← IO.asTask (st.waitChange "a" r1 400)
+  IO.sleep 100
+  let rb := ((← st.get? "b").map (·.rev)).getD 0
+  let _ ← st.save "b" "flowchart TB\n  B2\n" rb "test"
+  let got2 ← IO.ofExcept w2.get
+  let took2 := (← IO.monoMsNow) - t1
+  return group "Waiting for a change" [
+    it "a save wakes the wait at once, with the new revision" (got == r1 && took < 1000) s!"{took} ms",
+    it "a save of another diagram does not end it; it ends at its time"
+      (got2 == r1 && took2 ≥ 400 && took2 < 2000) s!"{took2} ms"
+  ]
+
+/-- With a token, only requests carrying it (and `/mcp`) reach the
+    handler; the refusal says nothing of the token. -/
+def guard : IO LSpec := do
+  let reached ← IO.mkRef (0 : Nat)
+  let h : LeanTea.Net.Http.Request → IO LeanTea.Net.Http.Response := fun _ => do
+    reached.modify (· + 1); return LeanTea.Net.Http.Response.text 200 "ok"
+  let req (path : String) (auth : Option String) : LeanTea.Net.Http.Request :=
+    { method := "GET", path, query := "", body := .empty,
+      headers := match auth with | some a => #[("authorization", a)] | none => #[] }
+  let g := requireToken "s3cret-token" h
+  let st (r : LeanTea.Net.Http.Request) : IO (Nat × String) := do
+    let resp ← g r
+    return (resp.status, String.fromUTF8! resp.body)
+  let page ← st (req "/" none)
+  let script ← st (req "/diagram.js" none)
+  let api ← st (req "/api/list" none)
+  let wrong ← st (req "/api/list" (some "Bearer s3cret-tokex"))
+  let short ← st (req "/api/wait" (some "Bearer s3cret"))
+  let basic ← st (req "/api/list" (some "Basic s3cret-token"))
+  let before ← reached.get
+  let good ← st (req "/api/list" (some "Bearer s3cret-token"))
+  let lower ← st (req "/" (some "bearer s3cret-token"))
+  let mcp ← st (req "/mcp" none)
+  let refusals := [page, script, api, wrong, short, basic]
+  return group "A token for the page and its API" [
+    it "without it, or with a wrong one, the page, its files and the API are 401"
+      (refusals.all (·.1 == 401) && before == 0),
+    it "the refusal names neither the token nor what was sent"
+      (refusals.all fun (_, b) => (b.splitOn "s3cret").length == 1),
+    it "with it (any case of Bearer) they are answered"
+      (good.1 == 200 && lower.1 == 200),
+    it "/mcp checks its own token" (mcp.1 == 200)
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let rv ← DiagramSpec.restart
+  let wt ← DiagramSpec.waiting
+  let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k])
+    DiagramSpec.architecture, m, k, rv, wt, t])
   if code != 0 then IO.Process.exit code.toUInt8

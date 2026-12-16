@@ -670,6 +670,23 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "the selection's PNG is smaller than the whole" ((size one).1 > 0 && (size one).1 < (size all).1) s!"{one} / {all}"
     discard <| js "(() => { S.sel.clear(); return 'ok' })()"
   ,
+  it "the host chooses the theme with ?theme=, over what this browser chose" do
+    settled
+    discard <| js "(() => { localStorage.setItem('diagram-theme', 'light'); return 'ok' })()"
+    navigate "/?theme=dark#spec"
+    pause 800
+    expectEq "dark when asked" (← js "document.documentElement.dataset.theme") "dark"
+    navigate "/?theme=light#spec"
+    pause 800
+    expectEq "light when asked" (← js "document.documentElement.dataset.theme") "light"
+    discard <| js "(() => { localStorage.setItem('diagram-theme', 'dark'); return 'ok' })()"
+    navigate "/#spec"
+    pause 800
+    expectEq "else what was chosen last" (← js "document.documentElement.dataset.theme") "dark"
+    discard <| js "(() => { localStorage.removeItem('diagram-theme'); return 'ok' })()"
+    navigate "/#spec"
+    pause 800
+  ,
   it "a link dragged from a gate's pin to another's is glued to both pins and drawn from them" do
     settled
     let src := "flowchart LR\n  G1@{ icon: \"logic:and\", label: \"U1\" }\n  G2@{ icon: \"logic:not\", label: \"U2\" }\n%% @pos G1 40 40 100 80\n%% @pos G2 260 140 100 80\n"
