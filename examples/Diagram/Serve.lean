@@ -1,6 +1,6 @@
 import LeanTea
-import LeanTea.Diagram.Store
-import LeanTea.Diagram.Mcp
+import Diagram.Store
+import Diagram.Mcp
 
 /-! # diagram_serve — a diagram editor where the text and the picture are one
 
@@ -8,7 +8,7 @@ The page shows a diagram twice: as a picture to work on with the mouse,
 on a grid boxes snap to, and as its Mermaid text beside it. A change on
 either side shows on the other at once: typing redraws the picture, and
 dragging, linking, renaming or grouping rewrites only the lines that
-change (`LeanTea.Diagram.Edit`). Diagrams are kept by name with a
+change (`Diagram.Edit`). Diagrams are kept by name with a
 revision; a change is made from the revision its author read, so a
 change made meanwhile elsewhere (another page, an AI over MCP) is never
 written over: the page says so and lets the person choose.
@@ -44,14 +44,14 @@ elements and attributes, so a pack cannot run script.
 
 ## MCP
 
-`POST /mcp` serves the same diagrams to an AI (`LeanTea.Diagram.Mcp`):
+`POST /mcp` serves the same diagrams to an AI (`Diagram.Mcp`):
 `diagram_list`, `diagram_get`, `diagram_set`, `diagram_edit`,
 `diagram_layout`, `diagram_remove`. Its changes show in open pages at
 once. On loopback it needs no token unless `LEANTEA_MCP_TOKEN` (or
 `LEANTEA_MCP_TOKEN_FILE`) sets one; listening elsewhere, MCP is only
 served with a token. Requests with an `Origin` header are refused. -/
 
-open LeanTea LeanTea.Net.Http LeanTea.Net.Server LeanTea.Diagram
+open LeanTea LeanTea.Net.Http LeanTea.Net.Server Diagram
 open Lean (Json)
 
 namespace DiagramServe

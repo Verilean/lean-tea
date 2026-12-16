@@ -1,12 +1,12 @@
 import Std.Data.HashMap
 import Std.Data.HashSet
 
-/-! # LeanTea.Diagram.Flowchart — Mermaid flowcharts, read and written back
+/-! # Diagram.Flowchart — Mermaid flowcharts, read and written back
 
 A flowchart is kept as its Mermaid text. This module reads that text
 into lines that remember how they were written (`Doc`), and into the
 picture they describe (`Graph`: nodes, edges, groups). Edits
-(`LeanTea.Diagram.Edit`) change only the lines they have to, so a
+(`Diagram.Edit`) change only the lines they have to, so a
 person's formatting, comments and styling survive a change made by
 dragging a box.
 
@@ -35,7 +35,7 @@ A node belongs to a group (subgraph) the way Mermaid decides it: to the
 first subgraph, in the order their `end`s come, that names it directly.
 An inner subgraph therefore keeps its nodes from the outer one. -/
 
-namespace LeanTea.Diagram
+namespace Diagram
 
 /-! ## Shapes -/
 
@@ -720,4 +720,4 @@ partial def Graph.inside (g : Graph) (gid : String) : Array String :=
     (g.groups.filter (·.parent == some gid)).map (·.id)
   direct ++ (g.groups.filter (·.parent == some gid)).foldl (fun acc sg => acc ++ g.inside sg.id) #[]
 
-end LeanTea.Diagram
+end Diagram

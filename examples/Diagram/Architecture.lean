@@ -1,6 +1,6 @@
-import LeanTea.Diagram.Edit
+import Diagram.Edit
 
-/-! # LeanTea.Diagram.Architecture — Mermaid `architecture-beta` diagrams
+/-! # Diagram.Architecture — Mermaid `architecture-beta` diagrams
 
 Mermaid's diagram for cloud and network architecture:
 
@@ -23,7 +23,7 @@ and junctions as nodes, groups, links with their sides), so the editor
 and the layout treat both alike. Places are `%% @pos` comments as in a
 flowchart. Edits (`apply`) rewrite only the lines they must. -/
 
-namespace LeanTea.Diagram.Architecture
+namespace Diagram.Architecture
 
 structure Item where
   kind : String   -- "group", "service", "junction"
@@ -422,4 +422,4 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       (if folded then some (.fold gid) else none)), none)
   | .setStyle .. => throw "architecture diagrams have no styles"
 
-end LeanTea.Diagram.Architecture
+end Diagram.Architecture

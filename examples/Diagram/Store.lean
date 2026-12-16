@@ -1,10 +1,10 @@
 import Std.Sync.Mutex
 import Std.Time
 import Lean.Data.Json
-import LeanTea.Diagram.Layout
+import Diagram.Layout
 import LeanTea.Os.PrivateFile
 
-/-! # LeanTea.Diagram.Store — named diagrams with revisions, and ops as JSON
+/-! # Diagram.Store — named diagrams with revisions, and ops as JSON
 
 A `Store` keeps diagrams by name, each with its text and a revision. A
 change is made from the revision its author read (`baseRev`); once the
@@ -19,7 +19,7 @@ so a revision read before a restart never matches one after it.
 `opOfJson` reads an edit (`Op`) from the JSON the page and the MCP
 tools send. -/
 
-namespace LeanTea.Diagram
+namespace Diagram
 
 open Lean (Json)
 
@@ -352,4 +352,4 @@ def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
     IO.sleep 150
   return rev
 
-end LeanTea.Diagram
+end Diagram

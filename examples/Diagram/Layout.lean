@@ -1,7 +1,7 @@
 import Lean.Data.Json
-import LeanTea.Diagram.Architecture
+import Diagram.Architecture
 
-/-! # LeanTea.Diagram.Layout — where every box goes, and the picture as JSON
+/-! # Diagram.Layout — where every box goes, and the picture as JSON
 
 A box placed by hand has its `%% @pos` comment. Every other box gets a
 place here:
@@ -19,7 +19,7 @@ what it holds, with room for its title. `scene` gives all of it as
 JSON for the page to draw; `layoutAll` writes the places of every box
 into the text (the "tidy up" of the editor). -/
 
-namespace LeanTea.Diagram
+namespace Diagram
 
 open Lean (Json)
 
@@ -329,4 +329,4 @@ def layoutSome (src : String) (ids : Array String) : Except String String := do
   let (out, _) ← applyAny src (.move moves)
   return out
 
-end LeanTea.Diagram
+end Diagram

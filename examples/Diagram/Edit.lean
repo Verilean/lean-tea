@@ -1,6 +1,6 @@
-import LeanTea.Diagram.Flowchart
+import Diagram.Flowchart
 
-/-! # LeanTea.Diagram.Edit — changes made on the picture, written into the text
+/-! # Diagram.Edit — changes made on the picture, written into the text
 
 Each `Op` is something a person does with the mouse (or an AI through
 MCP): move or resize boxes, add one, link two, rename, change a shape
@@ -17,7 +17,7 @@ written at the start of its parent (or of the chart), so it closes
 first and takes the nodes it names; taking a node out of a group
 removes the mentions that would keep it there. -/
 
-namespace LeanTea.Diagram
+namespace Diagram
 
 inductive Op where
   | move (moves : Array (String × Int × Int))
@@ -837,4 +837,4 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       | _ => none
     return (renumberLinkStyles old out changed, id)
 
-end LeanTea.Diagram
+end Diagram
