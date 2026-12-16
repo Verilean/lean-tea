@@ -3,6 +3,7 @@ import Std.Time
 import Lean.Data.Json
 import Diagram.Layout
 import LeanTea.Os.PrivateFile
+import LeanTea.Wake
 
 /-! # Diagram.Store — named diagrams with revisions, and ops as JSON
 
@@ -69,6 +70,19 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
   match Shape.ofName? s with
   | some sh => return sh
   | none => throw s!"unknown shape '{s}' (one of {", ".intercalate (Shape.all.map Shape.name)})"
+
+/-- Who made a change, as kept with its revision: `kind` (`page`, `mcp`)
+    and, when the host names the author (`X-Diagram-Author`), `kind:author`.
+    A name is 1 to 64 printable characters, with no `:` of its own at the
+    start; anything else is left out. -/
+def authorBy (kind : String) (author : Option String) : String :=
+  match author with
+  | some raw =>
+    let a : String := raw.trimAscii.toString
+    let bad : Bool := a.isEmpty || a.length > 64 || a.startsWith ":" ||
+      a.toList.any (fun c => c.toNat < 32 || c.toNat == 127)
+    if bad then kind else kind ++ ":" ++ a
+  | none => kind
 
 /-- Style properties an edit may set (Mermaid's CSS-like ones).
     `text-align` and `vertical-align` place a node's text in its box. -/
@@ -276,6 +290,9 @@ structure Store where
   dir : Option System.FilePath
   /-- The last revision handed out. -/
   clock : IO.Ref Nat
+  /-- Bumped on every save and remove; those waiting for a change sleep
+      on it. -/
+  changed : LeanTea.Wake
 
 private def ownerOnly : IO.FileRight :=
   { user := { read := true, write := true, execution := true } }
@@ -301,12 +318,16 @@ private def nowMs : IO Nat := do
   let t ← Std.Time.Timestamp.now
   return t.toMillisecondsSinceUnixEpoch.val.toNat
 
-/-- A store, with the diagrams found in `dir` (if given). -/
+/-- A store, with the diagrams found in `dir` (if given).
+
+    Revisions are numbered from the wall clock in milliseconds, and never
+    at or below one kept in the history on disk, so a revision read
+    before a restart (of the process or the machine) never matches one
+    handed out after it, even if the clock went back. -/
 def Store.open (dir : Option System.FilePath) : IO Store := do
-  let start ← IO.monoMsNow
-  let clock ← IO.mkRef start
   let mut m : Std.HashMap String Entry := {}
   let mut h : Std.HashMap String (Array Revision) := {}
+  let mut found : Array (String × String) := #[]
   if let some d := dir then
     if ← d.pathExists then
       for e in ← d.readDir do
@@ -314,14 +335,27 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
         if n.endsWith ".mmd" then
           let name := (n.dropEnd 4).toString
           if validName name then
-            let src ← IO.FS.readFile e.path
-            m := m.insert name { source := src, rev := start, by_ := "file" }
+            found := found.push (name, ← IO.FS.readFile e.path)
             let hf := historyFile d name
             if ← hf.pathExists then
               let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
                 (Json.parse l).toOption.bind revisionOf?
               h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
-  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock }
+  /- Every history on disk counts, a removed diagram's too (its history
+     stays), so a revision it had is never handed out again. -/
+  let mut kept := h.fold (fun acc _ revs => revs.foldl (fun a r => max a r.rev) acc) 0
+  if let some d := dir then
+    let hd := d / ".history"
+    if ← hd.pathExists then
+      for e in ← hd.readDir do
+        if e.fileName.endsWith ".jsonl" then
+          for l in (← IO.FS.readFile e.path).splitOn "\n" do
+            if let some r := (Json.parse l).toOption.bind revisionOf? then kept := max kept r.rev
+  let start := max (← nowMs) (kept + 1)
+  for (name, src) in found do
+    m := m.insert name { source := src, rev := start, by_ := "file" }
+  let clock ← IO.mkRef start
+  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock, changed := ← LeanTea.Wake.new }
 
 /-- The revisions kept of `name`, oldest first. -/
 def Store.revisions (s : Store) (name : String) : IO (Array Revision) := do
@@ -347,7 +381,7 @@ private def Store.remember (s : Store) (name : String) (r : Revision) : IO Unit 
     catch e => IO.eprintln s!"diagram: could not keep the history of {name}: {e}"
 
 private def Store.nextRev (s : Store) : IO Nat := do
-  let now ← IO.monoMsNow
+  let now ← nowMs
   s.clock.modifyGet fun c => let r := max (c + 1) now; (r, r)
 
 def Store.list (s : Store) : IO (Array (String × Nat)) := do
@@ -387,6 +421,7 @@ def Store.save (s : Store) (name source : String) (baseRev : Nat) (by_ : String)
       catch e => return .refused s!"could not save: {e}"
     set (m.insert name { source, rev, by_ })
     s.remember name { rev, by_, at_ := ← nowMs, source }
+    s.changed.bump
     return .saved rev
 
 /-- Remove `name` if it is still at `baseRev`. -/
@@ -404,6 +439,7 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
           try IO.FS.removeFile (fileOf d name)
           catch e => return .refused s!"could not remove: {e}"
       set (m.erase name)
+      s.changed.bump
       return .saved 0
 
 /-- Wait (at most `ms`) until `name` is at a revision other than `rev`;
@@ -411,9 +447,13 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
+    /- What the wake was at before looking: a save after the look wakes
+       the wait below at once. -/
+    let seen ← s.changed.get
     let now := ((← s.get? name).map (·.rev)).getD 0
-    if now != rev || (← IO.monoMsNow) ≥ deadline then return now
-    IO.sleep 150
+    let t ← IO.monoMsNow
+    if now != rev || t ≥ deadline then return now
+    LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 
 end Diagram
