@@ -61,11 +61,18 @@ def delims : Shape → String × String
 def name : Shape → String
   | .rect => "rect" | .round => "round" | .stadium => "stadium"
   | .subroutine => "subroutine" | .cylinder => "cylinder" | .circle => "circle"
-  | .dblCircle => "double-circle" | .asym => "flag" | .rhombus => "decision"
+  | .dblCircle => "double-circle" | .asym => "odd" | .rhombus => "decision"
   | .hexagon => "hexagon" | .lean => "lean-right" | .leanAlt => "lean-left"
   | .trap => "trapezoid" | .trapAlt => "trapezoid-alt"
 
 def ofName? (s : String) : Option Shape := all.find? (·.name == s)
+
+/-- The same shape by its Mermaid 11 name. -/
+def v11 : Shape → String
+  | .rect => "rect" | .round => "rounded" | .stadium => "stadium" | .subroutine => "subproc"
+  | .cylinder => "cyl" | .circle => "circle" | .dblCircle => "dbl-circ" | .asym => "odd"
+  | .rhombus => "diam" | .hexagon => "hex" | .lean => "lean-r" | .leanAlt => "lean-l"
+  | .trap => "trap-b" | .trapAlt => "trap-t"
 
 end Shape
 
@@ -79,6 +86,9 @@ structure NodeRef where
   label : String := ""
   quoted : Bool := false
   cls : Option String := none
+  /-- `id@{ shape: …, label: …, icon: …, img: … }` (Mermaid 11), in the
+      order written. -/
+  attrs : Array (String × String) := #[]
   deriving BEq, Repr, Inhabited
 
 /-- A link between two node groups of a chain. `kind` is the arrow as
@@ -118,6 +128,11 @@ inductive LineKind where
   /-- `%% @port src dst S S`: the side (`T`, `R`, `B`, `L`, `auto`) a
       link leaves `src` by and enters `dst` by. -/
   | port (src dst out in_ : String)
+  /-- `%% @fold gid`: the group is shown folded, as one box. -/
+  | fold (gid : String)
+  /-- `%% @label src dst N`: where a link's text sits along it, in
+      thousandths of its length from `src`. -/
+  | labelAt (src dst : String) (at_ : Nat)
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -175,10 +190,48 @@ private def openers : List (String × List (String × Shape)) :=
    ("{{", [("}}", .hexagon)]), ("(", [(")", .round)]), ("[", [("]", .rect)]),
    ("{", [("}", .rhombus)]), (">", [("]", .asym)])]
 
+/-- The body of `@{ … }` up to its closing brace (quotes respected). -/
+private partial def metaBody (cs : List Char) (acc : List Char := []) (inQ : Bool := false) :
+    Option (String × List Char) :=
+  match cs with
+  | [] => none
+  | c :: rest =>
+    if c == '"' then metaBody rest (c :: acc) (!inQ)
+    else if c == '}' && !inQ then some (String.ofList acc.reverse, rest)
+    else metaBody rest (c :: acc) inQ
+
+/-- `key: value, key: "value"` (commas or newlines between). -/
+def parseMeta (body : String) : Option (Array (String × String)) := do
+  let mut parts : Array String := #[]
+  let mut cur : List Char := []
+  let mut inQ := false
+  for c in body.toList do
+    if c == '"' then inQ := !inQ; cur := c :: cur
+    else if (c == ',' || c == '\n') && !inQ then parts := parts.push (String.ofList cur.reverse); cur := []
+    else cur := c :: cur
+  parts := parts.push (String.ofList cur.reverse)
+  let mut out : Array (String × String) := #[]
+  for p in parts do
+    let t := p.trimAscii.toString
+    if t.isEmpty then continue
+    match t.splitOn ":" with
+    | k :: v =>
+      let k := k.trimAscii.toString
+      if k.isEmpty then none
+      let v := (":".intercalate v).trimAscii.toString
+      let v := if v.length ≥ 2 && v.startsWith "\"" && v.endsWith "\"" then String.ofList ((v.toList.drop 1).dropLast) else v
+      out := out.push (k, v)
+    | [] => none
+  return out
+
 private def parseRef (cs : List Char) : Option (NodeRef × List Char) := do
   let (idCs, rest) := takeId cs
   if idCs.isEmpty then none
   let id := String.ofList idCs
+  if startsWith rest "@{" then
+    let (body, after) ← metaBody (rest.drop 2)
+    let attrs ← parseMeta body
+    return ({ id, attrs }, after)
   let (r, rest) ←
     match openers.find? (fun (o, _) => startsWith rest o) with
     | none => some ({ id } , rest)
@@ -351,6 +404,11 @@ private def parsePos? (body : String) : Option LineKind :=
   match (body.splitOn " ").filter (!·.isEmpty) with
   | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
   | ["@port", a, b, o, i] => if sides.contains o && sides.contains i then some (.port a b o i) else none
+  | ["@fold", g] => some (.fold g)
+  | ["@label", a, b, n] => do
+    let k ← n.toNat?
+    if k > 1000 then none
+    return .labelAt a b k
   | "@via" :: a :: b :: pts => do
     let ps ← pts.mapM parsePoint?
     if ps.isEmpty then none
@@ -404,7 +462,15 @@ def quoteText (s : String) (forceQuotes := false) : String :=
   let s := s.replace "\n" "<br>"
   if forceQuotes || needsQuotes s then "\"" ++ s.replace "\"" "#quot;" ++ "\"" else s
 
+/-- A value inside `@{ }`: in quotes unless it is a plain word. -/
+def metaValue (v : String) : String :=
+  if !v.isEmpty && v.all (fun c => c.isAlphanum || c == '-' || c == '_' || c == '.') then v
+  else "\"" ++ (v.replace "\"" "#quot;").replace "\n" "<br>" ++ "\""
+
 def NodeRef.print (r : NodeRef) : String :=
+  if !r.attrs.isEmpty then
+    r.id ++ "@{ " ++ ", ".intercalate (r.attrs.toList.map fun (k, v) => k ++ ": " ++ metaValue v) ++ " }"
+  else
   let body := match r.shape with
     | none => ""
     | some sh => let (o, c) := sh.delims; o ++ quoteText r.label r.quoted ++ c
@@ -439,6 +505,8 @@ def LineKind.print (indent : String) : LineKind → String
   | .route a b st => s!"%% @route {a} {b} {st}"
   | .via a b pts => s!"%% @via {a} {b} " ++ " ".intercalate (pts.toList.map fun (x, y) => s!"{x},{y}")
   | .port a b o i => s!"%% @port {a} {b} {o} {i}"
+  | .fold g => s!"%% @fold {g}"
+  | .labelAt a b k => s!"%% @label {a} {b} {k}"
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -453,6 +521,12 @@ structure Node where
   id : String
   label : String
   shape : Shape := .rect
+  /-- A Mermaid 11 shape name (`@{ shape: … }`), when given that way. -/
+  shapeName : Option String := none
+  /-- `@{ icon: "pack:name" }` and its `form`, or `@{ img: … }`. -/
+  icon : Option String := none
+  form : Option String := none
+  img : Option String := none
   cls : Option String := none
   parent : Option String := none
   pos : Option (Int × Int) := none
@@ -480,6 +554,8 @@ structure Edge where
   via : Array (Int × Int) := #[]
   /-- Sides the link leaves and enters by. -/
   ports : String × String := ("auto", "auto")
+  /-- Where its text sits, in thousandths of its length (`%% @label`). -/
+  labelAt : Option Nat := none
   deriving Repr, Inhabited
 
 structure Group where
@@ -487,6 +563,8 @@ structure Group where
   title : String
   parent : Option String := none
   dir : Option String := none
+  /-- Shown folded (`%% @fold`). -/
+  folded : Bool := false
   /-- Lines of `subgraph` and its `end`. -/
   first : Nat
   last : Nat
@@ -566,6 +644,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut routes : Std.HashMap (String × String) String := {}
   let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
   let mut ports : Std.HashMap (String × String) (String × String) := {}
+  let mut folds : Std.HashSet String := {}
+  let mut labelAts : Std.HashMap (String × String) Nat := {}
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
@@ -573,6 +653,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     | .route a b st => routes := routes.insert (a, b) st
     | .via a b pts => vias := vias.insert (a, b) pts
     | .port a b o i => ports := ports.insert (a, b) (o, i)
+    | .fold gid => folds := folds.insert gid
+    | .labelAt a b k => labelAts := labelAts.insert (a, b) k
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -588,6 +670,12 @@ def Doc.graph (d : Doc) : Graph := Id.run do
                 if let some cl := r.cls then
                   let n := info.getD r.id { id := r.id, label := r.id }
                   info := info.insert r.id { n with cls := some cl }
+                if !r.attrs.isEmpty then
+                  let n := info.getD r.id { id := r.id, label := r.id }
+                  let m (k : String) := (r.attrs.find? (·.1 == k)).map (·.2)
+                  info := info.insert r.id { n with
+                    label := (m "label").map displayText |>.getD n.label,
+                    shapeName := m "shape", icon := m "icon", form := m "form", img := m "img" }
           for li in [0:c.links.size] do
             let l := c.links[li]!
             let ga := c.groups.getD li #[]
@@ -602,14 +690,14 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let dflt := routes.getD ("*", "*") "elbow"
   edges := edges.map fun e =>
     { e with route := routes.getD (e.src, e.dst) dflt, via := vias.getD (e.src, e.dst) #[],
-             ports := ports.getD (e.src, e.dst) ("auto", "auto") }
+             ports := ports.getD (e.src, e.dst) ("auto", "auto"), labelAt := labelAts.get? (e.src, e.dst) }
   let nodes := order.map fun id =>
     let n := info.getD id { id, label := id }
     let p := pos.get? id
     { n with parent := memb.get? id, pos := p.map (·.1), size := p.bind (·.2) }
   let groups := bs.map fun b =>
     { id := b.id, title := displayText (b.title.getD b.id), parent := memb.get? b.id,
-      dir := b.dir, first := b.first, last := b.last : Group }
+      dir := b.dir, first := b.first, last := b.last, folded := folds.contains b.id : Group }
   /- Groups listed outermost first, so a picture draws them under their
      children. -/
   let depth (g : Group) : Nat := Id.run do

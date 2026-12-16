@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import Diagram.Edit
+import Diagram.Architecture
 
 /-! # Diagram.Layout — where every box goes, and the picture as JSON
 
@@ -48,6 +48,10 @@ def defaultSize (n : Node) : Nat × Nat :=
   let tw := lines.foldl (fun a l => max a (width l)) 0
   let w := snapUp (min 320 (max 100 (tw + 40)))
   let h := snapUp (40 + 18 * (lines.length - 1))
+  if n.icon.isSome || n.img.isSome then
+    /- The picture above, the text under it. -/
+    (snapUp (max 80 (tw + 16)), snapUp (60 + 18 * lines.length))
+  else
   match n.shape with
   | .rhombus => (snapUp (w + 40), snapUp (h + 40))
   | .circle | .dblCircle => let s := max w h; (s, s)
@@ -155,10 +159,37 @@ private def autoAll (g : Graph) : Array Box := Id.run do
       let (w, h) := dims[i]!
       out := out.set! i (if horizontal then { x := a, y := c, w, h } else { x := c, y := a, w, h })
       c := c + breadthOf i + 60
+  /- A group takes a band across the ranks it spans; a box of those
+     ranks that is not in it moves past the band, so no group's box
+     covers a box it does not hold. Outer groups first. -/
+  let cross (b : Box) : Int × Int := if horizontal then (b.y, b.y + b.h) else (b.x, b.x + b.w)
+  let shift (b : Box) (d : Int) : Box := if horizontal then { b with y := b.y + d } else { b with x := b.x + d }
+  let inGroup (i : Nat) (gid : String) : Bool := (groupPath g g.nodes[i]!.parent).contains gid
+  for _ in [0:3] do
+    for gr in g.groups do
+      let members := (List.range n).filter (inGroup · gr.id)
+      if members.isEmpty then continue
+      let lo := members.foldl (fun m i => min m (cross out[i]!).1) (cross out[members[0]!]!).1 - 40
+      let hi := members.foldl (fun m i => max m (cross out[i]!).2) (cross out[members[0]!]!).2 + 40
+      let r0 := members.foldl (fun m i => min m rk[i]!) rk[members[0]!]!
+      let r1 := members.foldl (fun m i => max m rk[i]!) rk[members[0]!]!
+      for i in [0:n] do
+        if inGroup i gr.id || rk[i]! < r0 || rk[i]! > r1 then continue
+        let (a, b) := cross out[i]!
+        if b > lo && a < hi then
+          /- Past the band, and everything after it in its rank with it. -/
+          let d := hi + 20 - a
+          for j in [0:n] do
+            if rk[j]! == rk[i]! && !inGroup j gr.id && (cross out[j]!).1 ≥ a then
+              out := out.set! j (shift out[j]! d)
   /- Move everything to start at (40, 40), on the grid. -/
   let minX := out.foldl (fun m b => min m b.x) 0
   let minY := out.foldl (fun m b => min m b.y) 0
-  return out.map fun b => { b with x := snap (b.x - minX + 40), y := snap (b.y - minY + 40) }
+  /- Room for the boxes of nested groups around the outermost boxes. -/
+  let depth := (g.nodes.map fun nd => (groupPath g nd.parent).length).foldl max 0
+  let mx : Int := 40 + 20 * depth
+  let my : Int := 40 + 40 * depth
+  return out.map fun b => { b with x := snap (b.x - minX + mx), y := snap (b.y - minY + my) }
 
 /-- Every box's place: its own, or one found for it. -/
 def Graph.boxes (g : Graph) : Array Box := Id.run do
@@ -221,6 +252,17 @@ def Graph.groupBoxes (g : Graph) (boxes : Array Box) : Array (String × Box) := 
     done := done.insert gr.id b
   return g.groups.map fun gr => (gr.id, done.getD gr.id default)
 
+/-- An edit, on a flowchart or an architecture diagram. -/
+def applyAny (src : String) (op : Op) : Except String (String × Option String) :=
+  if Architecture.isArchitecture src then Architecture.apply src op else apply src op
+
+/-- The picture of a text: a flowchart's or an architecture diagram's. -/
+def graphOf? (src : String) : Option Graph :=
+  if Architecture.isArchitecture src then some (Architecture.graph (Architecture.parse src))
+  else
+    let d := parse src
+    if d.isFlowchart then some d.graph else none
+
 /-! ## JSON -/
 
 private def jStr? : Option String → Json
@@ -230,50 +272,48 @@ private def jStr? : Option String → Json
 /-- What the page draws: boxes, groups, links, and whether each box was
     placed by hand. -/
 def scene (src : String) : Json :=
-  let d := parse src
-  if !d.isFlowchart then
-    Json.mkObj [("flowchart", false)]
-  else
-    let g := d.graph
+  match graphOf? src with
+  | none => Json.mkObj [("flowchart", false)]
+  | some g =>
+    let arch := Architecture.isArchitecture src
     let bs := g.boxes
     let gbs := g.groupBoxes bs
-    let (nodeStyles, linkStyles) := styles d g
+    let (nodeStyles, linkStyles) := if arch then ({}, #[]) else styles (parse src) g
     let sj (ps : Array (String × String)) : Json := Json.mkObj (ps.toList.map fun (k, v) => (k, Json.str v))
     let nodes := (g.nodes.zip bs).map fun (n, b) =>
-      Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shape.name),
+      Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shapeName.getD n.shape.name),
+        ("icon", jStr? n.icon), ("form", jStr? n.form), ("img", jStr? n.img),
         ("cls", jStr? n.cls), ("parent", jStr? n.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("placed", n.pos.isSome),
         ("style", sj (nodeStyles.getD n.id #[]))]
     let groups := (g.groups.zip gbs).map fun (gr, (_, b)) =>
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
-        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[]))]
+        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[])),
+        ("folded", gr.folded)]
     let edges := g.edges.mapIdx fun i e =>
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
-        ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[]))]
-    Json.mkObj [("flowchart", true), ("dir", g.dir), ("grid", grid),
+        ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[])),
+        ("labelAt", match e.labelAt with | some k => (k : Json) | none => Json.null)]
+    Json.mkObj [("flowchart", true), ("kind", if arch then "architecture" else "flowchart"), ("dir", g.dir), ("grid", grid),
       ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
 
 /-- Write every box's place as it is now shown (the boxes placed by hand
     keep theirs; the others get the ones found for them). With `fresh`,
     all boxes are laid out again from scratch. -/
 def layoutAll (src : String) (fresh : Bool := false) : Except String String := do
-  let d := parse src
-  unless d.isFlowchart do throw "only flowcharts can be laid out"
-  let g := d.graph
+  let some g := graphOf? src | throw "only flowcharts and architecture diagrams can be laid out"
   let g := if fresh then { g with nodes := g.nodes.map ({ · with pos := none }) } else g
   let bs := g.boxes
   let moves := (g.nodes.zip bs).map fun (n, b) => (n.id, b.x, b.y)
-  let (out, _) ← apply src (.move moves)
+  let (out, _) ← applyAny src (.move moves)
   return out
 
 /-- Lay out only the boxes `ids` (and the links among them) again, in
     ranks along the direction, keeping the top-left corner of what they
     cover where it was. -/
 def layoutSome (src : String) (ids : Array String) : Except String String := do
-  let d := parse src
-  unless d.isFlowchart do throw "only flowcharts can be laid out"
-  let g := d.graph
+  let some g := graphOf? src | throw "only flowcharts and architecture diagrams can be laid out"
   let now := g.boxes
   let pick := (List.range g.nodes.size).filter (fun i => ids.contains g.nodes[i]!.id) |>.toArray
   if pick.isEmpty then throw "select the boxes to lay out"
@@ -286,7 +326,7 @@ def layoutSome (src : String) (ids : Array String) : Except String String := do
   let fx := fresh.foldl (fun m b => min m b.x) fresh[0]!.x
   let fy := fresh.foldl (fun m b => min m b.y) fresh[0]!.y
   let moves := (sub.nodes.zip fresh).map fun (n, b) => (n.id, b.x - fx + x0, b.y - fy + y0)
-  let (out, _) ← apply src (.move moves)
+  let (out, _) ← applyAny src (.move moves)
   return out
 
 end Diagram

@@ -65,7 +65,9 @@ def expect (what : String) (ok : Bool) (detail : String := "") : StepM Unit :=
 /-- The centre of the first element `selector` matches, in the viewport. -/
 def center (selector : String) : StepM (Float × Float) := do
   let v ← evaluate ("(() => { const e = document.querySelector(" ++ jsLit selector ++
-    "); if (!e) return null; const r = e.getBoundingClientRect();" ++
+    "); if (!e) return null;" ++
+    " if (e.closest('#svg')) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });" ++
+    " const r = e.getBoundingClientRect();" ++
     " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
   match v with
   | .arr #[.num x, .num y] => return (x.toFloat, y.toFloat)
@@ -136,7 +138,9 @@ def spec : Spec := group "Diagram editor in a browser" [
   it "typing the text draws the boxes" do
     let (x, y) ← center "#code"
     clickAt x y
-    key "a" 2
+    /- Select the whole text (a key press with Ctrl does not reach the
+       editor's own select-all over CDP). -/
+    discard <| evaluate "document.getElementById('code').select()"
     typeText "flowchart LR\n  A[Start] --> B[Next]\n"
     waitFor (nodeSel "B")
     settled
@@ -288,6 +292,24 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     expectEq "drawn" (← js "getComputedStyle(document.querySelector('.node[data-id=\"B\"] .body')).fill") "rgb(255, 204, 0)"
   ,
+  it "the library lists shapes and icons; clicking an icon adds it, drawn from the pack" do
+    let ok ← js ("(async () => { for (let i = 0; i < 100; i++) {" ++
+      " if (document.querySelectorAll('.lib-item[data-kind=\"icon\"]').length > 40) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return document.getElementById('lib-list').children.length + ' ' + document.querySelectorAll('.lib-item').length; })()")
+    expectEq "icons listed" ok "yes"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'database'; s.dispatchEvent(new Event('input')) })()"
+    let (ix, iy) ← center ".lib-item[data-value=\"infra:database\"]"
+    clickAt ix iy
+    waitCode "icon: \"infra:database\""
+    settled
+    expect "drawn with the pack's shapes" ((← js "String(document.querySelectorAll('.node .icon path, .node .icon ellipse').length)").toNat?.getD 0 ≥ 2)
+  ,
+  it "an icon pack cannot run script in the page" do
+    let out ← js ("(() => { window.__iconTest('evil', { prefix: 'evil', icons: { x: { body: '<script>window.__pwned=1</script><path d=\"M0 0h1\" onclick=\"window.__pwned=1\"/><foreignObject><div>x</div></foreignObject><image href=\"javascript:1\"/>' } } });" ++
+      " const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); window.__drawIcon(g, 'evil:x');" ++
+      " return JSON.stringify({ html: g.innerHTML, pwned: !!window.__pwned }) })()")
+    expect "only the path, without its handler" (contains out "<path" && !contains out "onclick" && !contains out "script" && !contains out "foreignObject" && !contains out "image" && contains out "\"pwned\":false") out
+  ,
   it "double-clicking a box edits its text in place" do
     let (nx, ny) ← center (nodeSel "n1")
     doubleClickAt nx ny
@@ -296,6 +318,85 @@ def spec : Spec := group "Diagram editor in a browser" [
     typeText "Renamed"
     key "Enter"
     waitCode "n1[Renamed]"
+    settled
+  ,
+  it "typing on a selected box replaces its text" do
+    let (bx, by_) ← center (nodeSel "B")
+    clickAt bx by_
+    typeText "Typed"
+    key "Enter"
+    waitCode "B[Typed]"
+    settled
+  ,
+  it "a group folds into one box and opens again; links go to its box" do
+    let (fx, fy) ← center ".fold-toggle[data-fold=\"g1\"] rect"
+    clickAt fx fy
+    try waitCode "%% @fold g1"
+    catch _ =>
+      let probe := "(() => { const e = document.elementFromPoint(" ++ toString fx ++ ", " ++ toString fy ++
+        "); return e ? e.outerHTML.slice(0, 160) : 'none' })()"
+      throw s!"hit {← js probe}; state {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    expectEq "B hidden" (← js "String(document.querySelectorAll('.node[data-id=\"B\"]').length)") "0"
+    expect "links drawn to the group" ((← js "String(document.querySelectorAll('.edge').length)").toNat?.getD 0 ≥ 1)
+    let (gx, gy) ← center ".fold-toggle[data-fold=\"g1\"] rect"
+    clickAt gx gy
+    settled
+    expect "opened" (!contains (← code) "@fold g1")
+    expectEq "B shown" (← js "String(document.querySelectorAll('.node[data-id=\"B\"]').length)") "1"
+  ,
+  it "export gives a standalone SVG without grid or handles, styles written in" do
+    let svg ← js "window.__exportSvg(false)"
+    expect "an svg with the boxes" (svg.startsWith "<svg" && contains svg "data-id=\"A\"" && contains svg "Typed") (svg.take 200).toString
+    expect "no grid, no handles" (!contains svg "url(#grid)" && !contains svg "class=\"handle" && !contains svg "path class=\"hit\"")
+    expect "fill written on the elements" (contains svg "fill: rgb(255, 204, 0)")
+  ,
+  it "the history lists earlier revisions and restores one as a new change" do
+    let n ← js "fetch('/api/history?name=spec').then(r => r.json()).then(j => String(j.revisions.length))"
+    expect "several revisions kept" ((n.toNat?.getD 0) ≥ 5) n
+    discard <| evaluate "document.getElementById('history').click()"
+    waitFor ".history-row button:not([disabled])"
+    let before ← code
+    /- The newest is the one shown; the one before it (the folded group) differs. -/
+    let (hx, hy) ← center ".history-row:nth-child(2) button"
+    clickAt hx hy
+    settled
+    expect "the text changed to the earlier one" ((← code) != before)
+    discard <| evaluate "document.getElementById('undo').click()"
+    let ok ← js ("(async () => { for (let i = 0; i < 60; i++) { if (document.getElementById('code').value === " ++ jsLit before ++ ") return 'yes'; await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "undo brings it back" ok "yes"
+    settled
+    discard <| evaluate "document.getElementById('history-close').click()"
+  ,
+  it "a link's text is edited in place and dragged along the link" do
+    /- A link whose middle no box covers. -/
+    let pick ← js ("(() => { for (const p of document.querySelectorAll('.edge path.hit')) {" ++
+      " p.scrollIntoView({ block: 'nearest', inline: 'nearest' });" ++
+      " const L = p.getTotalLength(); const q = p.getPointAtLength(L / 2); const m = p.getScreenCTM();" ++
+      " const x = q.x * m.a + m.e, y = q.y * m.d + m.f; const h = document.elementFromPoint(x, y);" ++
+      " if (h && h.closest('.edge') === p.closest('.edge')) return JSON.stringify([+p.dataset.edge, x, y]); }" ++
+      " return 'none' })()")
+    let (i, ex, ey) ← match Lean.Json.parse pick with
+      | .ok (.arr #[.num i, .num x, .num y]) => pure (i.mantissa.toNat, x.toFloat, y.toFloat)
+      | _ => throw s!"no free link: {pick}"
+    doubleClickAt ex ey
+    try waitFor ".inline-edit"
+    catch _ =>
+      let probe := "(() => { const e = document.elementFromPoint(" ++ toString ex ++ ", " ++ toString ey ++
+        "); return e ? e.outerHTML.slice(0, 200) : 'none' })()"
+      throw s!"edge {i} at ({ex},{ey}): hit {← js probe}; state {← js "JSON.stringify(window.diagramState())"}"
+    typeText "yes"
+    key "Enter"
+    try waitCode "|yes|"
+    catch _ => throw s!"edge {i}: {← code} / {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let (lx, ly) ← center s!".edge[data-edge=\"{i}\"] .elabel rect"
+    let pt ← js s!"(() => \{ const p = document.querySelector('.edge[data-edge=\"{i}\"] path.line'); const q = p.getPointAtLength(p.getTotalLength() * 0.15); const m = p.getScreenCTM(); return JSON.stringify([q.x * m.a + m.e, q.y * m.d + m.f]) })()"
+    let (px, py) ← match Lean.Json.parse pt with
+      | .ok (.arr #[.num x, .num y]) => pure (x.toFloat, y.toFloat)
+      | _ => throw s!"no point: {pt}"
+    dragFromTo lx ly px py
+    waitCode "%% @label "
     settled
   ,
   it "a change saved elsewhere shows in the open page" do
@@ -325,6 +426,29 @@ def spec : Spec := group "Diagram editor in a browser" [
     let after ← code
     let kept := (before.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "%%")
     expect "every line the page had is still there" (kept.all fun l => contains after l) after
+  ,
+  it "an architecture diagram is drawn with its icons, and a service is dragged on the grid" do
+    settled
+    navigate "/#arch"
+    waitFor "#svg"
+    waitCode "flowchart TB"
+    let (x, y) ← center "#code"
+    clickAt x y
+    /- Select the whole text (a key press with Ctrl does not reach the
+       editor's own select-all over CDP). -/
+    discard <| evaluate "document.getElementById('code').select()"
+    typeText "architecture-beta\n    group net(cloud)[Network]\n    service api(server)[API] in net\n    service db(database)[DB] in net\n    api:R --> L:db\n"
+    try waitFor (".node[data-id=\"db\"] .icon") (timeoutMs := 6000)
+    catch _ => throw s!"no icon; nodes {← js "[...document.querySelectorAll('.node')].map(n => n.dataset.id + ':' + n.innerHTML.slice(0, 80)).join(' | ')"}; code {← code}; state {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let (ax, ay) ← center ".node[data-id=\"api\"] .hitbox"
+    dragFromTo ax ay (ax + 10) (ay + 150) (mods := 1)
+    waitCode "%% @pos api "
+    settled
+    expect "the text of the diagram is kept" (contains (← code) "api:R --> L:db")
+    navigate "/#spec"
+    waitFor "#svg"
+    waitCode "Z[From elsewhere]"
   ,
   it "a write from an old revision is refused" do
     let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++

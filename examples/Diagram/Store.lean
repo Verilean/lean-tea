@@ -1,4 +1,5 @@
 import Std.Sync.Mutex
+import Std.Time
 import Lean.Data.Json
 import Diagram.Layout
 import LeanTea.Os.PrivateFile
@@ -76,9 +77,10 @@ def styleKeys : List String :=
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
     `{"type": "resize", "id", "x", "y", "w", "h"}`,
-    `{"type": "add", "label", "shape", "x", "y", "group"?}`,
+    `{"type": "add", "label", "shape"? | "icon"? "form"?, "x", "y", "group"?}`,
     `{"type": "connect", "src", "dst", "kind"?, "label"?}`,
-    `{"type": "label", "id", "label"}`, `{"type": "shape", "id", "shape"}`,
+    `{"type": "label", "id", "label"}`, `{"type": "shape", "id", "shape"}`
+    (any Mermaid 11 shape name), `{"type": "icon", "id", "icon", "form"?}`,
     `{"type": "edge", "index", "kind", "label"?}`,
     `{"type": "delete", "ids"?, "edges"?}`, `{"type": "group", "ids", "title"}`,
     `{"type": "ungroup", "id"}`, `{"type": "moveTo", "ids", "group"?}`,
@@ -94,13 +96,32 @@ def opOfJson (j : Json) : Except String Op := do
     return .move (← ms.mapM fun m => do return (← str? m "id", ← int? m "x", ← int? m "y"))
   | "resize" => return .resize (← str? j "id") (← int? j "x") (← int? j "y") (← nat? j "w") (← nat? j "h")
   | "add" =>
+    /- An icon, or a Mermaid 11 shape with no bracket form: `id@{ … }`. -/
+    let named := strOpt j "shape"
+    if (strOpt j "icon").isSome || (named.isSome && (named.bind Shape.ofName?).isNone) then
+      let mut attrs : Array (String × String) := #[]
+      if let some i := strOpt j "icon" then
+        attrs := attrs.push ("icon", i)
+        if let some f := strOpt j "form" then attrs := attrs.push ("form", f)
+      else if let some sh := named then attrs := attrs.push ("shape", sh)
+      attrs := attrs.push ("label", (strOpt j "label").getD "")
+      return .addAttrs attrs ((int? j "x").toOption.getD 40) ((int? j "y").toOption.getD 40) (strOpt j "group")
     let shape := (shape? j "shape").toOption.getD .rect
     return .addNode (← str? j "label") shape ((int? j "x").toOption.getD 40)
       ((int? j "y").toOption.getD 40) (strOpt j "group")
   | "connect" =>
     return .connect (← str? j "src") (← str? j "dst") ((strOpt j "kind").getD "-->") (strOpt j "label")
   | "label" => return .setLabel (← str? j "id") (← str? j "label")
-  | "shape" => return .setShape (← str? j "id") (← shape? j "shape")
+  | "shape" => return .setShapeName (← str? j "id") (← str? j "shape")
+  | "icon" => return .setIcon (← str? j "id") (← str? j "icon") (strOpt j "form")
+  | "labelAt" =>
+    let at_ := match j.getObjVal? "at" with
+      | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then some n.mantissa.toNat else none
+      | _ => none
+    return .setLabelAt (← nat? j "index") at_
+  | "fold" =>
+    let folded := match j.getObjVal? "folded" with | .ok (.bool b) => b | _ => true
+    return .setFold (← str? j "id") folded
   | "edge" => return .setEdge (← nat? j "index") (← str? j "kind") (strOpt j "label")
   | "delete" =>
     let ids := (strs? j "ids").toOption.getD #[]
@@ -147,7 +168,7 @@ def applyOps (src : String) (ops : Array Json) : Except String (String × Array 
   let mut made : Std.HashMap Nat String := {}
   let mut list : Array (Nat × String) := #[]
   for i in [0:ops.size] do
-    match (opOfJson (resolveRefs made ops[i]!)).bind (apply text ·) with
+    match (opOfJson (resolveRefs made ops[i]!)).bind (applyAny text ·) with
     | .ok (t, id) =>
       text := t
       if let some id := id then
@@ -173,8 +194,21 @@ structure Entry where
   by_ : String
   deriving Inhabited
 
+/-- One saved revision of a diagram, for the history. -/
+structure Revision where
+  rev : Nat
+  by_ : String
+  /-- When, in milliseconds since 1970. -/
+  at_ : Nat
+  source : String
+  deriving Inhabited
+
+/-- How many revisions of each diagram the history keeps. -/
+def historyLimit : Nat := 100
+
 structure Store where
   entries : Std.Mutex (Std.HashMap String Entry)
+  history : Std.Mutex (Std.HashMap String (Array Revision))
   dir : Option System.FilePath
   /-- The last revision handed out. -/
   clock : IO.Ref Nat
@@ -184,11 +218,31 @@ private def ownerOnly : IO.FileRight :=
 
 private def fileOf (dir : System.FilePath) (name : String) : System.FilePath := dir / (name ++ ".mmd")
 
+/-- `DIR/.history/NAME.jsonl`: one revision a line, the last
+    `historyLimit` kept. -/
+private def historyFile (dir : System.FilePath) (name : String) : System.FilePath :=
+  dir / ".history" / (name ++ ".jsonl")
+
+private def revisionJson (r : Revision) : Json :=
+  Json.mkObj [("rev", r.rev), ("by", r.by_), ("at", r.at_), ("source", r.source)]
+
+private def revisionOf? (j : Json) : Option Revision := do
+  let .ok (.num rv) := j.getObjVal? "rev" | none
+  let .ok (.str b) := j.getObjVal? "by" | none
+  let .ok (.num a) := j.getObjVal? "at" | none
+  let .ok (.str src) := j.getObjVal? "source" | none
+  return { rev := rv.mantissa.toNat, by_ := b, at_ := a.mantissa.toNat, source := src }
+
+private def nowMs : IO Nat := do
+  let t ← Std.Time.Timestamp.now
+  return t.toMillisecondsSinceUnixEpoch.val.toNat
+
 /-- A store, with the diagrams found in `dir` (if given). -/
 def Store.open (dir : Option System.FilePath) : IO Store := do
   let start ← IO.monoMsNow
   let clock ← IO.mkRef start
   let mut m : Std.HashMap String Entry := {}
+  let mut h : Std.HashMap String (Array Revision) := {}
   if let some d := dir then
     if ← d.pathExists then
       for e in ← d.readDir do
@@ -198,7 +252,35 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
           if validName name then
             let src ← IO.FS.readFile e.path
             m := m.insert name { source := src, rev := start, by_ := "file" }
-  return { entries := ← Std.Mutex.new m, dir, clock }
+            let hf := historyFile d name
+            if ← hf.pathExists then
+              let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
+                (Json.parse l).toOption.bind revisionOf?
+              h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
+  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock }
+
+/-- The revisions kept of `name`, oldest first. -/
+def Store.revisions (s : Store) (name : String) : IO (Array Revision) := do
+  return (← s.history.atomically get).getD name #[]
+
+private def Store.remember (s : Store) (name : String) (r : Revision) : IO Unit := do
+  let kept ← s.history.atomically do
+    let m ← get
+    let revs := (m.getD name #[]).push r
+    let revs := revs.extract (revs.size - min revs.size historyLimit) revs.size
+    set (m.insert name revs)
+    return revs
+  if let some d := s.dir then
+    try
+      let hd := d / ".history"
+      unless ← hd.pathExists do
+        IO.FS.createDirAll hd
+        IO.setAccessRights hd ownerOnly
+      let text := String.join (kept.toList.map fun r => (revisionJson r).compress ++ "\n")
+      let tmp : System.FilePath := (historyFile d name).toString ++ ".tmp"
+      LeanTea.Os.writePrivateFile tmp text.toUTF8
+      IO.FS.rename tmp (historyFile d name)
+    catch e => IO.eprintln s!"diagram: could not keep the history of {name}: {e}"
 
 private def Store.nextRev (s : Store) : IO Nat := do
   let now ← IO.monoMsNow
@@ -240,6 +322,7 @@ def Store.save (s : Store) (name source : String) (baseRev : Nat) (by_ : String)
         IO.FS.rename tmp (fileOf d name)
       catch e => return .refused s!"could not save: {e}"
     set (m.insert name { source, rev, by_ })
+    s.remember name { rev, by_, at_ := ← nowMs, source }
     return .saved rev
 
 /-- Remove `name` if it is still at `baseRev`. -/

@@ -198,6 +198,35 @@ def editing : LSpec := group "Edits write only what they must" [
   it "a linkStyle of a deleted link goes"
     (let t := "flowchart TB\n  A --> B\n  B --> C\n  linkStyle 1 stroke:red\n"
      ok (apply t (.delete #[] #[1])) == "flowchart TB\n  A --> B\n  C\n"),
+  it "Mermaid 11 nodes: id@{ … } read, with label, shape and icon, and written back as they were"
+    (let t := "flowchart LR\n  a@{ shape: doc, label: \"Spec, v2\" } --> b@{ icon: \"infra:server\", form: square, label: \"API\" }\n"
+     let gg := (parse t).graph
+     (parse t).render == t &&
+       ((gg.node? "a").map fun n => (n.label, n.shapeName)) == some ("Spec, v2", some "doc") &&
+       ((gg.node? "b").map fun n => (n.label, n.icon, n.form)) == some ("API", some "infra:server", some "square")),
+  it "rename a Mermaid 11 node: its label attribute"
+    (ok (apply "flowchart LR\n  a@{ shape: doc, label: \"Spec\" }\n" (.setLabel "a" "New spec")) ==
+      "flowchart LR\n  a@{ shape: doc, label: \"New spec\" }\n"),
+  it "a shape with no bracket form turns the node into id@{ shape, label }"
+    (ok (apply sample (.setShapeName "A" "doc")) == with_ "A[Start]" "A@{ shape: doc, label: Start }"),
+  it "a bracket shape keeps the brackets"
+    (ok (apply sample (.setShapeName "A" "decision")) == with_ "A[Start]" "A{Start}"),
+  it "an icon replaces the shape and keeps the text"
+    (ok (apply sample (.setIcon "A" "infra:user" (some "circle"))) ==
+      with_ "A[Start]" "A@{ icon: \"infra:user\", form: circle, label: Start }"),
+  it "a new icon node, and bad icon names refused"
+    (newId (apply sample (.addAttrs #[("icon", "circuit:resistor"), ("label", "R1")] 0 0 none)) == some "n1" &&
+     (ok (apply sample (.setIcon "A" "<script>" none))).startsWith "ERROR" &&
+     (ok (apply sample (.setShapeName "A" "nope"))).startsWith "ERROR"),
+  it "fold and open a group: one comment"
+    (ok (apply sample (.setFold "g1" true)) == sample ++ "%% @fold g1\n" &&
+     ok (apply (sample ++ "%% @fold g1\n") (.setFold "g1" false)) == sample &&
+     ((parse (sample ++ "%% @fold g1\n")).graph.group? "g1").map (·.folded) == some true),
+  it "where a link's text sits: one comment, read back on the link"
+    (let t := ok (apply sample (.setLabelAt 1 (some 250)))
+     t == sample ++ "%% @label B C 250\n" && ((parse t).graph.edges[1]?.bind (·.labelAt)) == some 250 &&
+     ok (apply t (.setLabelAt 1 none)) == sample &&
+     (ok (apply sample (.setLabelAt 1 (some 1001)))).startsWith "ERROR"),
   it "a link keeps its linkStyle when its kind changes"
     (let t := "flowchart LR\n  A --> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"
      ok (apply t (.setEdge 0 "==>" none)) == "flowchart LR\n  A ==> B\n  B --> C\n  linkStyle 0 stroke:#ff0000\n"),
@@ -207,6 +236,58 @@ def editing : LSpec := group "Edits write only what they must" [
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]
+
+def arch : String :=
+  "architecture-beta\n" ++
+  "    group api(cloud)[API]\n" ++
+  "    service db(database)[Database] in api\n" ++
+  "    service server(server)[Server] in api\n" ++
+  "    junction j in api\n" ++
+  "    service gw(internet)[Gateway]\n" ++
+  "    db:L -- R:server\n" ++
+  "    server:T --> B:j\n" ++
+  "    gw:R --> L:api{group}\n"
+
+def archOk (op : Op) : String := ok (applyAny arch op)
+
+def architecture : LSpec :=
+  let ag := (graphOf? arch).getD default
+  group "Architecture diagrams" [
+    it "read: services with icons and titles, junctions, groups, links with their sides"
+      ((ag.nodes.map fun n => (n.id, n.label, n.icon, n.parent)).toList ==
+        [("db", "Database", some "infra:database", some "api"), ("server", "Server", some "infra:server", some "api"),
+         ("j", "", none, some "api"), ("gw", "Gateway", some "infra:internet", none)] &&
+       (ag.edges.map fun e => (e.src, e.dst, e.kind, e.ports)).toList ==
+        [("db", "server", "---", ("L", "R")), ("server", "j", "-->", ("T", "B")), ("gw", "api", "-->", ("R", "L"))] &&
+       (ag.groups.map (·.id)).toList == ["api"]),
+    it "written back exactly" (Architecture.render (Architecture.parse arch) == arch),
+    it "move writes a place comment" (archOk (.move #[("db", 40, 60)]) == arch ++ "%% @pos db 40 60\n"),
+    it "add a service with an icon, in a group"
+      (archOk (.addAttrs #[("icon", "infra:queue"), ("label", "Jobs")] 0 0 (some "api")) ==
+        (arch.replace "    gw:R --> L:api{group}\n" "    gw:R --> L:api{group}\n    service s1(infra:queue)[Jobs] in api\n") ++ "%% @pos s1 0 0\n"),
+    it "connect writes sides and arrows"
+      (archOk (.connect "gw" "db" "<-->" none) == arch ++ "    gw:R <--> L:db\n"),
+    it "rename and change the icon (the built-in ones by Mermaid's name)"
+      (archOk (.setLabel "db" "Primary") == arch.replace "[Database]" "[Primary]" &&
+       archOk (.setIcon "gw" "infra:cloud" none) == arch.replace "gw(internet)" "gw(cloud)"),
+    it "glue a link to other sides" (archOk (.setPorts 0 "B" "auto") == arch.replace "db:L -- R:server" "db:B -- R:server"),
+    it "group two services: a new group line, and in it"
+      (let t := archOk (.group #["db", "server"] "Data")
+       t.startsWith "architecture-beta\n    group g1(cloud)[Data] in api\n" &&
+       ((graphOf? t).bind (·.node? "db")).bind (·.parent) == some "g1"),
+    it "ungroup: members go to the group's parent, links to the group go"
+      (let t := archOk (.ungroup "api")
+       !((t.splitOn "group api").length > 1) && !((t.splitOn "api{group}").length > 1) &&
+       ((graphOf? t).bind (·.node? "db")).bind (·.parent) == none),
+    it "delete a service: its links and places go"
+      (archOk (.delete #["server"] #[]) ==
+        "architecture-beta\n    group api(cloud)[API]\n    service db(database)[Database] in api\n    junction j in api\n    service gw(internet)[Gateway]\n    gw:R --> L:api{group}\n"),
+    it "styles and flowchart shapes are refused"
+      ((archOk (.setStyle #["db"] #[] #[("fill", "red")])).startsWith "ERROR" &&
+       (archOk (.setShapeName "db" "doc")).startsWith "ERROR"),
+    it "the scene says what kind of diagram it is"
+      ((scene arch).getObjValD "kind" == Lean.Json.str "architecture")
+  ]
 
 def onGrid (b : Box) : Bool := b.x % 20 == 0 && b.y % 20 == 0
 
@@ -238,6 +319,16 @@ def layout : LSpec :=
       (match gb.find? (·.1 == "g1"), gb.find? (·.1 == "g2") with
        | some (_, b1), some (_, b2) => inside b1 b2 && inside b2 bs[4]! && inside b1 bs[2]!
        | _, _ => false),
+    it "boxes of nested groups stay on the page"
+      (let gg := (parse "flowchart TB\n  subgraph a\n    subgraph b\n      X --> Y\n    end\n  end\n").graph
+       (gg.groupBoxes gg.boxes).all fun (_, b) => b.x ≥ 0 && b.y ≥ 0),
+    it "no group's box covers a box it does not hold"
+      (let t := "flowchart LR\n  U --> C --> L\n  subgraph v [Net]\n    L --> A & B\n    A --> D\n    B --> D\n  end\n  R --> X --> G\n"
+       let gg := (parse t).graph
+       let bs := gg.boxes
+       let gbs := gg.groupBoxes bs
+       (gg.nodes.zip bs).all fun (nd, b) =>
+         gbs.all fun (gid, gb) => (gg.inside gid).contains nd.id || !(gb.overlaps b 0)),
     it "a decision box is larger than its text alone"
       (defaultSize { id := "x", label := "Is it?", shape := .rhombus } == (140, 80)),
     it "layoutAll writes every place and reads back the same boxes"
@@ -316,5 +407,6 @@ end DiagramSpec
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
-  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout, m, k])
+  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
+    DiagramSpec.architecture, m, k])
   if code != 0 then IO.Process.exit code.toUInt8

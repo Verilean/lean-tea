@@ -12,8 +12,61 @@ const SHAPES = [
   ['rect', 'Box'], ['round', 'Rounded'], ['stadium', 'Pill'], ['decision', 'Decision'],
   ['circle', 'Circle'], ['cylinder', 'Database'], ['hexagon', 'Hexagon'],
   ['subroutine', 'Subroutine'], ['lean-right', 'Input / output'], ['trapezoid', 'Trapezoid'],
-  ['flag', 'Flag'], ['double-circle', 'Double circle']
+  ['odd', 'Flag'], ['double-circle', 'Double circle']
 ]
+
+// Mermaid 11 shapes (`@{ shape: … }`), by the name the library shows, and
+// every name Mermaid accepts for each, to the drawing below.
+const SHAPES11 = [
+  ['doc', 'Document'], ['docs', 'Documents'], ['lin-doc', 'Lined document'], ['tag-doc', 'Tagged document'],
+  ['card', 'Card'], ['delay', 'Delay'], ['h-cyl', 'Direct access storage'], ['lin-cyl', 'Disk storage'],
+  ['display', 'Display'], ['div-rect', 'Divided process'], ['st-rect', 'Multi-process'],
+  ['tag-rect', 'Tagged process'], ['lin-rect', 'Lined process'], ['win-pane', 'Internal storage'],
+  ['bow-rect', 'Stored data'], ['sl-rect', 'Manual input'], ['notch-pent', 'Loop limit'],
+  ['tri', 'Extract'], ['flip-tri', 'Manual file'], ['hourglass', 'Collate'], ['fork', 'Fork / join'],
+  ['sm-circ', 'Start'], ['fr-circ', 'Stop'], ['f-circ', 'Junction'], ['cross-circ', 'Summary'],
+  ['bolt', 'Communication link'], ['brace', 'Comment'], ['flag', 'Paper tape'], ['cloud', 'Cloud'],
+  ['bang', 'Bang'], ['text', 'Text']
+]
+const ALIAS = {
+  rect: 'rect', rectangle: 'rect', process: 'rect', proc: 'rect',
+  rounded: 'round', event: 'round', round: 'round',
+  stadium: 'stadium', pill: 'stadium', terminal: 'stadium',
+  subproc: 'subroutine', subprocess: 'subroutine', subroutine: 'subroutine', 'framed-rectangle': 'subroutine', 'fr-rect': 'subroutine',
+  cyl: 'cylinder', cylinder: 'cylinder', database: 'cylinder', db: 'cylinder',
+  circle: 'circle', circ: 'circle', 'dbl-circ': 'double-circle', 'double-circle': 'double-circle',
+  odd: 'odd', diam: 'decision', diamond: 'decision', decision: 'decision', question: 'decision',
+  hex: 'hexagon', hexagon: 'hexagon', prepare: 'hexagon', preparation: 'hexagon',
+  'lean-r': 'lean-right', 'lean-right': 'lean-right', 'in-out': 'lean-right', 'data-input-output': 'lean-right',
+  'lean-l': 'lean-left', 'lean-left': 'lean-left', 'out-in': 'lean-left',
+  'trap-b': 'trapezoid', trapezoid: 'trapezoid', priority: 'trapezoid', 'trapezoid-bottom': 'trapezoid',
+  'trap-t': 'trapezoid-alt', 'trapezoid-alt': 'trapezoid-alt', manual: 'trapezoid-alt', 'inv-trapezoid': 'trapezoid-alt', 'trapezoid-top': 'trapezoid-alt',
+  doc: 'doc', document: 'doc', docs: 'docs', documents: 'docs', 'st-doc': 'docs', 'stacked-document': 'docs',
+  'lin-doc': 'lin-doc', 'lined-document': 'lin-doc', 'tag-doc': 'tag-doc', 'tagged-document': 'tag-doc',
+  'notch-rect': 'card', card: 'card', 'notched-rectangle': 'card',
+  delay: 'delay', 'half-rounded-rectangle': 'delay',
+  'h-cyl': 'h-cyl', das: 'h-cyl', 'horizontal-cylinder': 'h-cyl',
+  'lin-cyl': 'lin-cyl', disk: 'lin-cyl', 'lined-cylinder': 'lin-cyl',
+  'curv-trap': 'display', display: 'display', 'curved-trapezoid': 'display',
+  'div-rect': 'div-rect', 'divided-process': 'div-rect', 'div-proc': 'div-rect', 'divided-rectangle': 'div-rect',
+  'st-rect': 'st-rect', 'multi-process': 'st-rect', 'processes': 'st-rect', 'stacked-rectangle': 'st-rect',
+  'tag-rect': 'tag-rect', 'tagged-process': 'tag-rect', 'tag-proc': 'tag-rect', 'tagged-rectangle': 'tag-rect',
+  'lin-rect': 'lin-rect', 'lined-process': 'lin-rect', 'lin-proc': 'lin-rect', 'lined-rectangle': 'lin-rect', 'shaded-process': 'lin-rect',
+  'win-pane': 'win-pane', 'internal-storage': 'win-pane', 'window-pane': 'win-pane',
+  'bow-rect': 'bow-rect', 'stored-data': 'bow-rect', 'bow-tie-rectangle': 'bow-rect',
+  'sl-rect': 'sl-rect', 'manual-input': 'sl-rect', 'sloped-rectangle': 'sl-rect',
+  'notch-pent': 'notch-pent', 'loop-limit': 'notch-pent', 'notched-pentagon': 'notch-pent',
+  tri: 'tri', extract: 'tri', triangle: 'tri', 'flip-tri': 'flip-tri', 'manual-file': 'flip-tri', 'flipped-triangle': 'flip-tri',
+  hourglass: 'hourglass', collate: 'hourglass', fork: 'fork', join: 'fork',
+  'sm-circ': 'sm-circ', start: 'sm-circ', 'small-circle': 'sm-circ',
+  'fr-circ': 'fr-circ', stop: 'fr-circ', 'framed-circle': 'fr-circ',
+  'f-circ': 'f-circ', junction: 'f-circ', 'filled-circle': 'f-circ',
+  'cross-circ': 'cross-circ', summary: 'cross-circ', 'crossed-circle': 'cross-circ',
+  bolt: 'bolt', 'com-link': 'bolt', 'lightning-bolt': 'bolt',
+  brace: 'brace', comment: 'brace', 'brace-l': 'brace', 'brace-r': 'brace-r', braces: 'braces',
+  flag: 'flag', 'paper-tape': 'flag', 'flag-shape': 'flag',
+  cloud: 'cloud', bang: 'bang', text: 'text'
+}
 const ARROWS = [
   ['-->', 'Arrow'], ['---', 'Line'], ['-.->', 'Dotted arrow'], ['-.-', 'Dotted line'],
   ['==>', 'Thick arrow'], ['===', 'Thick line'], ['--o', 'Circle end'], ['--x', 'Cross end'],
@@ -81,6 +134,13 @@ function build () {
     '<button id="tidy" title="Lay out every box again">Tidy</button>' +
     '<span class="sep"></span>' +
     '<button id="zoomout" title="Zoom out">−</button><button id="zoomin" title="Zoom in">+</button>' +
+    '<button id="zoom100" title="Actual size">100%</button><button id="fit" title="Zoom to fit (selection, or everything)">Fit</button>' +
+    '<select id="output" title="Export, copy, print"><option value="">Output…</option>' +
+    '<option value="svg">Export SVG</option><option value="png">Export PNG</option>' +
+    '<option value="svg-sel">Export selection as SVG</option><option value="copy">Copy Mermaid text</option>' +
+    '<option value="print">Print</option></select>' +
+    '<button id="theme" title="Light or dark">◐</button>' +
+    '<button id="history" title="Earlier revisions">History</button>' +
     '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
     '<span class="sep"></span><span class="format" id="format">' +
     '<label class="tb" title="Fill">Fill <input type="color" id="f-fill" value="#ffffff"></label>' +
@@ -102,8 +162,14 @@ function build () {
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
+    '<div class="library" id="library"><input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<div class="lib-list" id="lib-list"></div></div>' +
     '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
-    '<div class="notice" id="notice" hidden></div></div>' +
+    '<div class="notice" id="notice" hidden></div>' +
+    '<canvas class="ruler ruler-x" id="ruler-x"></canvas><canvas class="ruler ruler-y" id="ruler-y"></canvas>' +
+    '<svg class="minimap" id="minimap"></svg></div>' +
+    '<div class="history" id="history-panel" hidden><div class="code-head">History <button id="history-close">×</button></div>' +
+    '<div id="history-list" class="history-list"></div></div>' +
     '<div class="code"><div class="code-head">Mermaid</div>' +
     '<textarea id="code" spellcheck="false" autocomplete="off"></textarea>' +
     '<div class="hint">Drag boxes; drag from a dot to link; double-click to rename or to add a box. ' +
@@ -121,7 +187,8 @@ function build () {
     pal.appendChild(b)
   }
   for (const [k, t] of ARROWS) $('arrow').add(new Option(t + '  ' + k, k))
-  for (const [k, t] of SHAPES) $('shape').add(new Option(t, k))
+  for (const [k, t] of SHAPES.concat(SHAPES11)) $('shape').add(new Option(t, k))
+  $('lib-search').addEventListener('input', buildLibrary)
 
   $('arrow').addEventListener('change', e => { S.arrow = e.target.value })
   $('line').addEventListener('change', e => {
@@ -164,6 +231,18 @@ function build () {
   $('tidy').addEventListener('click', tidy)
   $('zoomin').addEventListener('click', () => setZoom(S.zoom * 1.25))
   $('zoomout').addEventListener('click', () => setZoom(S.zoom / 1.25))
+  $('zoom100').addEventListener('click', () => setZoom(1))
+  $('fit').addEventListener('click', fit)
+  $('output').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; output(v) })
+  $('theme').addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme !== 'dark'
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    try { localStorage.setItem('diagram-theme', dark ? 'dark' : 'light') } catch (_) {}
+    render()
+  })
+  $('history').addEventListener('click', toggleHistory)
+  try { const t = localStorage.getItem('diagram-theme'); if (t) document.documentElement.dataset.theme = t } catch (_) {}
+  $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
   $('pick').addEventListener('change', e => open(e.target.value))
@@ -202,13 +281,18 @@ function build () {
   svg.addEventListener('pointerleave', () => { if (!S.drag) setHover(null) })
   const wrap = $('wrap')
   wrap.addEventListener('keydown', onKey)
-  wrap.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/x-shape')) e.preventDefault() })
+  wrap.addEventListener('dragover', e => {
+    if (e.dataTransfer.types.includes('text/x-shape') || e.dataTransfer.types.includes('text/x-icon')) e.preventDefault()
+  })
   wrap.addEventListener('drop', e => {
     const shape = e.dataTransfer.getData('text/x-shape')
-    if (!shape) return
+    const icon = e.dataTransfer.getData('text/x-icon')
+    if (!shape && !icon) return
     e.preventDefault()
     const p = toDiagram(e)
-    addNode(shape, p.x - 50, p.y - 20, groupAt(p, new Set()))
+    const g = groupAt(p, new Set())
+    if (shape) addNode(shape, p.x - 50, p.y - 20, g)
+    else addIcon(icon, icon.split(':')[1].replace(/-/g, ' '), p.x - 40, p.y - 40, g)
   })
   wrap.addEventListener('wheel', e => {
     if (!e.ctrlKey) return
@@ -462,9 +546,93 @@ function redo () {
 function shapeInto (parent, shape, x, y, w, h) {
   const cls = { class: 'body' }
   const poly = pts => el('polygon', Object.assign({ points: pts.map(p => p.join(',')).join(' ') }, cls), parent)
+  const pth = (d, extra) => el('path', Object.assign({ d }, cls, extra || {}), parent)
+  const line = (x1, y1, x2, y2) => el('line', { x1, y1, x2, y2, class: 'body' }, parent)
   const r = x + w; const b = y + h; const cx = x + w / 2; const cy = y + h / 2
   const k = Math.min(16, w / 5)
+  const wave = Math.min(8, h / 5)
+  shape = ALIAS[shape] || shape
   switch (shape) {
+    case 'odd': return poly([[x, y], [r, y], [r, b], [x, b], [x + k, cy]])
+    case 'doc': return pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+    case 'lin-doc': {
+      pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+      return line(x + 10, y, x + 10, b - wave)
+    }
+    case 'tag-doc': {
+      pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+      return pth(`M${r - 16},${b - wave * 1.4} L${r},${b - wave * 2.6}`)
+    }
+    case 'docs': {
+      pth(`M${x + 8},${y} H${r} V${b - wave - 8}`, { 'fill-opacity': 0 })
+      pth(`M${x + 4},${y + 4} H${r - 4} V${b - wave - 4}`, { 'fill-opacity': 0 })
+      return pth(`M${x},${y + 8} H${r - 8} V${b - wave} Q${x + (w - 8) * 0.75},${b - wave * 2.2} ${x + (w - 8) / 2},${b - wave} T${x},${b - wave} Z`)
+    }
+    case 'card': return poly([[x + 12, y], [r, y], [r, b], [x, b], [x, y + 12]])
+    case 'delay': return pth(`M${x},${y} H${r - h / 2} A${h / 2},${h / 2} 0 0 1 ${r - h / 2},${b} H${x} Z`)
+    case 'h-cyl': {
+      const e = Math.min(10, w / 6)
+      pth(`M${x + e},${y} H${r - e} A${e},${h / 2} 0 0 1 ${r - e},${b} H${x + e} A${e},${h / 2} 0 0 1 ${x + e},${y} Z`)
+      return pth(`M${r - e},${y} A${e},${h / 2} 0 0 0 ${r - e},${b}`, { 'fill-opacity': 0 })
+    }
+    case 'lin-cyl': {
+      const e = Math.min(8, h / 5)
+      pth(`M${x},${y + e} A${w / 2},${e} 0 0 1 ${r},${y + e} V${b - e} A${w / 2},${e} 0 0 1 ${x},${b - e} Z`)
+      pth(`M${x},${y + e} A${w / 2},${e} 0 0 0 ${r},${y + e}`, { 'fill-opacity': 0 })
+      return pth(`M${x},${y + e * 2.4} A${w / 2},${e} 0 0 0 ${r},${y + e * 2.4}`, { 'fill-opacity': 0 })
+    }
+    case 'display': return pth(`M${x},${cy} L${x + k},${y} H${r - h / 2} A${h / 2},${h / 2} 0 0 1 ${r - h / 2},${b} H${x + k} Z`)
+    case 'div-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return line(x, y + 12, r, y + 12) }
+    case 'st-rect': {
+      el('rect', Object.assign({ x: x + 8, y, width: w - 8, height: h - 8 }, cls), parent)
+      el('rect', Object.assign({ x: x + 4, y: y + 4, width: w - 8, height: h - 8 }, cls), parent)
+      return el('rect', Object.assign({ x, y: y + 8, width: w - 8, height: h - 8 }, cls), parent)
+    }
+    case 'tag-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return poly([[r - 14, b], [r, b], [r, b - 14]]) }
+    case 'lin-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return line(x + 8, y, x + 8, b) }
+    case 'win-pane': {
+      el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent)
+      line(x + 10, y, x + 10, b); return line(x, y + 10, r, y + 10)
+    }
+    case 'bow-rect': return pth(`M${x + 10},${y} H${r} A10,${h / 2} 0 0 0 ${r},${b} H${x + 10} A10,${h / 2} 0 0 1 ${x + 10},${y} Z`)
+    case 'sl-rect': return poly([[x, y + h * 0.3], [r, y], [r, b], [x, b]])
+    case 'notch-pent': return poly([[x + k, y], [r - k, y], [r, y + k], [r, b], [x, b], [x, y + k]])
+    case 'tri': return poly([[cx, y], [r, b], [x, b]])
+    case 'flip-tri': return poly([[x, y], [r, y], [cx, b]])
+    case 'hourglass': return poly([[x, y], [r, y], [x, b], [r, b]])
+    case 'fork': return el('rect', Object.assign({ x, y: cy - 5, width: w, height: 10, style: 'fill: var(--node-stroke)' }, cls), parent)
+    case 'sm-circ': { const rr = Math.min(w, h) / 2; return el('circle', Object.assign({ cx, cy, r: Math.min(rr, 14) }, cls), parent) }
+    case 'fr-circ': {
+      const rr = Math.min(14, Math.min(w, h) / 2)
+      el('circle', Object.assign({ cx, cy, r: rr }, cls), parent)
+      return el('circle', { cx, cy, r: rr - 5, class: 'body', style: 'fill: var(--node-stroke)' }, parent)
+    }
+    case 'f-circ': return el('circle', { cx, cy, r: 6, class: 'body', style: 'fill: var(--node-stroke)' }, parent)
+    case 'cross-circ': {
+      const rr = Math.min(w, h) / 2
+      el('circle', Object.assign({ cx, cy, r: rr }, cls), parent)
+      const q = rr * 0.707
+      line(cx - q, cy - q, cx + q, cy + q); return line(cx + q, cy - q, cx - q, cy + q)
+    }
+    case 'bolt': return pth(`M${x + w * 0.55},${y} L${x + w * 0.2},${cy + 4} H${cx} L${x + w * 0.45},${b} L${x + w * 0.8},${cy - 4} H${cx} Z`)
+    case 'brace': { el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent); return pth(`M${x + 12},${y} Q${x + 4},${y} ${x + 4},${y + 8} V${cy - 6} L${x},${cy} L${x + 4},${cy + 6} V${b - 8} Q${x + 4},${b} ${x + 12},${b}`, { 'fill-opacity': 0 }) }
+    case 'brace-r': { el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent); return pth(`M${r - 12},${y} Q${r - 4},${y} ${r - 4},${y + 8} V${cy - 6} L${r},${cy} L${r - 4},${cy + 6} V${b - 8} Q${r - 4},${b} ${r - 12},${b}`, { 'fill-opacity': 0 }) }
+    case 'braces': {
+      el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent)
+      pth(`M${x + 12},${y} Q${x + 4},${y} ${x + 4},${y + 8} V${cy - 6} L${x},${cy} L${x + 4},${cy + 6} V${b - 8} Q${x + 4},${b} ${x + 12},${b}`, { 'fill-opacity': 0 })
+      return pth(`M${r - 12},${y} Q${r - 4},${y} ${r - 4},${y + 8} V${cy - 6} L${r},${cy} L${r - 4},${cy + 6} V${b - 8} Q${r - 4},${b} ${r - 12},${b}`, { 'fill-opacity': 0 })
+    }
+    case 'flag': return pth(`M${x},${y + wave} Q${x + w / 4},${y - wave} ${cx},${y + wave} T${r},${y + wave} V${b - wave} Q${x + w * 0.75},${b + wave} ${cx},${b - wave} T${x},${b - wave} Z`)
+    case 'cloud': return pth(`M${x + w * 0.25},${b} A${w * 0.18},${h * 0.3} 0 0 1 ${x + w * 0.15},${cy} A${w * 0.2},${h * 0.32} 0 0 1 ${x + w * 0.38},${y + h * 0.18} A${w * 0.2},${h * 0.32} 0 0 1 ${x + w * 0.7},${y + h * 0.16} A${w * 0.18},${h * 0.3} 0 0 1 ${x + w * 0.88},${cy} A${w * 0.16},${h * 0.3} 0 0 1 ${x + w * 0.75},${b} Z`)
+    case 'bang': {
+      const pts = []
+      for (let i = 0; i < 16; i++) {
+        const a = i / 16 * Math.PI * 2; const f = i % 2 ? 0.72 : 1
+        pts.push([cx + Math.cos(a) * w / 2 * f, cy + Math.sin(a) * h / 2 * f])
+      }
+      return poly(pts)
+    }
+    case 'text': return el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent)
     case 'round': return el('rect', Object.assign({ x, y, width: w, height: h, rx: 10 }, cls), parent)
     case 'stadium': return el('rect', Object.assign({ x, y, width: w, height: h, rx: h / 2 }, cls), parent)
     case 'circle': return el('ellipse', Object.assign({ cx, cy, rx: w / 2, ry: h / 2 }, cls), parent)
@@ -495,6 +663,123 @@ function shapeInto (parent, shape, x, y, w, h) {
   }
 }
 
+// ── Icons ──
+//
+// Packs in Iconify's JSON: the built-in ones and those a team added to the
+// server. An icon is drawn from plain shape elements only: anything else
+// in a pack (scripts, links, foreign content, event attributes) is left out.
+
+const ICON_TAGS = new Set(['g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'])
+const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2',
+  'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray',
+  'stroke-miterlimit', 'fill-rule', 'clip-rule', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform'])
+
+S.icons = {}
+
+async function loadIcons () {
+  try {
+    const r = await api('/api/icons')
+    for (const p of r.json.packs || []) {
+      const res = await fetch(p.url)
+      S.icons[p.prefix] = await res.json()
+    }
+  } catch (_) {}
+  buildLibrary()
+  render()
+}
+
+function safeCopy (src, into) {
+  for (const c of src.childNodes) {
+    if (c.nodeType !== 1 || !ICON_TAGS.has(c.localName)) continue
+    const n = document.createElementNS(SVGNS, c.localName)
+    for (const a of c.attributes) {
+      const v = a.value
+      if (ICON_ATTRS.has(a.name) && !/url\(|javascript:|expression/i.test(v)) n.setAttribute(a.name, v)
+    }
+    into.appendChild(n)
+    safeCopy(c, n)
+  }
+}
+
+// Draw icon `ref` ("pack:name") at x, y in a size × size box.
+function iconInto (parent, ref, x, y, size) {
+  const [pfx, name] = String(ref).split(':')
+  const pack = S.icons[pfx]
+  const icon = pack && pack.icons && pack.icons[name]
+  if (!icon) {
+    el('rect', { x, y, width: size, height: size, rx: 6, class: 'missing-icon' }, parent)
+    return
+  }
+  const w = icon.width || pack.width || 24; const h = icon.height || pack.height || 24
+  const sc = size / Math.max(w, h)
+  const g = el('g', { class: 'icon', transform: `translate(${x + (size - w * sc) / 2},${y + (size - h * sc) / 2}) scale(${sc})` }, parent)
+  const doc = new DOMParser().parseFromString('<svg xmlns="' + SVGNS + '">' + icon.body + '</svg>', 'image/svg+xml')
+  if (doc.documentElement.localName === 'svg') safeCopy(doc.documentElement, g)
+}
+
+// ── Library ──
+
+function libraryItems () {
+  const items = []
+  for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
+  for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
+  const names = { infra: 'Infrastructure', circuit: 'Electrical' }
+  for (const [pfx, pack] of Object.entries(S.icons)) {
+    for (const name of Object.keys(pack.icons || {})) {
+      items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
+    }
+  }
+  return items
+}
+
+function buildLibrary () {
+  const lib = $('library')
+  if (!lib) return
+  const q = ($('lib-search').value || '').toLowerCase()
+  const list = $('lib-list')
+  list.innerHTML = ''
+  let group = null; let box = null
+  for (const it of libraryItems()) {
+    if (q && !(it.title.toLowerCase().includes(q) || it.value.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))) continue
+    if (it.group !== group) {
+      group = it.group
+      const h = document.createElement('div'); h.className = 'lib-head'; h.textContent = group
+      list.appendChild(h)
+      box = document.createElement('div'); box.className = 'lib-grid'
+      list.appendChild(box)
+    }
+    const b = document.createElement('button')
+    b.className = 'lib-item'; b.title = it.title + ' — click to add, Shift+click to change the selected boxes'
+    b.draggable = true; b.dataset.kind = it.kind; b.dataset.value = it.value
+    const sv = el('svg', { viewBox: '0 0 52 40' }, b)
+    if (it.kind === 'shape') shapeInto(sv, it.value, 4, 6, 44, 28)
+    else iconInto(sv, it.value, 10, 4, 32)
+    const cap = document.createElement('span'); cap.textContent = it.title
+    b.appendChild(cap)
+    b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-' + it.kind, it.value) })
+    b.addEventListener('click', e => {
+      if (e.shiftKey && selNodes().length) {
+        const ops = selNodes().map(id => it.kind === 'shape' ? { type: 'shape', id, shape: it.value } : { type: 'icon', id, icon: it.value })
+        op(ops)
+      } else if (it.kind === 'shape') addAtView(it.value)
+      else addIconAtView(it.value, it.title)
+    })
+    box.appendChild(b)
+  }
+}
+
+function addIconAtView (icon, title) {
+  const w = $('wrap')
+  addIcon(icon, title, (w.scrollLeft + w.clientWidth / 2) / S.zoom - 40, (w.scrollTop + w.clientHeight / 2) / S.zoom - 40, null)
+}
+
+async function addIcon (icon, title, x, y, group) {
+  const id = await op({ type: 'add', icon, label: title.charAt(0).toUpperCase() + title.slice(1), x: snapV(x), y: snapV(y), group: group || undefined })
+  if (!id) return
+  S.sel.clear(); S.selEdges.clear(); S.sel.add(id)
+  render()
+}
+
 function textInto (parent, label, cx, cy, cls) {
   const lines = String(label).split('\n')
   const t = el('text', { x: cx, y: cy - (lines.length - 1) * 8.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: cls || '' }, parent)
@@ -521,7 +806,9 @@ function groupBoxes (skip) {
     if (!kids.length) { out.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h }); continue }
     const x0 = Math.min(...kids.map(b => b.x)); const y0 = Math.min(...kids.map(b => b.y))
     const x1 = Math.max(...kids.map(b => b.x + b.w)); const y1 = Math.max(...kids.map(b => b.y + b.h))
-    out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
+    // A folded group is one box where its contents start.
+    if (g.folded) out.set(g.id, { x: x0 - 20, y: y0 - 40, w: Math.max(180, g.title.length * 8 + 60), h: 60 })
+    else out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
   }
   return out
 }
@@ -821,8 +1108,15 @@ function render () {
   defs(svg)
   el('rect', { x: 0, y: 0, width: maxX, height: maxY, fill: 'url(#grid)', class: 'bg' }, svg)
 
+  // What folded groups hide, and which box stands for it.
+  const hidden = new Set(); const standIn = new Map()
+  for (const g of sc.groups) {
+    if (!g.folded || hidden.has(g.id)) continue
+    for (const x of inside(g.id)) { hidden.add(x); if (!standIn.has(x)) standIn.set(x, g.id) }
+  }
   const layerG = el('g', {}, svg)
   for (const g of sc.groups) {
+    if (hidden.has(g.id)) continue
     const b = gb.get(g.id)
     const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
     const e = el('g', { class: cls, 'data-id': g.id }, layerG)
@@ -831,19 +1125,41 @@ function render () {
     const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
     paintText(t, g.style)
     t.textContent = g.title
+    if (g.folded) {
+      const n = inside(g.id).filter(x => !isGroup(x)).length
+      const c = el('text', { class: 'fold-count', x: b.x + 10, y: b.y + 44 }, e)
+      c.textContent = n + (n === 1 ? ' box' : ' boxes') + ' inside'
+    }
   }
   const boxes = new Map(sc.nodes.map(n => [n.id, n]))
   for (const [k, v] of gb) boxes.set(k, v)
   const layerE = el('g', {}, svg)
-  S.plans = routeAll(sc, boxes)
+  // Links to what a folded group hides go to the group's box.
+  const seen = new Set()
+  const view = { nodes: sc.nodes.filter(n => !hidden.has(n.id)), groups: sc.groups, edges: [] }
+  for (const ed of sc.edges) {
+    const src = standIn.get(ed.src) || ed.src; const dst = standIn.get(ed.dst) || ed.dst
+    if (src === dst) continue
+    const moved = src !== ed.src || dst !== ed.dst
+    if (moved) { const k = src + '>' + dst; if (seen.has(k)) continue; seen.add(k) }
+    view.edges.push(moved ? Object.assign({}, ed, { src, dst, out: 'auto', in: 'auto', via: [] }) : ed)
+  }
+  S.plans = routeAll(view, boxes)
   for (const p of S.plans) {
     const ed = p.ed
-    const d = p.d; const mid = p.mid
+    const d = p.d
     const k = ed.kind
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
     const line = el('path', { class: 'line', d }, e)
     paint(line, ed.style, true)
+    // Text moved along the link sits there (thousandths of its length).
+    let mid = p.mid
+    if (ed.labelAt !== null && ed.labelAt !== undefined && ed.label) {
+      const L = line.getTotalLength()
+      const q = line.getPointAtLength(L * ed.labelAt / 1000)
+      mid = [q.x, q.y]
+    }
     const end = k[k.length - 1]
     if (end === '>') line.setAttribute('marker-end', 'url(#m-arrow)')
     else if (end === 'o') line.setAttribute('marker-end', 'url(#m-circle)')
@@ -851,22 +1167,44 @@ function render () {
     if (k[0] === '<') line.setAttribute('marker-start', 'url(#m-arrow)')
     el('path', { class: 'hit', d, 'data-edge': ed.i }, e)
     if (ed.label) {
-      const lg = el('g', { class: 'elabel', 'data-edge': ed.i }, e)
+      const lg = el('g', { class: 'elabel', 'data-edge': ed.i, 'data-label': ed.i }, e)
       const w = Math.max(24, ed.label.length * 7 + 12)
-      el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i }, lg)
+      el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i, 'data-label': ed.i }, lg)
       paintText(textInto(lg, ed.label, mid[0], mid[1]), ed.style)
     }
   }
   const layerN = el('g', {}, svg)
   for (const n of sc.nodes) {
+    if (hidden.has(n.id)) continue
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
-    shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
-    for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-    paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+    if (n.icon || n.img) {
+      // The picture above, the text under it; a form behind the picture.
+      const size = Math.min(48, n.w - 16, n.h - 28)
+      const ix = n.x + (n.w - size) / 2; const iy = n.y + 4
+      el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, class: 'hitbox' }, e)
+      if (n.form === 'square' || n.form === 'rounded') el('rect', { x: ix - 4, y: iy - 4, width: size + 8, height: size + 8, rx: n.form === 'rounded' ? 8 : 0, class: 'body' }, e)
+      if (n.form === 'circle') el('circle', { cx: ix + size / 2, cy: iy + size / 2, r: size / 2 + 6, class: 'body' }, e)
+      if (n.icon) iconInto(e, n.icon, ix, iy, size)
+      else if (/^(https?:|data:image\/)/.test(n.img)) el('image', { href: n.img, x: ix, y: iy, width: size, height: size }, e)
+      for (const b of e.querySelectorAll('.body')) paint(b, n.style)
+      paintText(textInto(e, n.label, n.x + n.w / 2, iy + size + 4 + 9 * n.label.split('\n').length), n.style)
+    } else {
+      shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
+      for (const b of e.querySelectorAll('.body')) paint(b, n.style)
+      paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+    }
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
   const over = el('g', { id: 'overlay' }, svg)
+  // Fold buttons above everything, so a box never covers one.
+  for (const g of sc.groups) {
+    if (hidden.has(g.id)) continue
+    const b = gb.get(g.id)
+    const tg = el('g', { class: 'fold-toggle', 'data-fold': g.id }, over)
+    el('rect', { x: b.x + b.w - 22, y: b.y + 6, width: 16, height: 16, rx: 3, 'data-fold': g.id }, tg)
+    el('path', { d: `M${b.x + b.w - 18},${b.y + 14} h8` + (g.folded ? ` M${b.x + b.w - 14},${b.y + 10} v8` : ''), 'data-fold': g.id }, tg)
+  }
   const one = selNodes()
   if (one.length === 1 && !S.drag) {
     const n = boxes.get(one[0])
@@ -916,6 +1254,189 @@ function render () {
     }
   }
   updateButtons()
+  drawChrome()
+}
+
+// ── View: fit, rulers, mini-map ──
+
+function contentBox (onlySel) {
+  const sc = S.scene
+  if (!sc || !sc.flowchart) return null
+  let bs = sc.nodes.filter(n => !onlySel || S.sel.has(n.id))
+  const gb = groupBoxes(new Set())
+  const gs = sc.groups.filter(g => !onlySel || S.sel.has(g.id)).map(g => gb.get(g.id))
+  bs = bs.concat(gs)
+  if (!bs.length) return null
+  const x0 = Math.min(...bs.map(b => b.x)); const y0 = Math.min(...bs.map(b => b.y))
+  const x1 = Math.max(...bs.map(b => b.x + b.w)); const y1 = Math.max(...bs.map(b => b.y + b.h))
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+function fit () {
+  const b = contentBox(S.sel.size > 0) || contentBox(false)
+  if (!b) return
+  const w = $('wrap')
+  S.zoom = Math.max(0.3, Math.min(3, Math.min((w.clientWidth - 60) / (b.w + 40), (w.clientHeight - 60) / (b.h + 40))))
+  render()
+  w.scrollLeft = (b.x - 20) * S.zoom - 20
+  w.scrollTop = (b.y - 20) * S.zoom - 20
+}
+
+function drawChrome () {
+  const w = $('wrap'); const rx = $('ruler-x'); const ry = $('ruler-y')
+  if (!w || !rx) return
+  const dark = document.documentElement.dataset.theme === 'dark'
+  const fg = dark ? '#9aa0a6' : '#5f6368'; const bg = dark ? '#26282b' : '#f6f7f9'
+  const dpr = window.devicePixelRatio || 1
+  const W = w.clientWidth; const H = w.clientHeight
+  const svgR = $('svg').getBoundingClientRect(); const wr = w.getBoundingClientRect()
+  const ox = svgR.left - wr.left; const oy = svgR.top - wr.top
+  const ruler = (cv, len, horiz) => {
+    cv.width = len * dpr; cv.height = 18 * dpr
+    if (!horiz) { cv.width = 18 * dpr; cv.height = len * dpr }
+    cv.style.width = (horiz ? len : 18) + 'px'; cv.style.height = (horiz ? 18 : len) + 'px'
+    const c = cv.getContext('2d'); c.scale(dpr, dpr)
+    c.fillStyle = bg; c.fillRect(0, 0, horiz ? len : 18, horiz ? 18 : len)
+    c.strokeStyle = fg; c.fillStyle = fg; c.font = '9px system-ui'; c.lineWidth = 1
+    const step = S.zoom < 0.6 ? 100 : 20
+    const off = horiz ? ox : oy
+    const first = Math.floor(-off / S.zoom / step) * step
+    for (let v = first; v * S.zoom + off < len; v += step) {
+      const p = Math.round(v * S.zoom + off) + 0.5
+      const major = v % 100 === 0
+      c.beginPath()
+      if (horiz) { c.moveTo(p, major ? 4 : 12); c.lineTo(p, 18) } else { c.moveTo(major ? 4 : 12, p); c.lineTo(18, p) }
+      c.stroke()
+      if (major) {
+        if (horiz) c.fillText(String(v), p + 2, 9)
+        else { c.save(); c.translate(9, p + 2); c.rotate(Math.PI / 2); c.fillText(String(v), 0, 0); c.restore() }
+      }
+    }
+  }
+  ruler(rx, W, true); ruler(ry, H, false)
+  rx.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  ry.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  // Mini-map: every box, and the part of the diagram in view.
+  const mm = $('minimap')
+  const sc = S.scene
+  mm.innerHTML = ''
+  const all = contentBox(false)
+  mm.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  if (!all || !sc) { mm.style.display = 'none'; return }
+  mm.style.display = ''
+  const pad = 40
+  const vb = { x: Math.min(all.x, 0) - pad, y: Math.min(all.y, 0) - pad, w: all.w + Math.max(all.x, 0) + pad * 2, h: all.h + Math.max(all.y, 0) + pad * 2 }
+  mm.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`)
+  const gb = groupBoxes(new Set())
+  for (const g of sc.groups) { const b = gb.get(g.id); el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, class: 'mm-group' }, mm) }
+  for (const n of sc.nodes) el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, class: 'mm-node' }, mm)
+  el('rect', { x: w.scrollLeft / S.zoom - (ox - (svgR.left - wr.left)), y: w.scrollTop / S.zoom, width: W / S.zoom, height: H / S.zoom, class: 'mm-view' }, mm)
+  mm.onpointerdown = e => {
+    const r = mm.getBoundingClientRect()
+    const scale = Math.max(vb.w / r.width, vb.h / r.height)
+    const cx = vb.x + (e.clientX - r.left) * scale - (r.width * scale - vb.w) / 2
+    const cy = vb.y + (e.clientY - r.top) * scale - (r.height * scale - vb.h) / 2
+    w.scrollLeft = cx * S.zoom - W / 2; w.scrollTop = cy * S.zoom - H / 2
+    e.stopPropagation()
+  }
+}
+
+// ── Output ──
+
+const PAINT_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'color']
+
+// The picture as a standalone SVG: styles written onto the elements, no
+// grid, no handles; the whole diagram or the selection.
+function standaloneSvg (onlySel) {
+  const b = contentBox(onlySel)
+  if (!b) return null
+  const src = $('svg')
+  const copy = src.cloneNode(true)
+  const pad = 20
+  copy.setAttribute('xmlns', SVGNS)
+  copy.setAttribute('viewBox', `${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`)
+  copy.setAttribute('width', b.w + pad * 2); copy.setAttribute('height', b.h + pad * 2)
+  const from = src.querySelectorAll('*'); const to = copy.querySelectorAll('*')
+  for (let i = 0; i < from.length; i++) {
+    if (to[i].tagName === 'marker' || to[i].closest('marker') || to[i].closest('pattern')) continue
+    const cs = getComputedStyle(from[i])
+    for (const p of PAINT_PROPS) {
+      const v = cs.getPropertyValue(p)
+      if (v) to[i].style.setProperty(p, v)
+    }
+  }
+  copy.querySelectorAll('#overlay, .bg, path.hit, .band, .hitbox').forEach(e => e.remove())
+  copy.querySelectorAll('marker path, marker circle').forEach(m => {
+    if (m.getAttribute('fill') === 'context-stroke') m.setAttribute('fill', '#3c4043')
+    if (m.getAttribute('stroke') === 'context-stroke') m.setAttribute('stroke', '#3c4043')
+  })
+  if (onlySel) {
+    copy.querySelectorAll('.node').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.group').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.edge').forEach(n => {
+      const ed = S.scene.edges[+n.dataset.edge]
+      if (!ed || !S.sel.has(ed.src) || !S.sel.has(ed.dst)) n.remove()
+    })
+  }
+  copy.querySelectorAll('.sel').forEach(n => n.classList.remove('sel'))
+  copy.querySelectorAll('.outline').forEach(n => n.remove())
+  const bg = el('rect', { x: b.x - pad, y: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2, fill: '#ffffff' })
+  copy.insertBefore(bg, copy.firstChild.nextSibling)
+  return { text: new XMLSerializer().serializeToString(copy), w: b.w + pad * 2, h: b.h + pad * 2 }
+}
+
+function download (name, blob) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+async function output (how) {
+  if (how === 'copy') {
+    try { await navigator.clipboard.writeText(S.source); setStatus('Mermaid text copied') } catch (_) { $('code').select(); setStatus('Press Ctrl+C to copy') }
+    return
+  }
+  if (how === 'print') { window.print(); return }
+  const out = standaloneSvg(how === 'svg-sel')
+  if (!out) { setStatus('Nothing to export'); return }
+  if (how === 'svg' || how === 'svg-sel') {
+    download(S.name + '.svg', new Blob([out.text], { type: 'image/svg+xml' }))
+    return
+  }
+  const img = new Image()
+  img.onload = () => {
+    const c = document.createElement('canvas'); const k = 2
+    c.width = out.w * k; c.height = out.h * k
+    const g = c.getContext('2d'); g.scale(k, k); g.drawImage(img, 0, 0)
+    c.toBlob(b => download(S.name + '.png', b), 'image/png')
+  }
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.text)
+}
+
+// ── History ──
+
+async function toggleHistory () {
+  const p = $('history-panel')
+  p.hidden = !p.hidden
+  if (p.hidden) return
+  $('history-close').onclick = () => { p.hidden = true }
+  const r = await api('/api/history?name=' + encodeURIComponent(S.name))
+  const list = $('history-list')
+  list.innerHTML = ''
+  for (const h of (r.json.revisions || []).slice().reverse()) {
+    const row = document.createElement('div'); row.className = 'history-row'
+    const t = document.createElement('span')
+    t.textContent = new Date(h.at).toLocaleString() + ' · ' + (h.by || '') + (h.rev === S.rev ? ' (now)' : '')
+    const b = document.createElement('button'); b.textContent = 'Restore'; b.disabled = h.rev === S.rev
+    b.onclick = async () => {
+      const g = await api('/api/history?name=' + encodeURIComponent(S.name) + '&rev=' + h.rev)
+      if (typeof g.json.source === 'string') { setSource(g.json.source, null); setStatus('Restored; saving as a new revision') }
+    }
+    row.appendChild(t); row.appendChild(b); list.appendChild(row)
+  }
+  if (!list.children.length) list.textContent = 'No earlier revisions yet.'
 }
 
 function updateButtons () {
@@ -997,6 +1518,11 @@ function onDown (e) {
   // The second press of a double click starts nothing here: the double
   // click handler takes it (except on a bend, which it removes).
   if (e.detail >= 2 && t.dataset.bend === undefined) return
+  if (t.dataset.fold) {
+    const g = S.scene.groups.find(x => x.id === t.dataset.fold)
+    if (g) op({ type: 'fold', id: g.id, folded: !g.folded })
+    return
+  }
   if (t.dataset.resize) {
     const n = boxOf(t.dataset.resize)
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
@@ -1019,6 +1545,11 @@ function onDown (e) {
     }
     S.drag = { kind: 'bend', i: ed.i, k, via, moved: t.dataset.addbend !== undefined }
     ed.via = via
+  } else if (t.dataset.label !== undefined && e.detail < 2) {
+    const i = +t.dataset.label
+    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    S.selEdges.add(i)
+    S.drag = { kind: 'label', i, moved: false }
   } else if (t.closest('[data-edge]') && !t.closest('.node')) {
     const i = +t.closest('[data-edge]').dataset.edge
     if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
@@ -1096,6 +1627,20 @@ function onMove (e) {
       if (n.x >= x0 && n.y >= y0 && n.x + n.w <= x1 && n.y + n.h <= y1) S.sel.add(n.id)
     }
     render()
+  } else if (d.kind === 'label') {
+    // The nearest place along the link.
+    const path = $('svg').querySelector('.edge[data-edge="' + d.i + '"] path.line')
+    if (!path) return
+    const L = path.getTotalLength()
+    let best = 0; let bd = Infinity
+    for (let k = 0; k <= 200; k++) {
+      const q = path.getPointAtLength(L * k / 200)
+      const dd = (q.x - p.x) ** 2 + (q.y - p.y) ** 2
+      if (dd < bd) { bd = dd; best = k * 5 }
+    }
+    S.scene.edges[d.i].labelAt = best
+    d.at = best; d.moved = true
+    render()
   } else if (d.kind === 'bend') {
     d.via[d.k] = { x: snapV(p.x), y: snapV(p.y) }
     S.scene.edges[d.i].via = d.via
@@ -1111,6 +1656,8 @@ function onMove (e) {
     const n = boxOf(d.id)
     n.w = Math.max(40, snapV(d.w0 + p.x - d.x0))
     n.h = Math.max(20, snapV(d.h0 + p.y - d.y0))
+    // Shift keeps the proportions.
+    if (e.shiftKey) n.h = Math.max(20, Math.round(n.w * d.h0 / d.w0))
     d.moved = true
     render()
   }
@@ -1167,6 +1714,9 @@ async function onUp (e) {
     }
   } else if (d.kind === 'bend') {
     if (d.moved) await op({ type: 'via', index: d.i, points: d.via })
+    else render()
+  } else if (d.kind === 'label') {
+    if (d.moved) await op({ type: 'labelAt', index: d.i, at: d.at })
     else render()
   } else if (d.kind === 'resize') {
     const n = boxOf(d.id)
@@ -1302,7 +1852,14 @@ function onKey (e) {
     e.preventDefault()
     const step = e.shiftKey ? 1 : GRID
     nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)
-  } else if (mod && (k === 'c' || k === 'C')) { e.preventDefault(); copySel() } else if (mod && (k === 'x' || k === 'X')) { e.preventDefault(); copySel(); deleteSel() } else if (mod && (k === 'v' || k === 'V')) { e.preventDefault(); paste() } else if (mod && (k === 'd' || k === 'D')) { e.preventDefault(); copySel(); paste() } else if (k === 'F2' && selNodes().length === 1) {
+  } else if (mod && (k === 'c' || k === 'C')) { e.preventDefault(); copySel() } else if (mod && (k === 'x' || k === 'X')) { e.preventDefault(); copySel(); deleteSel() } else if (mod && (k === 'v' || k === 'V')) { e.preventDefault(); paste() } else if (mod && (k === 'd' || k === 'D')) { e.preventDefault(); copySel(); paste() } else if (k.length === 1 && !mod && !e.altKey && k !== ' ' && selNodes().length === 1) {
+    // Typing on a selected box replaces its text.
+    e.preventDefault()
+    const n = boxOf(selNodes()[0])
+    editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
+    S.editing.ta.value = k
+    S.editing.ta.setSelectionRange(1, 1)
+  } else if (k === 'F2' && selNodes().length === 1) {
     const n = boxOf(selNodes()[0])
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
   }
@@ -1461,6 +2018,11 @@ async function paste () {
 }
 
 // For tests and for a page that hosts the editor: nothing is on its way.
+// For tests: add a pack, draw an icon.
+window.__exportSvg = onlySel => (standaloneSvg(onlySel) || {}).text || ''
+window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
+window.__drawIcon = (g, ref) => iconInto(g, ref, 0, 0, 24)
+
 window.diagramState = () => ({ sel: [...S.sel], selEdges: [...S.selEdges], status: $('status').textContent, name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
 window.diagramIdle = () => !S.saving && S.source === S.saved && !S.drag && !S.conflict
 
@@ -1468,9 +2030,12 @@ window.addEventListener('beforeunload', e => {
   if (S.source !== S.saved && S.source.trim()) { e.preventDefault(); e.returnValue = '' }
 })
 
-build()
-open(decodeURIComponent(location.hash.slice(1)) || 'main')
+// A link to another diagram (#name) opens it.
 window.addEventListener('hashchange', () => {
-  const n = decodeURIComponent(location.hash.slice(1)) || 'main'
-  if (n !== S.name) open(n)
+  const name = decodeURIComponent(location.hash.slice(1)) || 'main'
+  if (name !== S.name) open(name)
 })
+
+build()
+loadIcons()
+open(decodeURIComponent(location.hash.slice(1)) || 'main')
