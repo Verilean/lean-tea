@@ -87,8 +87,8 @@ def loadPacks (dir : Option System.FilePath) : IO (List (String × String)) := d
 private def indexHtml : String :=
   "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n" ++
   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" ++
-  "<title>Diagram</title>\n<link rel=\"stylesheet\" href=\"/diagram.css\">\n</head>\n" ++
-  "<body>\n<div id=\"app\"></div>\n<script src=\"/diagram.js\"></script>\n</body>\n</html>\n"
+  "<title>Diagram</title>\n<link rel=\"stylesheet\" href=\"diagram.css\">\n</head>\n" ++
+  "<body>\n<div id=\"app\"></div>\n<script src=\"diagram.js\"></script>\n</body>\n</html>\n"
 
 private def asset (contentType body : String) : Response :=
   { status := 200, headers := #[("content-type", contentType), ("cache-control", "no-store")],
@@ -133,7 +133,7 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option Lean
   | "GET", "/diagram.css" => return asset "text/css" styles
   | "GET", "/api/icons" =>
     return Response.json 200 (Json.mkObj [("packs", Json.arr (packs.toArray.map fun (p, _) =>
-      Json.mkObj [("prefix", p), ("url", "/icons/" ++ p ++ ".json")]))])
+      Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]))])
   | "GET", "/api/list" =>
     let ds ← store.list
     return Response.json 200 (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r) =>

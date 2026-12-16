@@ -90,7 +90,7 @@ built), **planned**.
 | 7.2 | Changes made elsewhere (another page, the AI) show at once; when the person has unsaved work, a bar offers to keep theirs or take the other. | done |
 | 7.3 | MCP for an AI: list, read, write the text; every picture edit (add, connect, move, group, route, tidy) through `diagram_edit`; the AI's change shows in open pages. | done |
 | 7.4 | Diagrams on disk as `NAME.mmd`, readable by any tool. | done |
-| 7.5 | Embedding in the desktop's diagram window. | planned |
+| 7.5 | Embedding in the desktop's diagram window. The page asks for its script, styles, icons and API by paths relative to where it is served, so a host can serve it under a path prefix (for example `/apps/NAME/KEY/`, with the trailing slash). | next |
 | 7.6 | Revision history (the last 100, kept on disk with `--data`), each restorable as a new change. | done |
 
 ## 8. Output
