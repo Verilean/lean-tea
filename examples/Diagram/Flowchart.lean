@@ -403,9 +403,13 @@ def sides : List String := ["T", "R", "B", "L", "auto"]
 def isEnd (s : String) : Bool :=
   sides.contains s || (s.startsWith "p" && ((s.drop 1).toString.toNat?.any (· < 100)) && s.length ≤ 3)
 
+/-- `key:value`, split at the first `:` (a value such as `infra:server`
+    keeps its own). -/
 private def parseProp? (s : String) : Option (String × String) :=
   match s.splitOn ":" with
-  | [k, v] => if k.isEmpty || v.isEmpty then none else some (k, v)
+  | k :: v :: rest =>
+    let v := ":".intercalate (v :: rest)
+    if k.isEmpty || v.isEmpty then none else some (k, v)
   | _ => none
 
 private def parsePoint? (s : String) : Option (Int × Int) :=
@@ -605,6 +609,12 @@ structure Group where
   /-- Lines of `subgraph` and its `end`. -/
   first : Nat
   last : Nat
+  /-- A frame drawn at least this big (`%% @pos gid x y w h`); the box
+      still grows to hold what is in it. -/
+  pos : Option (Int × Int) := none
+  size : Option (Nat × Nat) := none
+  /-- `%% @look gid icon:pack:name`: an icon by the title. -/
+  look : Array (String × String) := #[]
   deriving Repr, Inhabited
 
 structure Graph where
@@ -739,7 +749,8 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     { n with parent := memb.get? id, pos := p.map (·.1), size := p.bind (·.2), look := looks.getD id #[] }
   let groups := bs.map fun b =>
     { id := b.id, title := displayText (b.title.getD b.id), parent := memb.get? b.id,
-      dir := b.dir, first := b.first, last := b.last, folded := folds.contains b.id : Group }
+      dir := b.dir, first := b.first, last := b.last, folded := folds.contains b.id,
+      pos := (pos.get? b.id).map (·.1), size := (pos.get? b.id).bind (·.2), look := looks.getD b.id #[] : Group }
   /- Groups listed outermost first, so a picture draws them under their
      children. -/
   let depth (g : Group) : Nat := Id.run do

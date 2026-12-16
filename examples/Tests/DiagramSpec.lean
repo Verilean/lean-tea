@@ -226,6 +226,31 @@ def editing : LSpec := group "Edits write only what they must" [
        t2 == sample ++ "%% @line line1 10,50 30,50 stroke-dasharray:6,4\n" &&
        (g2.lines.map (·.pts)) == #[#[(10, 50), (30, 50)]] && g2.nodes.size == g.nodes.size &&
        ok (apply t2 (.delete #["line1"] #[])) == sample),
+  it "a frame: an empty group with its place and size, kept when it is moved"
+    (let r := apply sample (.addFrame "Tokyo region" 400 40 480 300)
+     let t1 := ok r
+     let gid := (newId r).getD ""
+     let t2 := ok (apply t1 (.move #[(gid, 420, 60)]))
+     let gg := (parse t2).graph
+     let has (t p : String) := (t.splitOn p).length > 1
+     gid == "g3" && has t1 "  subgraph g3 [Tokyo region]\n  end\n" && has t1 "%% @pos g3 400 40 480 300" &&
+       has t2 "%% @pos g3 420 60 480 300" &&
+       ((gg.group? "g3").map fun gr => (gr.pos, gr.size)) == some (some (420, 60), some (480, 300))),
+  it "a group is drawn at least as big as its frame, and grows to hold what is in it"
+    (let t := "flowchart LR\n  subgraph r [Region]\n    A\n  end\n%% @pos A 100 100 80 40\n%% @pos r 40 40 400 300\n"
+     let gg := (parse t).graph
+     let big := (gg.groupBoxes gg.boxes).find? (·.1 == "r") |>.map (·.2)
+     let t2 := t.replace "%% @pos A 100 100" "%% @pos A 600 100"
+     let g2 := (parse t2).graph
+     let grown := (g2.groupBoxes g2.boxes).find? (·.1 == "r") |>.map (·.2)
+     (big.map fun b => (b.x, b.y, b.w, b.h)) == some (40, 40, 400, 300) &&
+       (grown.map fun b => (b.x, b.y, b.right)) == some (40, 40, 700)),
+  it "an icon by a group's title: %% @look with a pack:name value"
+    (let t := ok (apply sample (.setLook #["g1"] #[("icon", "infra:server")]))
+     (t.splitOn "%% @look g1 icon:infra:server").length > 1 &&
+       (((parse t).graph.group? "g1").map (·.look)) == some #[("icon", "infra:server")] &&
+       (match opOfJson (Lean.Json.mkObj [("type", "look"), ("ids", Lean.Json.arr #["g1"]),
+          ("props", Lean.Json.mkObj [("icon", "bad icon")])]) with | .ok _ => false | .error _ => true)),
   it "line edits: one point is not a line; values are plain"
     (let mk (props : List (String × Lean.Json)) := opOfJson (Lean.Json.mkObj ([("type", Lean.Json.str "line")] ++ props))
      let isOk (r : Except String Op) := match r with | .ok _ => true | .error _ => false

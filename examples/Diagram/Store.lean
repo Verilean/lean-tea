@@ -87,6 +87,11 @@ def lineKeys : List String := ["stroke", "stroke-width", "stroke-dasharray", "op
 
 /-- `%% @look` properties and the values each takes; `z` is a whole
     number. -/
+private def isIconRef (v : String) : Bool :=
+  match v.splitOn ":" with
+  | [p, n] => !p.isEmpty && !n.isEmpty && (p ++ n).all fun c => c.isAlphanum || c == '-' || c == '_'
+  | _ => false
+
 def lookChoices : List (String × List String) :=
   [("turn", ["0", "90", "180", "270"]), ("flip", ["h", "v"]), ("shadow", ["on"])]
 
@@ -186,6 +191,9 @@ def opOfJson (j : Json) : Except String Op := do
     match strOpt j "id" with
     | some id => return .setLine id pts props
     | none => return .addLine (pts.getD #[]) props
+  | "frame" =>
+    return .addFrame ((strOpt j "title").getD "Region") ((int? j "x").toOption.getD 40) ((int? j "y").toOption.getD 40)
+      ((nat? j "w").toOption.getD 400) ((nat? j "h").toOption.getD 260)
   | "look" =>
     let props ← match j.getObjVal? "props" with
       | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
@@ -196,6 +204,8 @@ def opOfJson (j : Json) : Except String Op := do
       if v.isEmpty then continue
       if k == "z" then
         unless isZ v do throw "z is a whole number"
+      else if k == "icon" then
+        unless isIconRef v do throw "icon is pack:name"
       else match lookChoices.lookup k with
         | some vs => unless vs.contains v do throw s!"{k} is one of {", ".intercalate vs}"
         | none => throw s!"unknown look property '{k}'"

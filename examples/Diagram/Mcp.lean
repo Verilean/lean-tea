@@ -39,7 +39,8 @@ private def editHelp : String :=
   "reconnect {index, src, dst}; " ++
   "fold {id, folded} (show a group as one box, or open it); icon {id, icon, form?}; " ++
   "style {ids?, edges?, props:{fill, stroke, stroke-width, stroke-dasharray, opacity, rx: 0px|4px|8px|16px (rounded corners), color, font-size, font-family, font-weight, font-style, text-decoration, text-align: left|center|right, vertical-align: top|middle|bottom}} (Mermaid style/linkStyle lines; fill \"transparent\" or stroke \"none\" for none; \"\" removes a property); " ++
-  "look {ids, props:{turn: 0|90|180|270, flip: h|v, z: whole number (higher is drawn over lower), shadow: on}} (%% @look lines; \"\" removes a property); " ++
+  "frame {title?, x, y, w, h} (an empty group drawn as a frame, e.g. a region to put boxes in; answers its id; a group is drawn at least as big as its %% @pos and grows to hold what is in it); " ++
+  "look {ids, props:{turn: 0|90|180|270, flip: h|v, z: whole number (higher is drawn over lower), shadow: on, icon: pack:name (by a group's title)}} (%% @look lines; \"\" removes a property); " ++
   "line {id?, points?:[{x,y}], props?:{stroke, stroke-width, stroke-dasharray (e.g. 6,4), opacity}} (a line on its own, joining no nodes, e.g. a waveform; no id makes one and answers its id; delete removes it by id); " ++
   "delete {ids?:[...], edges?:[index]}; group {ids, title} (answers the new group id); " ++
   "ungroup {id}; moveTo {ids, group?} (no group: out of every group). " ++
