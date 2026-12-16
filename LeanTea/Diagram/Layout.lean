@@ -288,7 +288,8 @@ def scene (src : String) : Json :=
         ("style", sj (nodeStyles.getD n.id #[]))]
     let groups := (g.groups.zip gbs).map fun (gr, (_, b)) =>
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
-        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[]))]
+        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[])),
+        ("folded", gr.folded)]
     let edges := g.edges.mapIdx fun i e =>
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),

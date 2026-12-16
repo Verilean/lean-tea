@@ -185,11 +185,13 @@ def graph (ls : Array Line) : Graph := Id.run do
   let mut pos : Std.HashMap String ((Int × Int) × Option (Nat × Nat)) := {}
   let mut routes : Std.HashMap (String × String) String := {}
   let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
+  let mut folds : Std.HashSet String := {}
   for i in [0:ls.size] do
     match ls[i]!.kind with
     | .pos id x y sz => pos := pos.insert id ((x, y), sz)
     | .route a b st => routes := routes.insert (a, b) st
     | .via a b pts => vias := vias.insert (a, b) pts
+    | .fold gid => folds := folds.insert gid
     | _ => pure ()
     match ls[i]!.stmt with
     | some (.item it) =>
@@ -222,6 +224,7 @@ def graph (ls : Array Line) : Graph := Id.run do
       | some q => k := k + 1; p := (groups.find? (·.id == q)).bind (·.parent)
       | none => break
     return k
+  groups := groups.map fun gr => { gr with folded := folds.contains gr.id }
   return { dir := "LR", nodes, groups := groups.qsort (fun a b => depth a < depth b), edges }
 
 /-! ## Edits -/
@@ -412,6 +415,10 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       if ids.contains t || ids.any (fun i => (g.inside i).contains t) then throw "a group cannot go into itself"
     return (render (mapItems ls fun it => if ids.contains it.id then { it with parent := target } else it), none)
   | .setShapeName .. | .setShape .. => throw "an architecture service is drawn by its icon; change the icon"
+  | .setFold gid folded =>
+    unless (g.group? gid).isSome do throw s!"no group {gid}"
+    return (render (setMetaLine ls (fun k => match k with | .fold x => x == gid | _ => false)
+      (if folded then some (.fold gid) else none)), none)
   | .setStyle .. => throw "architecture diagrams have no styles"
 
 end LeanTea.Diagram.Architecture

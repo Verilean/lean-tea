@@ -29,11 +29,11 @@ built), **planned**.
 | | Item | Status |
 |---|---|---|
 | 2.1 | Grid background (minor 20 px, major 100 px); snap to grid on move, resize and add, with a toggle. | done |
-| 2.2 | Zoom (buttons, Ctrl+wheel), scroll to pan; zoom to fit; zoom to selection; 100 %. | zoom done; fit planned |
+| 2.2 | Zoom (buttons, Ctrl+wheel), scroll to pan; zoom to fit (the selection, or everything); 100 %. | done |
 | 2.3 | Smart guides: while moving, lines show when an edge or centre lines up with another box, and the move snaps to them; equal spacing between neighbours too. Alt moves on the grid only. | done |
-| 2.4 | Rulers along the top and left, in grid units. | planned |
-| 2.5 | Mini-map of the whole diagram for large drawings. | planned |
-| 2.6 | Light and dark appearance. | planned |
+| 2.4 | Rulers along the top and left, following the zoom and the scroll. | done |
+| 2.5 | Mini-map of the whole diagram, with the part in view; click to go there. | done |
+| 2.6 | Light and dark appearance (remembered per browser). | done |
 
 ## 3. Shapes
 
@@ -43,8 +43,8 @@ built), **planned**.
 | 3.2 | Shape palette: click to add in view, drag to place; double-click on empty canvas adds a box and edits its text. | done |
 | 3.3 | Shape libraries with search: general (flowchart), infrastructure (server, database, storage, queue, function, container, load balancer, CDN, gateway, firewall, user, internet, mobile, cache, monitor), electrical (resistor, capacitor, inductor, diode, LED, transistors, ground, source, battery, switch, op-amp, IC, connector). Drawn in this project; no third-party logos are shipped. Click to add, drag to place, Shift+click to change the selected boxes. | done |
 | 3.4 | Icon packs: a team can register its own icon set (Iconify JSON) on the server; nodes use them as `icon: "pack:name"`, which Mermaid draws the same way once the pack is registered there (`diagram_serve --icons DIR`). Icons are drawn from plain shape elements only, so a pack cannot run script. | done |
-| 3.5 | Resize with a handle; Shift keeps the proportions; minimum size. | resize done |
-| 3.6 | Text: multi-line (`Shift+Enter`), wraps to the box, edited in place (double-click, F2, or start typing on a selected box). | done except typing-to-edit |
+| 3.5 | Resize with a handle; Shift keeps the proportions; minimum size. | done |
+| 3.6 | Text: multi-line (`Shift+Enter`), edited in place (double-click, F2, or start typing on a selected box). | done |
 
 ## 4. Connectors
 
@@ -68,7 +68,7 @@ built), **planned**.
 | 5.2 | A group's box surrounds what it holds; moving the group moves everything in it. | done |
 | 5.3 | Drop boxes into a group, or out of all groups, by dragging; the target group is highlighted. | done |
 | 5.4 | Rename a group by double-clicking its title. | done |
-| 5.5 | Collapse and expand a group in the picture. | planned |
+| 5.5 | Fold a group into one box and open it again (`%% @fold`); links to what it holds go to its box. | done |
 | 5.6 | Links to and from a group. | done (drawn); creating by drag done |
 
 ## 6. Arranging
@@ -91,15 +91,15 @@ built), **planned**.
 | 7.3 | MCP for an AI: list, read, write the text; every picture edit (add, connect, move, group, route, tidy) through `diagram_edit`; the AI's change shows in open pages. | done |
 | 7.4 | Diagrams on disk as `NAME.mmd`, readable by any tool. | done |
 | 7.5 | Embedding in the desktop's diagram window. | planned |
-| 7.6 | Revision history to look back at and restore. | planned |
+| 7.6 | Revision history (the last 100, kept on disk with `--data`), each restorable as a new change. | done |
 
 ## 8. Output
 
 | | Item | Status |
 |---|---|---|
-| 8.1 | Export SVG and PNG of the picture (whole diagram or selection). | planned |
-| 8.2 | Copy the Mermaid text. | planned |
-| 8.3 | Print / fit to page. | planned |
+| 8.1 | Export SVG (styles written in, no grid or handles) and PNG (2×) of the whole diagram or the selection. | done |
+| 8.2 | Copy the Mermaid text. | done |
+| 8.3 | Print: the picture alone. | done |
 
 ## 9. Quality bar
 

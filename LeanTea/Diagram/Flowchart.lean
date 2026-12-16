@@ -128,6 +128,8 @@ inductive LineKind where
   /-- `%% @port src dst S S`: the side (`T`, `R`, `B`, `L`, `auto`) a
       link leaves `src` by and enters `dst` by. -/
   | port (src dst out in_ : String)
+  /-- `%% @fold gid`: the group is shown folded, as one box. -/
+  | fold (gid : String)
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -399,6 +401,7 @@ private def parsePos? (body : String) : Option LineKind :=
   match (body.splitOn " ").filter (!·.isEmpty) with
   | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
   | ["@port", a, b, o, i] => if sides.contains o && sides.contains i then some (.port a b o i) else none
+  | ["@fold", g] => some (.fold g)
   | "@via" :: a :: b :: pts => do
     let ps ← pts.mapM parsePoint?
     if ps.isEmpty then none
@@ -495,6 +498,7 @@ def LineKind.print (indent : String) : LineKind → String
   | .route a b st => s!"%% @route {a} {b} {st}"
   | .via a b pts => s!"%% @via {a} {b} " ++ " ".intercalate (pts.toList.map fun (x, y) => s!"{x},{y}")
   | .port a b o i => s!"%% @port {a} {b} {o} {i}"
+  | .fold g => s!"%% @fold {g}"
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -549,6 +553,8 @@ structure Group where
   title : String
   parent : Option String := none
   dir : Option String := none
+  /-- Shown folded (`%% @fold`). -/
+  folded : Bool := false
   /-- Lines of `subgraph` and its `end`. -/
   first : Nat
   last : Nat
@@ -628,6 +634,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut routes : Std.HashMap (String × String) String := {}
   let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
   let mut ports : Std.HashMap (String × String) (String × String) := {}
+  let mut folds : Std.HashSet String := {}
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
@@ -635,6 +642,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     | .route a b st => routes := routes.insert (a, b) st
     | .via a b pts => vias := vias.insert (a, b) pts
     | .port a b o i => ports := ports.insert (a, b) (o, i)
+    | .fold gid => folds := folds.insert gid
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -677,7 +685,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     { n with parent := memb.get? id, pos := p.map (·.1), size := p.bind (·.2) }
   let groups := bs.map fun b =>
     { id := b.id, title := displayText (b.title.getD b.id), parent := memb.get? b.id,
-      dir := b.dir, first := b.first, last := b.last : Group }
+      dir := b.dir, first := b.first, last := b.last, folded := folds.contains b.id : Group }
   /- Groups listed outermost first, so a picture draws them under their
      children. -/
   let depth (g : Group) : Nat := Id.run do

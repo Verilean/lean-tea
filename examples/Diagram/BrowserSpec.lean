@@ -65,7 +65,9 @@ def expect (what : String) (ok : Bool) (detail : String := "") : StepM Unit :=
 /-- The centre of the first element `selector` matches, in the viewport. -/
 def center (selector : String) : StepM (Float × Float) := do
   let v ← evaluate ("(() => { const e = document.querySelector(" ++ jsLit selector ++
-    "); if (!e) return null; const r = e.getBoundingClientRect();" ++
+    "); if (!e) return null;" ++
+    " if (e.closest('#svg')) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });" ++
+    " const r = e.getBoundingClientRect();" ++
     " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
   match v with
   | .arr #[.num x, .num y] => return (x.toFloat, y.toFloat)
@@ -307,6 +309,54 @@ def spec : Spec := group "Diagram editor in a browser" [
       " const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); window.__drawIcon(g, 'evil:x');" ++
       " return JSON.stringify({ html: g.innerHTML, pwned: !!window.__pwned }) })()")
     expect "only the path, without its handler" (contains out "<path" && !contains out "onclick" && !contains out "script" && !contains out "foreignObject" && !contains out "image" && contains out "\"pwned\":false") out
+  ,
+  it "typing on a selected box replaces its text" do
+    let (bx, by_) ← center (nodeSel "B")
+    clickAt bx by_
+    typeText "Typed"
+    key "Enter"
+    waitCode "B[Typed]"
+    settled
+  ,
+  it "a group folds into one box and opens again; links go to its box" do
+    let (fx, fy) ← center ".fold-toggle[data-fold=\"g1\"] rect"
+    clickAt fx fy
+    try waitCode "%% @fold g1"
+    catch _ =>
+      let probe := "(() => { const e = document.elementFromPoint(" ++ toString fx ++ ", " ++ toString fy ++
+        "); return e ? e.outerHTML.slice(0, 160) : 'none' })()"
+      throw s!"hit {← js probe}; state {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    expectEq "B hidden" (← js "String(document.querySelectorAll('.node[data-id=\"B\"]').length)") "0"
+    expect "links drawn to the group" ((← js "String(document.querySelectorAll('.edge').length)").toNat?.getD 0 ≥ 1)
+    let (gx, gy) ← center ".fold-toggle[data-fold=\"g1\"] rect"
+    clickAt gx gy
+    settled
+    expect "opened" (!contains (← code) "@fold g1")
+    expectEq "B shown" (← js "String(document.querySelectorAll('.node[data-id=\"B\"]').length)") "1"
+  ,
+  it "export gives a standalone SVG without grid or handles, styles written in" do
+    let svg ← js "window.__exportSvg(false)"
+    expect "an svg with the boxes" (svg.startsWith "<svg" && contains svg "data-id=\"A\"" && contains svg "Typed") (svg.take 200).toString
+    expect "no grid, no handles" (!contains svg "url(#grid)" && !contains svg "class=\"handle" && !contains svg "path class=\"hit\"")
+    expect "fill written on the elements" (contains svg "fill: rgb(255, 204, 0)")
+  ,
+  it "the history lists earlier revisions and restores one as a new change" do
+    let n ← js "fetch('/api/history?name=spec').then(r => r.json()).then(j => String(j.revisions.length))"
+    expect "several revisions kept" ((n.toNat?.getD 0) ≥ 5) n
+    discard <| evaluate "document.getElementById('history').click()"
+    waitFor ".history-row button:not([disabled])"
+    let before ← code
+    /- The newest is the one shown; the one before it (the folded group) differs. -/
+    let (hx, hy) ← center ".history-row:nth-child(2) button"
+    clickAt hx hy
+    settled
+    expect "the text changed to the earlier one" ((← code) != before)
+    discard <| evaluate "document.getElementById('undo').click()"
+    let ok ← js ("(async () => { for (let i = 0; i < 60; i++) { if (document.getElementById('code').value === " ++ jsLit before ++ ") return 'yes'; await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+    expectEq "undo brings it back" ok "yes"
+    settled
+    discard <| evaluate "document.getElementById('history-close').click()"
   ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"

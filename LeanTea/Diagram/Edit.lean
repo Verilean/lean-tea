@@ -55,6 +55,8 @@ inductive Op where
   | setShapeName (id name : String)
   /-- Show a node as an icon (`@{ icon: "pack:name", form: … }`). -/
   | setIcon (id icon : String) (form : Option String)
+  /-- Show a group folded (one box) or open. -/
+  | setFold (gid : String) (folded : Bool)
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -123,6 +125,7 @@ private def dropPos (d : Doc) (ids : Std.HashSet String) : Doc :=
       match l.kind with
       | .pos i _ _ _ => !ids.contains i
       | .route a b _ | .via a b _ | .port a b _ _ => !ids.contains a && !ids.contains b
+      | .fold gid => !ids.contains gid
       | _ => true }
 
 /-- Replace the comment line `same` finds with `k`, or add `k` at the
@@ -597,6 +600,10 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     let d := setMeta d (isVia e.src e.dst) none
     return (d.render, none)
   | .setStyle .. => throw "styles are set by apply"
+  | .setFold gid folded =>
+    unless (g.group? gid).isSome do throw s!"no group {gid}"
+    let k := if folded then some (LineKind.fold gid) else none
+    return ((setMeta d (fun k => match k with | .fold x => x == gid | _ => false) k).render, none)
   | .moveToGroup ids target =>
     for id in ids do unless known g id do throw s!"no node {id}"
     match target with

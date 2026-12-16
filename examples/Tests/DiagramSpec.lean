@@ -218,6 +218,10 @@ def editing : LSpec := group "Edits write only what they must" [
     (newId (apply sample (.addAttrs #[("icon", "circuit:resistor"), ("label", "R1")] 0 0 none)) == some "n1" &&
      (ok (apply sample (.setIcon "A" "<script>" none))).startsWith "ERROR" &&
      (ok (apply sample (.setShapeName "A" "nope"))).startsWith "ERROR"),
+  it "fold and open a group: one comment"
+    (ok (apply sample (.setFold "g1" true)) == sample ++ "%% @fold g1\n" &&
+     ok (apply (sample ++ "%% @fold g1\n") (.setFold "g1" false)) == sample &&
+     ((parse (sample ++ "%% @fold g1\n")).graph.group? "g1").map (·.folded) == some true),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]

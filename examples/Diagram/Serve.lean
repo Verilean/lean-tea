@@ -32,6 +32,8 @@ elements and attributes, so a pack cannot run script.
 * `GET  /api/list` → `{diagrams: [{name, rev}]}`
 * `GET  /api/get?name=N` → `{name, source, rev, by, scene}` (rev 0: none yet)
 * `GET  /api/wait?name=N&rev=R` → `{rev}` once N is at another revision (≤ 25 s)
+* `GET  /api/history?name=N` → `{revisions: [{rev, by, at}]}`; with `&rev=R`, that revision's `source`
+  (the last 100 are kept, in `DIR/.history/NAME.jsonl` with `--data`)
 * `POST /api/save {name, source, baseRev}` → `{rev, scene}`, or 409
   `{error, rev, source, by}` with what is there now
 * `POST /api/remove {name, baseRev}`
@@ -143,6 +145,15 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option Lean
         ("rev", e.rev), ("by", e.by_), ("scene", scene e.source)])
     | none => return Response.json 200 (Json.mkObj [("name", name), ("source", ""), ("rev", 0),
         ("by", Json.null), ("scene", Json.null)])
+  | "GET", "/api/history" =>
+    let revs ← store.revisions (param "name")
+    match (param "rev").toNat? with
+    | some r =>
+      match revs.find? (·.rev == r) with
+      | some v => return Response.json 200 (Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_), ("source", v.source)])
+      | none => return Response.jsonError 404 "no such revision"
+    | none => return Response.json 200 (Json.mkObj [("revisions", Json.arr (revs.map fun v =>
+        Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_)]))])
   | "GET", "/api/wait" =>
     let rev ← store.waitChange (param "name") ((param "rev").toNat?.getD 0)
     return Response.json 200 (Json.mkObj [("rev", rev)])

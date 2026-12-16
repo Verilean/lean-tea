@@ -134,6 +134,13 @@ function build () {
     '<button id="tidy" title="Lay out every box again">Tidy</button>' +
     '<span class="sep"></span>' +
     '<button id="zoomout" title="Zoom out">−</button><button id="zoomin" title="Zoom in">+</button>' +
+    '<button id="zoom100" title="Actual size">100%</button><button id="fit" title="Zoom to fit (selection, or everything)">Fit</button>' +
+    '<select id="output" title="Export, copy, print"><option value="">Output…</option>' +
+    '<option value="svg">Export SVG</option><option value="png">Export PNG</option>' +
+    '<option value="svg-sel">Export selection as SVG</option><option value="copy">Copy Mermaid text</option>' +
+    '<option value="print">Print</option></select>' +
+    '<button id="theme" title="Light or dark">◐</button>' +
+    '<button id="history" title="Earlier revisions">History</button>' +
     '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
     '<span class="sep"></span><span class="format" id="format">' +
     '<label class="tb" title="Fill">Fill <input type="color" id="f-fill" value="#ffffff"></label>' +
@@ -158,7 +165,11 @@ function build () {
     '<div class="library" id="library"><input id="lib-search" type="search" placeholder="Search shapes and icons">' +
     '<div class="lib-list" id="lib-list"></div></div>' +
     '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
-    '<div class="notice" id="notice" hidden></div></div>' +
+    '<div class="notice" id="notice" hidden></div>' +
+    '<canvas class="ruler ruler-x" id="ruler-x"></canvas><canvas class="ruler ruler-y" id="ruler-y"></canvas>' +
+    '<svg class="minimap" id="minimap"></svg></div>' +
+    '<div class="history" id="history-panel" hidden><div class="code-head">History <button id="history-close">×</button></div>' +
+    '<div id="history-list" class="history-list"></div></div>' +
     '<div class="code"><div class="code-head">Mermaid</div>' +
     '<textarea id="code" spellcheck="false" autocomplete="off"></textarea>' +
     '<div class="hint">Drag boxes; drag from a dot to link; double-click to rename or to add a box. ' +
@@ -220,6 +231,18 @@ function build () {
   $('tidy').addEventListener('click', tidy)
   $('zoomin').addEventListener('click', () => setZoom(S.zoom * 1.25))
   $('zoomout').addEventListener('click', () => setZoom(S.zoom / 1.25))
+  $('zoom100').addEventListener('click', () => setZoom(1))
+  $('fit').addEventListener('click', fit)
+  $('output').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; output(v) })
+  $('theme').addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme !== 'dark'
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    try { localStorage.setItem('diagram-theme', dark ? 'dark' : 'light') } catch (_) {}
+    render()
+  })
+  $('history').addEventListener('click', toggleHistory)
+  try { const t = localStorage.getItem('diagram-theme'); if (t) document.documentElement.dataset.theme = t } catch (_) {}
+  $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
   $('pick').addEventListener('change', e => open(e.target.value))
@@ -751,7 +774,9 @@ function groupBoxes (skip) {
     if (!kids.length) { out.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h }); continue }
     const x0 = Math.min(...kids.map(b => b.x)); const y0 = Math.min(...kids.map(b => b.y))
     const x1 = Math.max(...kids.map(b => b.x + b.w)); const y1 = Math.max(...kids.map(b => b.y + b.h))
-    out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
+    // A folded group is one box where its contents start.
+    if (g.folded) out.set(g.id, { x: x0 - 20, y: y0 - 40, w: Math.max(180, g.title.length * 8 + 60), h: 60 })
+    else out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
   }
   return out
 }
@@ -1051,8 +1076,15 @@ function render () {
   defs(svg)
   el('rect', { x: 0, y: 0, width: maxX, height: maxY, fill: 'url(#grid)', class: 'bg' }, svg)
 
+  // What folded groups hide, and which box stands for it.
+  const hidden = new Set(); const standIn = new Map()
+  for (const g of sc.groups) {
+    if (!g.folded || hidden.has(g.id)) continue
+    for (const x of inside(g.id)) { hidden.add(x); if (!standIn.has(x)) standIn.set(x, g.id) }
+  }
   const layerG = el('g', {}, svg)
   for (const g of sc.groups) {
+    if (hidden.has(g.id)) continue
     const b = gb.get(g.id)
     const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
     const e = el('g', { class: cls, 'data-id': g.id }, layerG)
@@ -1061,11 +1093,26 @@ function render () {
     const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
     paintText(t, g.style)
     t.textContent = g.title
+    if (g.folded) {
+      const n = inside(g.id).filter(x => !isGroup(x)).length
+      const c = el('text', { class: 'fold-count', x: b.x + 10, y: b.y + 44 }, e)
+      c.textContent = n + (n === 1 ? ' box' : ' boxes') + ' inside'
+    }
   }
   const boxes = new Map(sc.nodes.map(n => [n.id, n]))
   for (const [k, v] of gb) boxes.set(k, v)
   const layerE = el('g', {}, svg)
-  S.plans = routeAll(sc, boxes)
+  // Links to what a folded group hides go to the group's box.
+  const seen = new Set()
+  const view = { nodes: sc.nodes.filter(n => !hidden.has(n.id)), groups: sc.groups, edges: [] }
+  for (const ed of sc.edges) {
+    const src = standIn.get(ed.src) || ed.src; const dst = standIn.get(ed.dst) || ed.dst
+    if (src === dst) continue
+    const moved = src !== ed.src || dst !== ed.dst
+    if (moved) { const k = src + '>' + dst; if (seen.has(k)) continue; seen.add(k) }
+    view.edges.push(moved ? Object.assign({}, ed, { src, dst, out: 'auto', in: 'auto', via: [] }) : ed)
+  }
+  S.plans = routeAll(view, boxes)
   for (const p of S.plans) {
     const ed = p.ed
     const d = p.d; const mid = p.mid
@@ -1089,6 +1136,7 @@ function render () {
   }
   const layerN = el('g', {}, svg)
   for (const n of sc.nodes) {
+    if (hidden.has(n.id)) continue
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
     if (n.icon || n.img) {
@@ -1110,6 +1158,14 @@ function render () {
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
   const over = el('g', { id: 'overlay' }, svg)
+  // Fold buttons above everything, so a box never covers one.
+  for (const g of sc.groups) {
+    if (hidden.has(g.id)) continue
+    const b = gb.get(g.id)
+    const tg = el('g', { class: 'fold-toggle', 'data-fold': g.id }, over)
+    el('rect', { x: b.x + b.w - 22, y: b.y + 6, width: 16, height: 16, rx: 3, 'data-fold': g.id }, tg)
+    el('path', { d: `M${b.x + b.w - 18},${b.y + 14} h8` + (g.folded ? ` M${b.x + b.w - 14},${b.y + 10} v8` : ''), 'data-fold': g.id }, tg)
+  }
   const one = selNodes()
   if (one.length === 1 && !S.drag) {
     const n = boxes.get(one[0])
@@ -1159,6 +1215,189 @@ function render () {
     }
   }
   updateButtons()
+  drawChrome()
+}
+
+// ── View: fit, rulers, mini-map ──
+
+function contentBox (onlySel) {
+  const sc = S.scene
+  if (!sc || !sc.flowchart) return null
+  let bs = sc.nodes.filter(n => !onlySel || S.sel.has(n.id))
+  const gb = groupBoxes(new Set())
+  const gs = sc.groups.filter(g => !onlySel || S.sel.has(g.id)).map(g => gb.get(g.id))
+  bs = bs.concat(gs)
+  if (!bs.length) return null
+  const x0 = Math.min(...bs.map(b => b.x)); const y0 = Math.min(...bs.map(b => b.y))
+  const x1 = Math.max(...bs.map(b => b.x + b.w)); const y1 = Math.max(...bs.map(b => b.y + b.h))
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+function fit () {
+  const b = contentBox(S.sel.size > 0) || contentBox(false)
+  if (!b) return
+  const w = $('wrap')
+  S.zoom = Math.max(0.3, Math.min(3, Math.min((w.clientWidth - 60) / (b.w + 40), (w.clientHeight - 60) / (b.h + 40))))
+  render()
+  w.scrollLeft = (b.x - 20) * S.zoom - 20
+  w.scrollTop = (b.y - 20) * S.zoom - 20
+}
+
+function drawChrome () {
+  const w = $('wrap'); const rx = $('ruler-x'); const ry = $('ruler-y')
+  if (!w || !rx) return
+  const dark = document.documentElement.dataset.theme === 'dark'
+  const fg = dark ? '#9aa0a6' : '#5f6368'; const bg = dark ? '#26282b' : '#f6f7f9'
+  const dpr = window.devicePixelRatio || 1
+  const W = w.clientWidth; const H = w.clientHeight
+  const svgR = $('svg').getBoundingClientRect(); const wr = w.getBoundingClientRect()
+  const ox = svgR.left - wr.left; const oy = svgR.top - wr.top
+  const ruler = (cv, len, horiz) => {
+    cv.width = len * dpr; cv.height = 18 * dpr
+    if (!horiz) { cv.width = 18 * dpr; cv.height = len * dpr }
+    cv.style.width = (horiz ? len : 18) + 'px'; cv.style.height = (horiz ? 18 : len) + 'px'
+    const c = cv.getContext('2d'); c.scale(dpr, dpr)
+    c.fillStyle = bg; c.fillRect(0, 0, horiz ? len : 18, horiz ? 18 : len)
+    c.strokeStyle = fg; c.fillStyle = fg; c.font = '9px system-ui'; c.lineWidth = 1
+    const step = S.zoom < 0.6 ? 100 : 20
+    const off = horiz ? ox : oy
+    const first = Math.floor(-off / S.zoom / step) * step
+    for (let v = first; v * S.zoom + off < len; v += step) {
+      const p = Math.round(v * S.zoom + off) + 0.5
+      const major = v % 100 === 0
+      c.beginPath()
+      if (horiz) { c.moveTo(p, major ? 4 : 12); c.lineTo(p, 18) } else { c.moveTo(major ? 4 : 12, p); c.lineTo(18, p) }
+      c.stroke()
+      if (major) {
+        if (horiz) c.fillText(String(v), p + 2, 9)
+        else { c.save(); c.translate(9, p + 2); c.rotate(Math.PI / 2); c.fillText(String(v), 0, 0); c.restore() }
+      }
+    }
+  }
+  ruler(rx, W, true); ruler(ry, H, false)
+  rx.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  ry.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  // Mini-map: every box, and the part of the diagram in view.
+  const mm = $('minimap')
+  const sc = S.scene
+  mm.innerHTML = ''
+  const all = contentBox(false)
+  mm.style.transform = `translate(${w.scrollLeft}px, ${w.scrollTop}px)`
+  if (!all || !sc) { mm.style.display = 'none'; return }
+  mm.style.display = ''
+  const pad = 40
+  const vb = { x: Math.min(all.x, 0) - pad, y: Math.min(all.y, 0) - pad, w: all.w + Math.max(all.x, 0) + pad * 2, h: all.h + Math.max(all.y, 0) + pad * 2 }
+  mm.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`)
+  const gb = groupBoxes(new Set())
+  for (const g of sc.groups) { const b = gb.get(g.id); el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, class: 'mm-group' }, mm) }
+  for (const n of sc.nodes) el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, class: 'mm-node' }, mm)
+  el('rect', { x: w.scrollLeft / S.zoom - (ox - (svgR.left - wr.left)), y: w.scrollTop / S.zoom, width: W / S.zoom, height: H / S.zoom, class: 'mm-view' }, mm)
+  mm.onpointerdown = e => {
+    const r = mm.getBoundingClientRect()
+    const scale = Math.max(vb.w / r.width, vb.h / r.height)
+    const cx = vb.x + (e.clientX - r.left) * scale - (r.width * scale - vb.w) / 2
+    const cy = vb.y + (e.clientY - r.top) * scale - (r.height * scale - vb.h) / 2
+    w.scrollLeft = cx * S.zoom - W / 2; w.scrollTop = cy * S.zoom - H / 2
+    e.stopPropagation()
+  }
+}
+
+// ── Output ──
+
+const PAINT_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+  'opacity', 'fill-opacity', 'font-size', 'font-family', 'font-weight', 'font-style', 'color']
+
+// The picture as a standalone SVG: styles written onto the elements, no
+// grid, no handles; the whole diagram or the selection.
+function standaloneSvg (onlySel) {
+  const b = contentBox(onlySel)
+  if (!b) return null
+  const src = $('svg')
+  const copy = src.cloneNode(true)
+  const pad = 20
+  copy.setAttribute('xmlns', SVGNS)
+  copy.setAttribute('viewBox', `${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`)
+  copy.setAttribute('width', b.w + pad * 2); copy.setAttribute('height', b.h + pad * 2)
+  const from = src.querySelectorAll('*'); const to = copy.querySelectorAll('*')
+  for (let i = 0; i < from.length; i++) {
+    if (to[i].tagName === 'marker' || to[i].closest('marker') || to[i].closest('pattern')) continue
+    const cs = getComputedStyle(from[i])
+    for (const p of PAINT_PROPS) {
+      const v = cs.getPropertyValue(p)
+      if (v) to[i].style.setProperty(p, v)
+    }
+  }
+  copy.querySelectorAll('#overlay, .bg, path.hit, .band, .hitbox').forEach(e => e.remove())
+  copy.querySelectorAll('marker path, marker circle').forEach(m => {
+    if (m.getAttribute('fill') === 'context-stroke') m.setAttribute('fill', '#3c4043')
+    if (m.getAttribute('stroke') === 'context-stroke') m.setAttribute('stroke', '#3c4043')
+  })
+  if (onlySel) {
+    copy.querySelectorAll('.node').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.group').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.edge').forEach(n => {
+      const ed = S.scene.edges[+n.dataset.edge]
+      if (!ed || !S.sel.has(ed.src) || !S.sel.has(ed.dst)) n.remove()
+    })
+  }
+  copy.querySelectorAll('.sel').forEach(n => n.classList.remove('sel'))
+  copy.querySelectorAll('.outline').forEach(n => n.remove())
+  const bg = el('rect', { x: b.x - pad, y: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2, fill: '#ffffff' })
+  copy.insertBefore(bg, copy.firstChild.nextSibling)
+  return { text: new XMLSerializer().serializeToString(copy), w: b.w + pad * 2, h: b.h + pad * 2 }
+}
+
+function download (name, blob) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+async function output (how) {
+  if (how === 'copy') {
+    try { await navigator.clipboard.writeText(S.source); setStatus('Mermaid text copied') } catch (_) { $('code').select(); setStatus('Press Ctrl+C to copy') }
+    return
+  }
+  if (how === 'print') { window.print(); return }
+  const out = standaloneSvg(how === 'svg-sel')
+  if (!out) { setStatus('Nothing to export'); return }
+  if (how === 'svg' || how === 'svg-sel') {
+    download(S.name + '.svg', new Blob([out.text], { type: 'image/svg+xml' }))
+    return
+  }
+  const img = new Image()
+  img.onload = () => {
+    const c = document.createElement('canvas'); const k = 2
+    c.width = out.w * k; c.height = out.h * k
+    const g = c.getContext('2d'); g.scale(k, k); g.drawImage(img, 0, 0)
+    c.toBlob(b => download(S.name + '.png', b), 'image/png')
+  }
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.text)
+}
+
+// ── History ──
+
+async function toggleHistory () {
+  const p = $('history-panel')
+  p.hidden = !p.hidden
+  if (p.hidden) return
+  $('history-close').onclick = () => { p.hidden = true }
+  const r = await api('/api/history?name=' + encodeURIComponent(S.name))
+  const list = $('history-list')
+  list.innerHTML = ''
+  for (const h of (r.json.revisions || []).slice().reverse()) {
+    const row = document.createElement('div'); row.className = 'history-row'
+    const t = document.createElement('span')
+    t.textContent = new Date(h.at).toLocaleString() + ' · ' + (h.by || '') + (h.rev === S.rev ? ' (now)' : '')
+    const b = document.createElement('button'); b.textContent = 'Restore'; b.disabled = h.rev === S.rev
+    b.onclick = async () => {
+      const g = await api('/api/history?name=' + encodeURIComponent(S.name) + '&rev=' + h.rev)
+      if (typeof g.json.source === 'string') { setSource(g.json.source, null); setStatus('Restored; saving as a new revision') }
+    }
+    row.appendChild(t); row.appendChild(b); list.appendChild(row)
+  }
+  if (!list.children.length) list.textContent = 'No earlier revisions yet.'
 }
 
 function updateButtons () {
@@ -1237,6 +1476,11 @@ function onDown (e) {
   $('wrap').focus({ preventScroll: true })
   const p = toDiagram(e)
   const t = e.target
+  if (t.dataset.fold) {
+    const g = S.scene.groups.find(x => x.id === t.dataset.fold)
+    if (g) op({ type: 'fold', id: g.id, folded: !g.folded })
+    return
+  }
   if (t.dataset.resize) {
     const n = boxOf(t.dataset.resize)
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
@@ -1351,6 +1595,8 @@ function onMove (e) {
     const n = boxOf(d.id)
     n.w = Math.max(40, snapV(d.w0 + p.x - d.x0))
     n.h = Math.max(20, snapV(d.h0 + p.y - d.y0))
+    // Shift keeps the proportions.
+    if (e.shiftKey) n.h = Math.max(20, Math.round(n.w * d.h0 / d.w0))
     d.moved = true
     render()
   }
@@ -1534,7 +1780,14 @@ function onKey (e) {
     e.preventDefault()
     const step = e.shiftKey ? 1 : GRID
     nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)
-  } else if (mod && (k === 'c' || k === 'C')) { e.preventDefault(); copySel() } else if (mod && (k === 'x' || k === 'X')) { e.preventDefault(); copySel(); deleteSel() } else if (mod && (k === 'v' || k === 'V')) { e.preventDefault(); paste() } else if (mod && (k === 'd' || k === 'D')) { e.preventDefault(); copySel(); paste() } else if (k === 'F2' && selNodes().length === 1) {
+  } else if (mod && (k === 'c' || k === 'C')) { e.preventDefault(); copySel() } else if (mod && (k === 'x' || k === 'X')) { e.preventDefault(); copySel(); deleteSel() } else if (mod && (k === 'v' || k === 'V')) { e.preventDefault(); paste() } else if (mod && (k === 'd' || k === 'D')) { e.preventDefault(); copySel(); paste() } else if (k.length === 1 && !mod && !e.altKey && k !== ' ' && selNodes().length === 1) {
+    // Typing on a selected box replaces its text.
+    e.preventDefault()
+    const n = boxOf(selNodes()[0])
+    editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
+    S.editing.ta.value = k
+    S.editing.ta.setSelectionRange(1, 1)
+  } else if (k === 'F2' && selNodes().length === 1) {
     const n = boxOf(selNodes()[0])
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
   }
@@ -1694,6 +1947,7 @@ async function paste () {
 
 // For tests and for a page that hosts the editor: nothing is on its way.
 // For tests: add a pack, draw an icon.
+window.__exportSvg = onlySel => (standaloneSvg(onlySel) || {}).text || ''
 window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
 window.__drawIcon = (g, ref) => iconInto(g, ref, 0, 0, 24)
 
