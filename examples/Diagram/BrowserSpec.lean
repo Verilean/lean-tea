@@ -596,10 +596,15 @@ def spec : Spec := group "Diagram editor in a browser" [
     let t ← barUp
     expect "the bar says who proposed it" (contains t "proposed by mcp") t
     expectEq "the diagram is unchanged" (← code) src
+    discard <| js "(() => { window.__errors = []; window.addEventListener('error', e => window.__errors.push(String(e.message))); return 'ok' })()"
+    let labelA := js "document.querySelector('.node[data-id=\"A\"] text').textContent"
     click "#prop-show"
     expect "shown, not editable" (contains (← code) "Proposed" && (← js "String(document.getElementById('code').readOnly)") == "true") (← code)
+    expectEq "the picture is the proposed one" (← labelA) "Proposed"
     click "#prop-show"
     expectEq "back to the diagram" (← code) src
+    expectEq "and its picture" (← labelA) "Alpha"
+    expectEq "no error on the way" (← js "JSON.stringify(window.__errors)") "[]"
     click "#prop-accept"
     waitCode "A[Proposed]"
     expectEq "the bar goes" (← barDown) "gone"
@@ -609,6 +614,23 @@ def spec : Spec := group "Diagram editor in a browser" [
     click "#prop-reject"
     expectEq "rejected: the bar goes" (← barDown) "gone"
     expect "and the diagram is as it was" (!contains (← code) "Rejected") (← code)
+    /- Accepted, and another diagram opened before the answer is back:
+       that one is left as it is. -/
+    let other := (Lean.Json.mkObj [("name", "prop-other"), ("source", "flowchart LR\n  B[Other document]\n"), ("baseRev", (0 : Nat))]).compress
+    discard <| liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (base ++ "/api/save") other)
+    let _ ← mcpEdit "Slow"
+    discard <| barUp
+    discard <| js ("(() => { const f = window.__pf = window.fetch; window.fetch = (u, o) => String(u).includes('api/get?name=prop&')" ++
+      " || String(u).endsWith('api/get?name=prop') ? new Promise(r => setTimeout(r, 1200)).then(() => f(u, o)) : f(u, o);" ++
+      " document.getElementById('prop-accept').click(); setTimeout(() => { location.hash = 'prop-other' }, 100); return 'ok' })()")
+    pause 2000
+    discard <| js "(() => { window.fetch = window.__pf; return 'ok' })()"
+    settled
+    expectEq "the other diagram is open" (← js "S.name") "prop-other"
+    expectEq "with its own text" (← code) "flowchart LR\n  B[Other document]\n"
+    navigate (base ++ "/#prop")
+    waitCode "Slow"
+    settled
     /- Proposed, then the diagram moves on: it can only be rejected. -/
     let _ ← mcpEdit "Late"
     discard <| barUp

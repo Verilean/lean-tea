@@ -406,7 +406,7 @@ function startPreview () {
   const code = $('code')
   code.value = p.source; code.readOnly = true
   $('prop-show').textContent = 'Back'
-  clearSel()
+  S.sel.clear(); S.selEdges.clear()
   render()
   setStatus('Showing the proposed change')
 }
@@ -424,12 +424,20 @@ function endPreview () {
 async function acceptProposal () {
   const p = S.proposals[0]
   if (!p) return
-  const r = await api('api/proposal/accept', { name: S.name, id: p.id })
+  // The diagram it was accepted on: answers that come back after another
+  // one was opened are not put on that one.
+  const name = S.name; const me = S.opened
+  const here = () => S.opened === me && S.name === name
+  const r = await api('api/proposal/accept', { name, id: p.id })
+  if (!here()) return
   endPreview()
   if (r.status === 409) setStatus('The diagram changed since that was proposed; it was not taken')
   else if (r.status !== 200) setStatus((r.json && r.json.error) || 'Could not accept it')
   else {
-    const g = await api('api/get?name=' + encodeURIComponent(S.name))
+    const g = await api('api/get?name=' + encodeURIComponent(name))
+    if (!here()) return
+    // Typed meanwhile: that stays, and the bar offers the saved one.
+    if (S.source !== S.saved) { showConflict({ rev: g.json.rev, source: g.json.source, by: g.json.by }); return }
     S.rev = g.json.rev; S.by = g.json.by
     S.undo.push(S.source)
     S.source = S.saved = g.json.source || ''
@@ -444,8 +452,10 @@ async function acceptProposal () {
 async function rejectProposal () {
   const p = S.proposals[0]
   if (!p) return
+  const name = S.name; const me = S.opened
   endPreview()
-  await api('api/proposal/reject', { name: S.name, id: p.id })
+  await api('api/proposal/reject', { name, id: p.id })
+  if (S.opened !== me || S.name !== name) return
   setStatus('Rejected the proposed change')
   await loadProposals()
 }
