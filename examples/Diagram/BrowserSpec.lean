@@ -136,7 +136,9 @@ def spec : Spec := group "Diagram editor in a browser" [
   it "typing the text draws the boxes" do
     let (x, y) ← center "#code"
     clickAt x y
-    key "a" 2
+    /- Select the whole text (a key press with Ctrl does not reach the
+       editor's own select-all over CDP). -/
+    discard <| evaluate "document.getElementById('code').select()"
     typeText "flowchart LR\n  A[Start] --> B[Next]\n"
     waitFor (nodeSel "B")
     settled
@@ -333,6 +335,29 @@ def spec : Spec := group "Diagram editor in a browser" [
     let after ← code
     let kept := (before.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "%%")
     expect "every line the page had is still there" (kept.all fun l => contains after l) after
+  ,
+  it "an architecture diagram is drawn with its icons, and a service is dragged on the grid" do
+    settled
+    navigate "/#arch"
+    waitFor "#svg"
+    waitCode "flowchart TB"
+    let (x, y) ← center "#code"
+    clickAt x y
+    /- Select the whole text (a key press with Ctrl does not reach the
+       editor's own select-all over CDP). -/
+    discard <| evaluate "document.getElementById('code').select()"
+    typeText "architecture-beta\n    group net(cloud)[Network]\n    service api(server)[API] in net\n    service db(database)[DB] in net\n    api:R --> L:db\n"
+    try waitFor (".node[data-id=\"db\"] .icon") (timeoutMs := 6000)
+    catch _ => throw s!"no icon; nodes {← js "[...document.querySelectorAll('.node')].map(n => n.dataset.id + ':' + n.innerHTML.slice(0, 80)).join(' | ')"}; code {← code}; state {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let (ax, ay) ← center ".node[data-id=\"api\"] .hitbox"
+    dragFromTo ax ay (ax + 10) (ay + 150) (mods := 1)
+    waitCode "%% @pos api "
+    settled
+    expect "the text of the diagram is kept" (contains (← code) "api:R --> L:db")
+    navigate "/#spec"
+    waitFor "#svg"
+    waitCode "Z[From elsewhere]"
   ,
   it "a write from an old revision is refused" do
     let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++

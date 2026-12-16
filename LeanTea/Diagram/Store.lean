@@ -159,7 +159,7 @@ def applyOps (src : String) (ops : Array Json) : Except String (String × Array 
   let mut made : Std.HashMap Nat String := {}
   let mut list : Array (Nat × String) := #[]
   for i in [0:ops.size] do
-    match (opOfJson (resolveRefs made ops[i]!)).bind (apply text ·) with
+    match (opOfJson (resolveRefs made ops[i]!)).bind (applyAny text ·) with
     | .ok (t, id) =>
       text := t
       if let some id := id then

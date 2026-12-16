@@ -1704,6 +1704,12 @@ window.addEventListener('beforeunload', e => {
   if (S.source !== S.saved && S.source.trim()) { e.preventDefault(); e.returnValue = '' }
 })
 
+// A link to another diagram (#name) opens it.
+window.addEventListener('hashchange', () => {
+  const name = decodeURIComponent(location.hash.slice(1)) || 'main'
+  if (name !== S.name) open(name)
+})
+
 build()
 loadIcons()
 open(decodeURIComponent(location.hash.slice(1)) || 'main')

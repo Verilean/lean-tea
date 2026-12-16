@@ -222,6 +222,58 @@ def editing : LSpec := group "Edits write only what they must" [
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]
 
+def arch : String :=
+  "architecture-beta\n" ++
+  "    group api(cloud)[API]\n" ++
+  "    service db(database)[Database] in api\n" ++
+  "    service server(server)[Server] in api\n" ++
+  "    junction j in api\n" ++
+  "    service gw(internet)[Gateway]\n" ++
+  "    db:L -- R:server\n" ++
+  "    server:T --> B:j\n" ++
+  "    gw:R --> L:api{group}\n"
+
+def archOk (op : Op) : String := ok (applyAny arch op)
+
+def architecture : LSpec :=
+  let ag := (graphOf? arch).getD default
+  group "Architecture diagrams" [
+    it "read: services with icons and titles, junctions, groups, links with their sides"
+      ((ag.nodes.map fun n => (n.id, n.label, n.icon, n.parent)).toList ==
+        [("db", "Database", some "infra:database", some "api"), ("server", "Server", some "infra:server", some "api"),
+         ("j", "", none, some "api"), ("gw", "Gateway", some "infra:internet", none)] &&
+       (ag.edges.map fun e => (e.src, e.dst, e.kind, e.ports)).toList ==
+        [("db", "server", "---", ("L", "R")), ("server", "j", "-->", ("T", "B")), ("gw", "api", "-->", ("R", "L"))] &&
+       (ag.groups.map (·.id)).toList == ["api"]),
+    it "written back exactly" (Architecture.render (Architecture.parse arch) == arch),
+    it "move writes a place comment" (archOk (.move #[("db", 40, 60)]) == arch ++ "%% @pos db 40 60\n"),
+    it "add a service with an icon, in a group"
+      (archOk (.addAttrs #[("icon", "infra:queue"), ("label", "Jobs")] 0 0 (some "api")) ==
+        (arch.replace "    gw:R --> L:api{group}\n" "    gw:R --> L:api{group}\n    service s1(infra:queue)[Jobs] in api\n") ++ "%% @pos s1 0 0\n"),
+    it "connect writes sides and arrows"
+      (archOk (.connect "gw" "db" "<-->" none) == arch ++ "    gw:R <--> L:db\n"),
+    it "rename and change the icon (the built-in ones by Mermaid's name)"
+      (archOk (.setLabel "db" "Primary") == arch.replace "[Database]" "[Primary]" &&
+       archOk (.setIcon "gw" "infra:cloud" none) == arch.replace "gw(internet)" "gw(cloud)"),
+    it "glue a link to other sides" (archOk (.setPorts 0 "B" "auto") == arch.replace "db:L -- R:server" "db:B -- R:server"),
+    it "group two services: a new group line, and in it"
+      (let t := archOk (.group #["db", "server"] "Data")
+       t.startsWith "architecture-beta\n    group g1(cloud)[Data] in api\n" &&
+       ((graphOf? t).bind (·.node? "db")).bind (·.parent) == some "g1"),
+    it "ungroup: members go to the group's parent, links to the group go"
+      (let t := archOk (.ungroup "api")
+       !((t.splitOn "group api").length > 1) && !((t.splitOn "api{group}").length > 1) &&
+       ((graphOf? t).bind (·.node? "db")).bind (·.parent) == none),
+    it "delete a service: its links and places go"
+      (archOk (.delete #["server"] #[]) ==
+        "architecture-beta\n    group api(cloud)[API]\n    service db(database)[Database] in api\n    junction j in api\n    service gw(internet)[Gateway]\n    gw:R --> L:api{group}\n"),
+    it "styles and flowchart shapes are refused"
+      ((archOk (.setStyle #["db"] #[] #[("fill", "red")])).startsWith "ERROR" &&
+       (archOk (.setShapeName "db" "doc")).startsWith "ERROR"),
+    it "the scene says what kind of diagram it is"
+      ((scene arch).getObjValD "kind" == Lean.Json.str "architecture")
+  ]
+
 def onGrid (b : Box) : Bool := b.x % 20 == 0 && b.y % 20 == 0
 
 def noOverlap (bs : Array Box) : Bool :=
@@ -252,6 +304,9 @@ def layout : LSpec :=
       (match gb.find? (·.1 == "g1"), gb.find? (·.1 == "g2") with
        | some (_, b1), some (_, b2) => inside b1 b2 && inside b2 bs[4]! && inside b1 bs[2]!
        | _, _ => false),
+    it "boxes of nested groups stay on the page"
+      (let gg := (parse "flowchart TB\n  subgraph a\n    subgraph b\n      X --> Y\n    end\n  end\n").graph
+       (gg.groupBoxes gg.boxes).all fun (_, b) => b.x ≥ 0 && b.y ≥ 0),
     it "no group's box covers a box it does not hold"
       (let t := "flowchart LR\n  U --> C --> L\n  subgraph v [Net]\n    L --> A & B\n    A --> D\n    B --> D\n  end\n  R --> X --> G\n"
        let gg := (parse t).graph
@@ -312,5 +367,6 @@ end DiagramSpec
 
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
-  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout, m])
+  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
+    DiagramSpec.architecture, m])
   if code != 0 then IO.Process.exit code.toUInt8

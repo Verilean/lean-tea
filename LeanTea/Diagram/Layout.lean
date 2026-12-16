@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import LeanTea.Diagram.Edit
+import LeanTea.Diagram.Architecture
 
 /-! # LeanTea.Diagram.Layout — where every box goes, and the picture as JSON
 
@@ -185,7 +185,11 @@ private def autoAll (g : Graph) : Array Box := Id.run do
   /- Move everything to start at (40, 40), on the grid. -/
   let minX := out.foldl (fun m b => min m b.x) 0
   let minY := out.foldl (fun m b => min m b.y) 0
-  return out.map fun b => { b with x := snap (b.x - minX + 40), y := snap (b.y - minY + 40) }
+  /- Room for the boxes of nested groups around the outermost boxes. -/
+  let depth := (g.nodes.map fun nd => (groupPath g nd.parent).length).foldl max 0
+  let mx : Int := 40 + 20 * depth
+  let my : Int := 40 + 40 * depth
+  return out.map fun b => { b with x := snap (b.x - minX + mx), y := snap (b.y - minY + my) }
 
 /-- Every box's place: its own, or one found for it. -/
 def Graph.boxes (g : Graph) : Array Box := Id.run do
@@ -248,6 +252,17 @@ def Graph.groupBoxes (g : Graph) (boxes : Array Box) : Array (String × Box) := 
     done := done.insert gr.id b
   return g.groups.map fun gr => (gr.id, done.getD gr.id default)
 
+/-- An edit, on a flowchart or an architecture diagram. -/
+def applyAny (src : String) (op : Op) : Except String (String × Option String) :=
+  if Architecture.isArchitecture src then Architecture.apply src op else apply src op
+
+/-- The picture of a text: a flowchart's or an architecture diagram's. -/
+def graphOf? (src : String) : Option Graph :=
+  if Architecture.isArchitecture src then some (Architecture.graph (Architecture.parse src))
+  else
+    let d := parse src
+    if d.isFlowchart then some d.graph else none
+
 /-! ## JSON -/
 
 private def jStr? : Option String → Json
@@ -257,14 +272,13 @@ private def jStr? : Option String → Json
 /-- What the page draws: boxes, groups, links, and whether each box was
     placed by hand. -/
 def scene (src : String) : Json :=
-  let d := parse src
-  if !d.isFlowchart then
-    Json.mkObj [("flowchart", false)]
-  else
-    let g := d.graph
+  match graphOf? src with
+  | none => Json.mkObj [("flowchart", false)]
+  | some g =>
+    let arch := Architecture.isArchitecture src
     let bs := g.boxes
     let gbs := g.groupBoxes bs
-    let (nodeStyles, linkStyles) := styles d g
+    let (nodeStyles, linkStyles) := if arch then ({}, #[]) else styles (parse src) g
     let sj (ps : Array (String × String)) : Json := Json.mkObj (ps.toList.map fun (k, v) => (k, Json.str v))
     let nodes := (g.nodes.zip bs).map fun (n, b) =>
       Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shapeName.getD n.shape.name),
@@ -279,29 +293,25 @@ def scene (src : String) : Json :=
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
         ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[]))]
-    Json.mkObj [("flowchart", true), ("dir", g.dir), ("grid", grid),
+    Json.mkObj [("flowchart", true), ("kind", if arch then "architecture" else "flowchart"), ("dir", g.dir), ("grid", grid),
       ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
 
 /-- Write every box's place as it is now shown (the boxes placed by hand
     keep theirs; the others get the ones found for them). With `fresh`,
     all boxes are laid out again from scratch. -/
 def layoutAll (src : String) (fresh : Bool := false) : Except String String := do
-  let d := parse src
-  unless d.isFlowchart do throw "only flowcharts can be laid out"
-  let g := d.graph
+  let some g := graphOf? src | throw "only flowcharts and architecture diagrams can be laid out"
   let g := if fresh then { g with nodes := g.nodes.map ({ · with pos := none }) } else g
   let bs := g.boxes
   let moves := (g.nodes.zip bs).map fun (n, b) => (n.id, b.x, b.y)
-  let (out, _) ← apply src (.move moves)
+  let (out, _) ← applyAny src (.move moves)
   return out
 
 /-- Lay out only the boxes `ids` (and the links among them) again, in
     ranks along the direction, keeping the top-left corner of what they
     cover where it was. -/
 def layoutSome (src : String) (ids : Array String) : Except String String := do
-  let d := parse src
-  unless d.isFlowchart do throw "only flowcharts can be laid out"
-  let g := d.graph
+  let some g := graphOf? src | throw "only flowcharts and architecture diagrams can be laid out"
   let now := g.boxes
   let pick := (List.range g.nodes.size).filter (fun i => ids.contains g.nodes[i]!.id) |>.toArray
   if pick.isEmpty then throw "select the boxes to lay out"
@@ -314,7 +324,7 @@ def layoutSome (src : String) (ids : Array String) : Except String String := do
   let fx := fresh.foldl (fun m b => min m b.x) fresh[0]!.x
   let fy := fresh.foldl (fun m b => min m b.y) fresh[0]!.y
   let moves := (sub.nodes.zip fresh).map fun (n, b) => (n.id, b.x - fx + x0, b.y - fy + y0)
-  let (out, _) ← apply src (.move moves)
+  let (out, _) ← applyAny src (.move moves)
   return out
 
 end LeanTea.Diagram

@@ -20,7 +20,7 @@ built), **planned**.
 | 1.4 | Connector style per link or for all: `%% @route SRC DST elbow\|straight\|curved` (`* *` for all). | done |
 | 1.5 | Connector waypoints: `%% @via SRC DST X,Y X,Y …`; connection points: `%% @port SRC DST SIDE SIDE` (`T`, `R`, `B`, `L`, or `auto`). | done |
 | 1.6 | Text that does not parse as a flowchart is kept and edited as text; the picture says why. | done |
-| 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services, junctions, link sides). | flowchart done; architecture planned |
+| 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services with icons, junctions, links between sides, arrows). | done |
 | 1.8 | Node syntax of Mermaid 11: `id@{ shape: …, label: …, icon: …, img: … }`, read, written and edited; every Mermaid 11 shape name is drawn. | done |
 | 1.9 | Styling through Mermaid itself: fill, stroke, stroke width, dash, text colour, size and weight, as `style ID …` (read through `classDef`, `class` and `:::` too); link styles as `linkStyle N …`, renumbered when links before them change. | done |
 
