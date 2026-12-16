@@ -261,7 +261,16 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
               let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
                 (Json.parse l).toOption.bind revisionOf?
               h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
-  let kept := h.fold (fun acc _ revs => revs.foldl (fun a r => max a r.rev) acc) 0
+  /- Every history on disk counts, a removed diagram's too (its history
+     stays), so a revision it had is never handed out again. -/
+  let mut kept := h.fold (fun acc _ revs => revs.foldl (fun a r => max a r.rev) acc) 0
+  if let some d := dir then
+    let hd := d / ".history"
+    if ← hd.pathExists then
+      for e in ← hd.readDir do
+        if e.fileName.endsWith ".jsonl" then
+          for l in (← IO.FS.readFile e.path).splitOn "\n" do
+            if let some r := (Json.parse l).toOption.bind revisionOf? then kept := max kept r.rev
   let start := max (← nowMs) (kept + 1)
   for (name, src) in found do
     m := m.insert name { source := src, rev := start, by_ := "file" }

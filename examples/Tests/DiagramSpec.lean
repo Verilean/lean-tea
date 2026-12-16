@@ -464,13 +464,23 @@ def restart : IO LSpec := do
   let read3 := ((← st3.get? "d").map (·.rev)).getD 0
   let r4 := match ← st3.save "d" "flowchart TB\n  E\n" read3 "test" with | .saved r => r | _ => 0
   let stale := match ← st3.save "d" "flowchart TB\n  F\n" r2 "test" with | .conflict _ => true | _ => false
+  /- A diagram removed with the highest revision, then the clock back:
+     made again after a restart, it starts past that revision. -/
+  let read4 := ((← st3.get? "d").map (·.rev)).getD 0
+  let rd := match ← st3.save "d" "flowchart TB\n  G\n" read4 "test" with | .saved r => r | _ => 0
+  let gone := match ← st3.remove "d" rd with | .saved _ => true | _ => false
+  let st4 ← Store.open (some dir)
+  let again := match ← st4.save "d" "flowchart TB\n  H\n" 0 "test" with | .saved r => r | _ => 0
+  let staleAfter := match ← st4.save "d" "flowchart TB\n  I\n" rd "test" with | .conflict _ => true | _ => false
   IO.FS.removeDirAll dir
   return group "Revisions across a restart" [
     it "saves are numbered upward" (0 < r1 && r1 < r2),
     it "opened again, the diagram and the next save are past every earlier revision"
       (r2 < read2 && read2 < r3),
     it "past one the history holds ahead of the clock too" (ahead < read3 && read3 < r4),
-    it "a save from before the restart is refused" stale
+    it "a save from before the restart is refused" stale,
+    it "a diagram removed with the highest revision and made again after a restart starts past it; a save from before is refused"
+      (gone && rd > ahead && again > rd && staleAfter) s!"{rd} {again}"
   ]
 
 end DiagramSpec
