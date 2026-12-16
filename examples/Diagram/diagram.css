@@ -109,3 +109,9 @@ body {
   .main { flex-direction: column; }
   .code { width: auto; height: 40%; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* Handles of a selected link */
+.canvas .end { fill: #fff; stroke: var(--accent); stroke-width: 2; cursor: move; }
+.canvas .bend { fill: var(--accent); stroke: #fff; cursor: move; }
+.canvas .addbend { fill: #fff; stroke: var(--accent); stroke-width: 1.2; cursor: copy; opacity: 0.85; }
+.canvas .handle.glue { fill: #34a853; stroke: #34a853; }

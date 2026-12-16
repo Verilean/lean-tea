@@ -245,7 +245,9 @@ def scene (src : String) : Json :=
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h)]
     let edges := g.edges.mapIdx fun i e =>
-      Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route)]
+      Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
+        ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
+        ("out", e.ports.1), ("in", e.ports.2)]
     Json.mkObj [("flowchart", true), ("dir", g.dir), ("grid", grid),
       ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
 

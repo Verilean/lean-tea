@@ -78,7 +78,10 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
     `{"type": "edge", "index", "kind", "label"?}`,
     `{"type": "delete", "ids"?, "edges"?}`, `{"type": "group", "ids", "title"}`,
     `{"type": "ungroup", "id"}`, `{"type": "moveTo", "ids", "group"?}`,
-    `{"type": "route", "edges"?, "style"}`. -/
+    `{"type": "route", "edges"?, "style"}`,
+    `{"type": "via", "index", "points": [{"x", "y"}]}`,
+    `{"type": "ports", "index", "out"?, "in"?}`,
+    `{"type": "reconnect", "index", "src", "dst"}`. -/
 def opOfJson (j : Json) : Except String Op := do
   match ← str? j "type" with
   | "move" =>
@@ -101,6 +104,13 @@ def opOfJson (j : Json) : Except String Op := do
   | "ungroup" => return .ungroup (← str? j "id")
   | "moveTo" => return .moveToGroup (← strs? j "ids") (strOpt j "group")
   | "route" => return .setRoute ((nats j "edges").toOption.getD #[]) (← str? j "style")
+  | "via" =>
+    let pts ← match j.getObjVal? "points" with
+      | .ok (.arr ps) => ps.mapM fun p => do return (← int? p "x", ← int? p "y")
+      | _ => pure #[]
+    return .setVia (← nat? j "index") pts
+  | "ports" => return .setPorts (← nat? j "index") ((strOpt j "out").getD "auto") ((strOpt j "in").getD "auto")
+  | "reconnect" => return .reconnect (← nat? j "index") (← str? j "src") (← str? j "dst")
   | t => throw s!"unknown edit '{t}'"
 
 /-! ## The store -/

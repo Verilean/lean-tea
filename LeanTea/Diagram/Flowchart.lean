@@ -112,6 +112,12 @@ inductive LineKind where
   /-- `%% @route src dst style`: how links from `src` to `dst` are drawn
       (`*` `*` for every link without one of its own). -/
   | route (src dst style : String)
+  /-- `%% @via src dst x,y x,y …`: points a link from `src` to `dst`
+      passes through. -/
+  | via (src dst : String) (pts : Array (Int × Int))
+  /-- `%% @port src dst S S`: the side (`T`, `R`, `B`, `L`, `auto`) a
+      link leaves `src` by and enters `dst` by. -/
+  | port (src dst out in_ : String)
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -330,9 +336,25 @@ private def parseInt? (s : String) : Option Int :=
 /-- How a link may be drawn. -/
 def routeStyles : List String := ["elbow", "straight", "curved"]
 
+/-- The sides a link may be glued to. -/
+def sides : List String := ["T", "R", "B", "L", "auto"]
+
+private def parsePoint? (s : String) : Option (Int × Int) :=
+  match s.splitOn "," with
+  | [x, y] => do
+    let px ← (if x.startsWith "-" then (x.drop 1).toString.toNat?.map (fun n => -(n : Int)) else x.toNat?.map Int.ofNat)
+    let py ← (if y.startsWith "-" then (y.drop 1).toString.toNat?.map (fun n => -(n : Int)) else y.toNat?.map Int.ofNat)
+    return (px, py)
+  | _ => none
+
 private def parsePos? (body : String) : Option LineKind :=
   match (body.splitOn " ").filter (!·.isEmpty) with
   | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
+  | ["@port", a, b, o, i] => if sides.contains o && sides.contains i then some (.port a b o i) else none
+  | "@via" :: a :: b :: pts => do
+    let ps ← pts.mapM parsePoint?
+    if ps.isEmpty then none
+    return .via a b ps.toArray
   | ["@pos", id, x, y] => do
     return .pos id (← parseInt? x) (← parseInt? y) none
   | ["@pos", id, x, y, w, h] => do
@@ -415,6 +437,8 @@ def LineKind.print (indent : String) : LineKind → String
   | .pos id x y none => s!"%% @pos {id} {x} {y}"
   | .pos id x y (some (w, h)) => s!"%% @pos {id} {x} {y} {w} {h}"
   | .route a b st => s!"%% @route {a} {b} {st}"
+  | .via a b pts => s!"%% @via {a} {b} " ++ " ".intercalate (pts.toList.map fun (x, y) => s!"{x},{y}")
+  | .port a b o i => s!"%% @port {a} {b} {o} {i}"
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -453,6 +477,9 @@ structure Edge where
   site : Site
   /-- `elbow`, `straight` or `curved` (`%% @route`). -/
   route : String := "elbow"
+  via : Array (Int × Int) := #[]
+  /-- Sides the link leaves and enters by. -/
+  ports : String × String := ("auto", "auto")
   deriving Repr, Inhabited
 
 structure Group where
@@ -537,11 +564,15 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut edges : Array Edge := #[]
   let mut pos : Std.HashMap String ((Int × Int) × Option (Nat × Nat)) := {}
   let mut routes : Std.HashMap (String × String) String := {}
+  let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
+  let mut ports : Std.HashMap (String × String) (String × String) := {}
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
     | .pos id x y sz => pos := pos.insert id ((x, y), sz)
     | .route a b st => routes := routes.insert (a, b) st
+    | .via a b pts => vias := vias.insert (a, b) pts
+    | .port a b o i => ports := ports.insert (a, b) (o, i)
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -569,7 +600,9 @@ def Doc.graph (d : Doc) : Graph := Id.run do
                     site := { line := i, stmt := si, link := li, a, b } }
     | _ => pure ()
   let dflt := routes.getD ("*", "*") "elbow"
-  edges := edges.map fun e => { e with route := routes.getD (e.src, e.dst) dflt }
+  edges := edges.map fun e =>
+    { e with route := routes.getD (e.src, e.dst) dflt, via := vias.getD (e.src, e.dst) #[],
+             ports := ports.getD (e.src, e.dst) ("auto", "auto") }
   let nodes := order.map fun id =>
     let n := info.getD id { id, label := id }
     let p := pos.get? id

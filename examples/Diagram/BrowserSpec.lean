@@ -71,6 +71,15 @@ def center (selector : String) : StepM (Float × Float) := do
   | .arr #[.num x, .num y] => return (x.toFloat, y.toFloat)
   | _ => throw s!"{selector}: no element"
 
+/-- A point halfway along an SVG path, in the viewport. -/
+def onPath (selector : String) : StepM (Float × Float) := do
+  let v ← evaluate ("(() => { const e = document.querySelector(" ++ jsLit selector ++
+    "); if (!e) return null; const p = e.getPointAtLength(e.getTotalLength() / 2);" ++
+    " const m = e.getScreenCTM(); return [p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f]; })()")
+  match v with
+  | .arr #[.num x, .num y] => return (x.toFloat, y.toFloat)
+  | _ => throw s!"{selector}: no path"
+
 def mouse (type : String) (x y : Float) (buttons : Nat := 0) (mods : Nat := 0) (clicks : Nat := 1) : StepM Unit :=
   cdp "Input.dispatchMouseEvent" (Json.mkObj [("type", Json.str type), ("x", toJson x),
     ("y", toJson y), ("button", "left"), ("buttons", toJson buttons), ("clickCount", toJson clicks),
@@ -162,6 +171,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     let (nx, ny) ← center (nodeSel "n1")
     dragFromTo hx hy nx ny
     waitCode "B --> n1"
+    waitCode "%% @port B n1 "
     settled
   ,
   it "Shift-click two boxes and Ctrl+G groups them" do
@@ -188,7 +198,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "B stayed" (contains block "B") c
   ,
   it "a selected link is deleted with Delete, and undo brings it back" do
-    let (ex, ey) ← center ".edge[data-edge=\"1\"] path.hit"
+    let (ex, ey) ← onPath ".edge[data-edge=\"1\"] path.hit"
     clickAt ex ey
     key "Delete"
     let ok ← js ("(async () => { for (let i = 0; i < 60; i++) {" ++
@@ -204,6 +214,30 @@ def spec : Spec := group "Diagram editor in a browser" [
     waitCode "%% @route * * curved"
     settled
     expect "drawn curved" (contains (← js "document.querySelector('.edge path.line').getAttribute('d')") "C")
+  ,
+  it "dragging the dot on a selected link adds a waypoint" do
+    let (ex, ey) ← onPath ".edge[data-edge=\"1\"] path.hit"
+    clickAt ex ey
+    waitFor ".addbend"
+    let (bx, by_) ← center ".addbend[data-addbend=\"0\"]"
+    dragFromTo bx by_ (bx + 60) (by_ + 100)
+    waitCode "%% @via B n1 "
+    settled
+    let line := ((← code).splitOn "\n").find? (·.startsWith "%% @via B n1") |>.getD ""
+    let nums := ((line.splitOn " ").drop 4).flatMap (·.splitOn ",") |>.filterMap String.toNat?
+    expect "on the grid" (nums.length == 2 && nums.all (· % 20 == 0)) line
+  ,
+  it "dragging an end of a selected link to another box reconnects it" do
+    let (ex, ey) ← onPath ".edge[data-edge=\"1\"] path.hit"
+    clickAt ex ey
+    waitFor ".end[data-end=\"dst\"]"
+    let (dx, dy) ← center ".end[data-end=\"dst\"]"
+    let (ax, ay) ← center (nodeSel "A")
+    dragFromTo dx dy ax ay
+    waitCode "B --> A"
+    settled
+    let c ← code
+    expect "the old link's comments went with it" (!contains c "@port B n1" && !contains c "@via B n1") c
   ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"

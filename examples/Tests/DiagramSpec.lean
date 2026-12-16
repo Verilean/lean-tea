@@ -141,6 +141,22 @@ def editing : LSpec := group "Edits write only what they must" [
     ((ok (apply sample (.connect "A" "Z" "-->" none))).startsWith "ERROR" &&
      (ok (apply sample (.connect "A" "B" "~~>" none))).startsWith "ERROR" &&
      (ok (apply sample (.moveToGroup #["g1"] (some "g2")))).startsWith "ERROR"),
+  it "waypoints and sides are comments, read back on the link"
+    (let t := ok (apply (ok (apply sample (.setVia 0 #[(100, 200), (160, -20)]))) (.setPorts 0 "B" "T"))
+     t == sample ++ "%% @via A B 100,200 160,-20\n%% @port A B B T\n" &&
+     ((parse t).graph.edges[0]?.map fun e => (e.via, e.ports)) == some (#[(100, 200), (160, -20)], ("B", "T"))),
+  it "no waypoints and auto sides remove the comments"
+    (ok (apply (ok (apply (sample ++ "%% @via A B 1,2\n%% @port A B L R\n") (.setVia 0 #[]))) (.setPorts 0 "auto" "auto")) == sample),
+  it "reconnect a one-to-one link: the ids change, the text of the old end stays"
+    (ok (apply sample (.reconnect 0 "A" "D")) ==
+      with_ "  A[Start] --> B{Is it?}\n" "  B{Is it?}\n  A[Start] --> D\n"),
+  it "reconnect one link of a fan-out: it is written on its own line, its route moves with it"
+    (let t := ok (apply (sample ++ "%% @route B E straight\n") (.reconnect 3 "B" "C"))
+     ((parse t).graph.edges.map fun e => (e.src, e.dst)).toList.contains ("B", "C") &&
+     !((parse t).graph.edges.map fun e => (e.src, e.dst)).toList.contains ("B", "E") &&
+     (t.splitOn "%% @route B C straight").length == 2),
+  it "deleting a node removes the comments of its links"
+    (((ok (apply (sample ++ "%% @via A B 1,2\n%% @port A B L R\n") (.delete #["B"] #[]))).splitOn "%% @").length == 2),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]

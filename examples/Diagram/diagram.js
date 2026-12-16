@@ -451,55 +451,258 @@ function groupBoxes (skip) {
   return out
 }
 
-// An orthogonal connector between two boxes, leaving and entering by the
-// sides that face each other.
-// Where the segment from a box's center towards p leaves the box.
+// ── Routing ──
+//
+// Every end of a link sits on a side of its box (T, R, B, L): the side the
+// link is glued to (`%% @port`), or the side facing the other end. Ends on
+// one side are spread along it, ordered by where their other ends are, so
+// parallel links do not lie on top of each other. An elbow link leaves and
+// enters at right angles and goes around the other boxes; it passes
+// through its waypoints (`%% @via`). A horizontal segment jumps over the
+// vertical segments of links drawn before it.
+
+const SIDES = ['T', 'R', 'B', 'L']
+const DIR = { T: [0, -1], R: [1, 0], B: [0, 1], L: [-1, 0] }
+const STUB = 16
+
+function center (b) { return [b.x + b.w / 2, b.y + b.h / 2] }
+
+// The sides of a and b that face each other.
+function facing (a, b) {
+  const [ax, ay] = center(a); const [bx, by] = center(b)
+  const dx = bx - ax; const dy = by - ay
+  const apart = (lo1, hi1, lo2, hi2) => hi1 < lo2 || hi2 < lo1
+  const horiz = apart(a.x, a.x + a.w, b.x, b.x + b.w) &&
+    (Math.abs(dx) * (a.h + b.h) >= Math.abs(dy) * (a.w + b.w) || !apart(a.y, a.y + a.h, b.y, b.y + b.h))
+  if (horiz) return dx > 0 ? ['R', 'L'] : ['L', 'R']
+  return dy > 0 ? ['B', 'T'] : ['T', 'B']
+}
+
+function sidePoint (b, side, f) {
+  switch (side) {
+    case 'T': return [b.x + b.w * f, b.y]
+    case 'B': return [b.x + b.w * f, b.y + b.h]
+    case 'L': return [b.x, b.y + b.h * f]
+    default: return [b.x + b.w, b.y + b.h * f]
+  }
+}
+
+// The side of b nearest to p, if p is within `reach` of its middle.
+function nearSide (b, p, reach) {
+  let best = null; let bd = reach
+  for (const s of SIDES) {
+    const [x, y] = sidePoint(b, s, 0.5)
+    const d = Math.hypot(p[0] - x, p[1] - y)
+    if (d <= bd) { bd = d; best = s }
+  }
+  return best
+}
+
+// Where the segment from a box's centre towards p leaves the box.
 function border (b, p) {
-  const cx = b.x + b.w / 2; const cy = b.y + b.h / 2
+  const [cx, cy] = center(b)
   const dx = p[0] - cx; const dy = p[1] - cy
   if (!dx && !dy) return [cx, cy]
   const t = Math.min(dx ? (b.w / 2) / Math.abs(dx) : Infinity, dy ? (b.h / 2) / Math.abs(dy) : Infinity)
   return [cx + dx * t, cy + dy * t]
 }
 
-// A link between two boxes: `elbow` (orthogonal, leaving and entering by
-// the sides that face each other), `straight`, or `curved`.
-function route (a, b, style) {
-  const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }
-  const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 }
-  if (a === b) {
-    const x = a.x + a.w; const y = a.y + a.h / 2
-    return path([[x, y - 8], [x + 24, y - 8], [x + 24, y + 8], [x, y + 8]], [x + 24, y])
-  }
-  if (style === 'straight') {
-    const p1 = border(a, [cb.x, cb.y]); const p2 = border(b, [ca.x, ca.y])
-    return path([p1, p2], [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2])
-  }
-  const e = elbow(a, b, ca, cb)
-  if (style === 'curved') {
-    const [p1, q1, q2, p2] = e.pts
-    const c1 = [(p1[0] + q1[0]) / 2 + (q1[0] - p1[0]) / 2, (p1[1] + q1[1]) / 2 + (q1[1] - p1[1]) / 2]
-    const c2 = [(p2[0] + q2[0]) / 2 + (q2[0] - p2[0]) / 2, (p2[1] + q2[1]) / 2 + (q2[1] - p2[1]) / 2]
-    return { d: `M${p1.join(',')} C${c1.join(',')} ${c2.join(',')} ${p2.join(',')}`, mid: [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2] }
-  }
-  return path(e.pts, e.mid)
+// Does the axis-aligned segment p–q pass through box b (shrunk a little)?
+function hits (p, q, b) {
+  const x0 = Math.min(p[0], q[0]); const x1 = Math.max(p[0], q[0])
+  const y0 = Math.min(p[1], q[1]); const y1 = Math.max(p[1], q[1])
+  return x1 > b.x + 2 && x0 < b.x + b.w - 2 && y1 > b.y + 2 && y0 < b.y + b.h - 2
 }
 
-function path (pts, mid) { return { d: 'M' + pts.map(p => p.join(',')).join(' L'), mid } }
+function crossings (pts, obstacles) {
+  let n = 0
+  for (let i = 0; i + 1 < pts.length; i++) for (const b of obstacles) if (hits(pts[i], pts[i + 1], b)) n++
+  return n
+}
 
-function elbow (a, b, ca, cb) {
-  const dx = cb.x - ca.x; const dy = cb.y - ca.y
-  const apart = (lo1, hi1, lo2, hi2) => hi1 < lo2 || hi2 < lo1
-  const horiz = apart(a.x, a.x + a.w, b.x, b.x + b.w) &&
-    (Math.abs(dx) * (a.h + b.h) >= Math.abs(dy) * (a.w + b.w) || !apart(a.y, a.y + a.h, b.y, b.y + b.h))
-  if (horiz) {
-    const x1 = dx > 0 ? a.x + a.w : a.x; const x2 = dx > 0 ? b.x : b.x + b.w
-    const mx = Math.round((x1 + x2) / 2)
-    return { pts: [[x1, ca.y], [mx, ca.y], [mx, cb.y], [x2, cb.y]], mid: [mx, (ca.y + cb.y) / 2] }
+function plen (pts) {
+  let l = 0
+  for (let i = 0; i + 1 < pts.length; i++) l += Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1])
+  return l
+}
+
+// Drop repeated points and points in the middle of a straight run (not
+// where the line turns back: a waypoint there is kept).
+function simplify (pts) {
+  const between = (a, b, c) => (b - a) * (c - b) >= 0
+  const out = []
+  for (const p of pts) {
+    const q = out[out.length - 1]
+    if (q && q[0] === p[0] && q[1] === p[1]) continue
+    out.push(p)
+    while (out.length >= 3) {
+      const [a, b, c] = out.slice(-3)
+      if ((a[0] === b[0] && b[0] === c[0] && between(a[1], b[1], c[1])) ||
+          (a[1] === b[1] && b[1] === c[1] && between(a[0], b[0], c[0]))) out.splice(out.length - 2, 1)
+      else break
+    }
   }
-  const y1 = dy > 0 ? a.y + a.h : a.y; const y2 = dy > 0 ? b.y : b.y + b.h
-  const my = Math.round((y1 + y2) / 2)
-  return { pts: [[ca.x, y1], [ca.x, my], [cb.x, my], [cb.x, y2]], mid: [(ca.x + cb.x) / 2, my] }
+  return out
+}
+
+// The best orthogonal way from s to t (both just outside their boxes):
+// the fewest boxes crossed, then the shortest, then the fewest bends.
+function orth (s, t, obstacles, firstHoriz, prev) {
+  const cands = [
+    [s, [t[0], s[1]], t], [s, [s[0], t[1]], t],
+    [s, [(s[0] + t[0]) / 2, s[1]], [(s[0] + t[0]) / 2, t[1]], t],
+    [s, [s[0], (s[1] + t[1]) / 2], [t[0], (s[1] + t[1]) / 2], t]
+  ]
+  for (const b of obstacles) {
+    for (const x of [b.x - 20, b.x + b.w + 20]) cands.push([s, [x, s[1]], [x, t[1]], t])
+    for (const y of [b.y - 20, b.y + b.h + 20]) cands.push([s, [s[0], y], [t[0], y], t])
+  }
+  let best = null; let bs = Infinity
+  for (const c of cands) {
+    const pts = simplify(c.map(p => [Math.round(p[0]), Math.round(p[1])]))
+    let score = crossings(pts, obstacles) * 10000 + plen(pts) + (pts.length - 2) * 30
+    if (firstHoriz !== undefined && pts.length > 1) {
+      const horiz = pts[0][1] === pts[1][1]
+      if (horiz !== firstHoriz) score += 15
+    }
+    // Turning straight back where the last part came from.
+    if (prev && pts.length > 1) {
+      const dx = Math.sign(pts[1][0] - pts[0][0]); const dy = Math.sign(pts[1][1] - pts[0][1])
+      if (dx === -prev[0] && dy === -prev[1] && (dx || dy)) score += 60
+    }
+    if (score < bs) { bs = score; best = pts }
+  }
+  return best
+}
+
+// Points through which a link is drawn, and its kind of curve.
+function linkPoints (ed, a, b, ends, obstacles) { // eslint-disable-line prefer-const
+  if (a === b) {
+    const x = a.x + a.w; const y = a.y + a.h / 2
+    return { pts: [[x, y - 10], [x + 26, y - 10], [x + 26, y + 10], [x, y + 10]], smooth: false }
+  }
+  const [so, si] = ends
+  const glued = ed.out !== 'auto' || ed.in !== 'auto'
+  const via = (ed.via || []).map(p => [p.x, p.y])
+  if (ed.route === 'straight' && !glued) {
+    const p1 = border(a, via[0] || center(b)); const p2 = border(b, via[via.length - 1] || center(a))
+    return { pts: [p1, ...via, p2], smooth: false }
+  }
+  const p1 = so.point; const p2 = si.point
+  const d1 = DIR[so.side]; const d2 = DIR[si.side]
+  const s1 = [p1[0] + d1[0] * STUB, p1[1] + d1[1] * STUB]
+  const s2 = [p2[0] + d2[0] * STUB, p2[1] + d2[1] * STUB]
+  if (ed.route === 'straight') return { pts: [p1, ...via, p2], smooth: false }
+  if (ed.route === 'curved') {
+    if (!via.length) {
+      const L = Math.max(30, Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2.5)
+      return { pts: [p1, p2], ctrl: [[p1[0] + d1[0] * L, p1[1] + d1[1] * L], [p2[0] + d2[0] * L, p2[1] + d2[1] * L]], smooth: true }
+    }
+    return { pts: [p1, s1, ...via, s2, p2], smooth: true }
+  }
+  // Elbow: through each waypoint in turn, never back through its own boxes.
+  obstacles = obstacles.concat([a, b])
+  const stops = [s1, ...via, s2]
+  let pts = [p1]
+  for (let i = 0; i + 1 < stops.length; i++) {
+    const firstHoriz = i === 0 ? d1[1] === 0 : undefined
+    const last = pts.length >= 2 ? pts[pts.length - 1] : null; const before = pts.length >= 2 ? pts[pts.length - 2] : null
+    const prev = i === 0 ? d1 : (last && before ? [Math.sign(last[0] - before[0]), Math.sign(last[1] - before[1])] : null)
+    const seg = orth(stops[i], stops[i + 1], obstacles, firstHoriz, prev)
+    pts = pts.concat(i === 0 ? seg : seg.slice(1))
+  }
+  pts.push(p2)
+  return { pts: simplify(pts), smooth: false }
+}
+
+// The point halfway along a polyline.
+function halfway (pts) {
+  const total = plen(pts) || 1
+  let left = total / 2
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, b] = [pts[i], pts[i + 1]]
+    const l = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) || Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (l >= left) { const t = l ? left / l : 0; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] }
+    left -= l
+  }
+  return pts[0]
+}
+
+// SVG path data: straight runs with jumps where a horizontal run crosses
+// a vertical run drawn before (`under`), or a smooth curve.
+function pathData (r, under) {
+  const P = p => p[0].toFixed(1) + ',' + p[1].toFixed(1)
+  if (r.smooth) {
+    if (r.ctrl) return `M${P(r.pts[0])} C${P(r.ctrl[0])} ${P(r.ctrl[1])} ${P(r.pts[1])}`
+    const ps = r.pts
+    let d = 'M' + P(ps[0])
+    for (let i = 0; i + 1 < ps.length; i++) {
+      const p0 = ps[i - 1] || ps[i]; const p1 = ps[i]; const p2 = ps[i + 1]; const p3 = ps[i + 2] || p2
+      const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6]
+      const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6]
+      d += ` C${P(c1)} ${P(c2)} ${P(p2)}`
+    }
+    return d
+  }
+  const ps = r.pts
+  let d = 'M' + P(ps[0])
+  for (let i = 0; i + 1 < ps.length; i++) {
+    const a = ps[i]; const b = ps[i + 1]
+    if (a[1] === b[1] && a[0] !== b[0]) {
+      const dir = Math.sign(b[0] - a[0])
+      const xs = under.filter(v => v.x > Math.min(a[0], b[0]) + 6 && v.x < Math.max(a[0], b[0]) - 6 &&
+        a[1] > v.y0 + 1 && a[1] < v.y1 - 1).map(v => v.x).sort((p, q) => (p - q) * dir)
+      for (const x of xs) {
+        d += ` L${P([x - 5 * dir, a[1]])} A5,5 0 0 ${dir > 0 ? 1 : 0} ${P([x + 5 * dir, a[1]])}`
+      }
+    }
+    d += ' L' + P(b)
+  }
+  return d
+}
+
+// All links laid out: ends spread on their sides, points, path data.
+function routeAll (sc, boxes) {
+  const plans = []
+  const bySide = new Map()
+  for (const ed of sc.edges) {
+    const a = boxes.get(ed.src); const b = boxes.get(ed.dst)
+    if (!a || !b) continue
+    const [fo, fi] = facing(a, b)
+    const so = ed.out && ed.out !== 'auto' ? ed.out : fo
+    const si = ed.in && ed.in !== 'auto' ? ed.in : fi
+    const plan = { ed, a, b, ends: [{ side: so }, { side: si }] }
+    plans.push(plan)
+    for (const [k, box, side, other] of [[0, ed.src, so, b], [1, ed.dst, si, a]]) {
+      const key = box + '|' + side
+      if (!bySide.has(key)) bySide.set(key, [])
+      bySide.get(key).push({ plan, k, other })
+    }
+  }
+  for (const [key, list] of bySide) {
+    const side = key.split('|').pop()
+    const along = o => (side === 'T' || side === 'B') ? center(o)[0] : center(o)[1]
+    list.sort((p, q) => along(p.other) - along(q.other))
+    list.forEach((e, idx) => {
+      const box = e.k === 0 ? e.plan.a : e.plan.b
+      e.plan.ends[e.k].point = sidePoint(box, side, (idx + 1) / (list.length + 1))
+    })
+  }
+  const nodes = sc.nodes.map(n => boxes.get(n.id))
+  const verticals = []
+  for (const p of plans) {
+    const obstacles = nodes.filter(n => n !== p.a && n !== p.b && !(p.a.x <= n.x && p.a.y <= n.y && n.x + n.w <= p.a.x + p.a.w && n.y + n.h <= p.a.y + p.a.h) && !(p.b.x <= n.x && p.b.y <= n.y && n.x + n.w <= p.b.x + p.b.w && n.y + n.h <= p.b.y + p.b.h))
+    p.r = linkPoints(p.ed, p.a, p.b, p.ends, obstacles)
+    p.d = pathData(p.r, verticals)
+    p.mid = p.r.smooth && p.r.ctrl ? [(p.r.pts[0][0] + p.r.pts[1][0] + p.r.ctrl[0][0] + p.r.ctrl[1][0]) / 4, (p.r.pts[0][1] + p.r.pts[1][1] + p.r.ctrl[0][1] + p.r.ctrl[1][1]) / 4] : halfway(p.r.pts)
+    if (!p.r.smooth) {
+      for (let i = 0; i + 1 < p.r.pts.length; i++) {
+        const [a, b] = [p.r.pts[i], p.r.pts[i + 1]]
+        if (a[0] === b[0] && a[1] !== b[1]) verticals.push({ x: a[0], y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) })
+      }
+    }
+  }
+  return plans
 }
 
 function defs (svg) {
@@ -556,10 +759,10 @@ function render () {
   const boxes = new Map(sc.nodes.map(n => [n.id, n]))
   for (const [k, v] of gb) boxes.set(k, v)
   const layerE = el('g', {}, svg)
-  for (const ed of sc.edges) {
-    const a = boxes.get(ed.src); const b = boxes.get(ed.dst)
-    if (!a || !b) continue
-    const { d, mid } = route(a, b, ed.route)
+  S.plans = routeAll(sc, boxes)
+  for (const p of S.plans) {
+    const ed = p.ed
+    const d = p.d; const mid = p.mid
     const k = ed.kind
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
@@ -594,17 +797,42 @@ function render () {
   if (S.hover && !S.drag) {
     const n = boxes.get(S.hover)
     if (n) {
-      const sides = [[n.x + n.w / 2, n.y], [n.x + n.w, n.y + n.h / 2], [n.x + n.w / 2, n.y + n.h], [n.x, n.y + n.h / 2]]
-      for (const [x, y] of sides) el('circle', { class: 'handle', cx: x, cy: y, r: 5, 'data-link': n.id }, over)
+      for (const side of SIDES) {
+        const [x, y] = sidePoint(n, side, 0.5)
+        el('circle', { class: 'handle', cx: x, cy: y, r: 5, 'data-link': n.id, 'data-side': side }, over)
+      }
     }
   }
   if (S.drag && S.drag.kind === 'marquee') {
     const m = S.drag
     el('rect', { class: 'marquee', x: Math.min(m.x0, m.x1), y: Math.min(m.y0, m.y1), width: Math.abs(m.x1 - m.x0), height: Math.abs(m.y1 - m.y0) }, over)
   }
-  if (S.drag && S.drag.kind === 'link') {
-    const a = boxes.get(S.drag.src)
-    el('path', { class: 'rubber', d: `M${a.x + a.w / 2},${a.y + a.h / 2} L${S.drag.x},${S.drag.y}` }, over)
+  if (S.drag && (S.drag.kind === 'link' || S.drag.kind === 'reend')) {
+    const from = S.drag.from || center(boxes.get(S.drag.src))
+    el('path', { class: 'rubber', d: `M${from[0]},${from[1]} L${S.drag.x},${S.drag.y}` }, over)
+    const t = S.hoverTarget && boxes.get(S.hoverTarget)
+    if (t) {
+      for (const side of SIDES) {
+        const [x, y] = sidePoint(t, side, 0.5)
+        el('circle', { class: 'handle' + (nearSide(t, [S.drag.x, S.drag.y], 14) === side ? ' glue' : ''), cx: x, cy: y, r: 5 }, over)
+      }
+    }
+  }
+  const selE = S.selEdges.size === 1 && !S.drag ? S.plans.find(p => p.ed.i === [...S.selEdges][0]) : null
+  if (selE) {
+    const pts = selE.r.pts
+    const ends = [selE.ends[0].point || pts[0], selE.ends[1].point || pts[pts.length - 1]]
+    el('circle', { class: 'end', cx: pts[0][0], cy: pts[0][1], r: 6, 'data-end': 'src', 'data-edge': selE.ed.i }, over)
+    el('circle', { class: 'end', cx: pts[pts.length - 1][0], cy: pts[pts.length - 1][1], r: 6, 'data-end': 'dst', 'data-edge': selE.ed.i }, over)
+    void ends
+    const via = selE.ed.via || []
+    via.forEach((v, k) => el('rect', { class: 'bend', x: v.x - 5, y: v.y - 5, width: 10, height: 10, 'data-bend': k, 'data-edge': selE.ed.i }, over))
+    // A dot on each part of the link between waypoints adds one there.
+    const stops = [pts[0], ...via.map(v => [v.x, v.y]), pts[pts.length - 1]]
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const m = [(stops[k][0] + stops[k + 1][0]) / 2, (stops[k][1] + stops[k + 1][1]) / 2]
+      el('circle', { class: 'addbend', cx: m[0], cy: m[1], r: 4, 'data-addbend': k, 'data-edge': selE.ed.i }, over)
+    }
   }
   updateButtons()
 }
@@ -669,7 +897,24 @@ function onDown (e) {
     const n = boxOf(t.dataset.resize)
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
   } else if (t.dataset.link) {
-    S.drag = { kind: 'link', src: t.dataset.link, x: p.x, y: p.y }
+    const b = boxOf(t.dataset.link)
+    S.drag = { kind: 'link', src: t.dataset.link, side: t.dataset.side, from: sidePoint(b, t.dataset.side, 0.5), x: p.x, y: p.y }
+  } else if (t.dataset.end) {
+    const plan = S.plans.find(q => q.ed.i === +t.dataset.edge)
+    const pts = plan.r.pts
+    const fixed = t.dataset.end === 'src' ? pts[pts.length - 1] : pts[0]
+    S.drag = { kind: 'reend', i: plan.ed.i, which: t.dataset.end, from: fixed, x: p.x, y: p.y }
+  } else if (t.dataset.bend !== undefined || t.dataset.addbend !== undefined) {
+    const ed = S.scene.edges[+t.dataset.edge]
+    const via = (ed.via || []).map(v => ({ x: v.x, y: v.y }))
+    let k = +(t.dataset.bend !== undefined ? t.dataset.bend : t.dataset.addbend)
+    if (t.dataset.addbend !== undefined) { via.splice(k, 0, { x: snapV(p.x), y: snapV(p.y) }) } else if (e.detail === 2) {
+      via.splice(k, 1)
+      op({ type: 'via', index: ed.i, points: via })
+      return
+    }
+    S.drag = { kind: 'bend', i: ed.i, k, via, moved: t.dataset.addbend !== undefined }
+    ed.via = via
   } else if (t.closest('[data-edge]') && !t.closest('.node')) {
     const i = +t.closest('[data-edge]').dataset.edge
     if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
@@ -740,7 +985,12 @@ function onMove (e) {
       if (n.x >= x0 && n.y >= y0 && n.x + n.w <= x1 && n.y + n.h <= y1) S.sel.add(n.id)
     }
     render()
-  } else if (d.kind === 'link') {
+  } else if (d.kind === 'bend') {
+    d.via[d.k] = { x: snapV(p.x), y: snapV(p.y) }
+    S.scene.edges[d.i].via = d.via
+    d.moved = true
+    render()
+  } else if (d.kind === 'link' || d.kind === 'reend') {
     d.x = p.x; d.y = p.y
     const over = document.elementsFromPoint(e.clientX, e.clientY)
       .map(x => x.closest && x.closest('.node, .group')).find(x => x)
@@ -777,7 +1027,35 @@ async function onUp (e) {
     const dst = S.hoverTarget
     S.hoverTarget = null
     render()
-    if (dst) await op({ type: 'connect', src: d.src, dst, kind: S.arrow })
+    if (!dst) return
+    // Glue the new link to the dot it started from, and to the side it
+    // was dropped next to.
+    const inSide = nearSide(boxOf(dst), [p.x, p.y], 14) || 'auto'
+    { await op({ type: 'connect', src: d.src, dst, kind: S.arrow })
+      const last = S.scene.edges.filter(x => x.src === d.src && x.dst === dst).pop()
+      if (last && (d.side || inSide !== 'auto')) await op({ type: 'ports', index: last.i, out: d.side || 'auto', in: inSide })
+    }
+  } else if (d.kind === 'reend') {
+    const target = S.hoverTarget
+    S.hoverTarget = null
+    render()
+    if (!target) return
+    const ed = S.scene.edges[d.i]
+    const src = d.which === 'src' ? target : ed.src
+    const dst = d.which === 'dst' ? target : ed.dst
+    const side = nearSide(boxOf(target), [p.x, p.y], 14) || 'auto'
+    await op({ type: 'reconnect', index: d.i, src, dst })
+    const now = S.scene.edges.filter(x => x.src === src && x.dst === dst).pop()
+    if (now) {
+      const out = d.which === 'src' ? side : (now.out || 'auto')
+      const inn = d.which === 'dst' ? side : (now.in || 'auto')
+      if (out !== (now.out || 'auto') || inn !== (now.in || 'auto')) await op({ type: 'ports', index: now.i, out, in: inn })
+      S.selEdges = new Set([now.i])
+      render()
+    }
+  } else if (d.kind === 'bend') {
+    if (d.moved) await op({ type: 'via', index: d.i, points: d.via })
+    else render()
   } else if (d.kind === 'resize') {
     const n = boxOf(d.id)
     render()
@@ -789,6 +1067,7 @@ async function onUp (e) {
 function onDouble (e) {
   if (!S.scene || !S.scene.flowchart) return
   const t = e.target
+  if (t.dataset.bend !== undefined || t.dataset.addbend !== undefined || t.dataset.end) return
   const p = toDiagram(e)
   const nodeEl = t.closest('.node')
   const edgeEl = t.closest('[data-edge]')
@@ -797,8 +1076,8 @@ function onDouble (e) {
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
   } else if (edgeEl) {
     const ed = S.scene.edges[+edgeEl.dataset.edge]
-    const a = boxOf(ed.src); const b = boxOf(ed.dst)
-    const { mid } = route(a, b, ed.route)
+    const plan = (S.plans || []).find(q => q.ed.i === ed.i)
+    const mid = plan ? plan.mid : center(boxOf(ed.src))
     editText(ed.label || '', { x: mid[0] - 60, y: mid[1] - 14, w: 120, h: 28 },
       text => op({ type: 'edge', index: ed.i, kind: ed.kind, label: text || undefined }))
   } else if (t.dataset.band || (t.closest('.group') && t.classList.contains('title'))) {

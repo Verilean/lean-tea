@@ -18,7 +18,7 @@ built), **planned**.
 | 1.2 | Editing on the picture rewrites only the lines that change, at the file's own indentation; comments, `classDef`, `style`, `click` and unknown lines are kept. | done |
 | 1.3 | Places and sizes: `%% @pos ID X Y [W H]`. | done |
 | 1.4 | Connector style per link or for all: `%% @route SRC DST elbow\|straight\|curved` (`* *` for all). | done |
-| 1.5 | Connector waypoints: `%% @via SRC DST X,Y X,Y …`; connection points: `%% @port SRC DST SIDE SIDE` (`T`, `R`, `B`, `L`, or `auto`). | next |
+| 1.5 | Connector waypoints: `%% @via SRC DST X,Y X,Y …`; connection points: `%% @port SRC DST SIDE SIDE` (`T`, `R`, `B`, `L`, or `auto`). | done |
 | 1.6 | Text that does not parse as a flowchart is kept and edited as text; the picture says why. | done |
 | 1.7 | Diagram kinds edited on the picture: `flowchart`/`graph`; `architecture-beta` (cloud and network architecture: groups, services, junctions, link sides). | flowchart done; architecture planned |
 | 1.8 | Node syntax of Mermaid 11: `id@{ shape: …, label: …, icon: …, img: … }`, read, written and edited. | planned |
@@ -53,12 +53,12 @@ built), **planned**.
 | 4.1 | Link by dragging from a connection dot on a hovered box to another box or group. | done |
 | 4.2 | Arrow kinds: arrow, line, dotted, thick, circle end, cross end, both ways. | done |
 | 4.3 | Line style: elbow (orthogonal), straight, curved; per link or as the default. | done |
-| 4.4 | Glue to a side: a link dropped on a connection dot stays on that side (`@port`); dropped on the box, it picks the side. | next |
-| 4.5 | Elbow routing that goes around boxes instead of through them; parallel links are spread apart. | next |
-| 4.6 | Waypoints: drag a segment or a bend to reshape a link; double-click a bend to remove it. | next |
-| 4.7 | Reconnect: drag either end of a selected link to another box. | next |
+| 4.4 | Glue to a side: a link dropped on a connection dot stays on that side (`@port`); dropped on the box, it picks the side. | done |
+| 4.5 | Elbow routing that goes around boxes instead of through them; parallel links are spread apart. | done |
+| 4.6 | Waypoints: drag the dot on a part of a selected link to add a bend, drag a bend to move it, double-click a bend to remove it. | done |
+| 4.7 | Reconnect: drag either end of a selected link to another box (and side). | done |
 | 4.8 | Link text edited in place; the text sits on the link and can be moved along it. | in place done |
-| 4.9 | Jump-overs where links cross. | planned |
+| 4.9 | Jump-overs where links cross. | done |
 
 ## 5. Groups (containers)
 

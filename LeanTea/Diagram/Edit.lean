@@ -36,6 +36,12 @@ inductive Op where
   /-- How links are drawn (`routeStyles`); no edges: every link that
       has no style of its own. -/
   | setRoute (edges : Array Nat) (style : String)
+  /-- Points a link passes through (none: a plain route again). -/
+  | setVia (edge : Nat) (pts : Array (Int × Int))
+  /-- The sides a link is glued to (`sides`). -/
+  | setPorts (edge : Nat) (out in_ : String)
+  /-- Attach an end of a link to another node or group. -/
+  | reconnect (edge : Nat) (src dst : String)
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -103,8 +109,24 @@ private def dropPos (d : Doc) (ids : Std.HashSet String) : Doc :=
   { d with lines := d.lines.filter fun l =>
       match l.kind with
       | .pos i _ _ _ => !ids.contains i
-      | .route a b _ => !ids.contains a && !ids.contains b
+      | .route a b _ | .via a b _ | .port a b _ _ => !ids.contains a && !ids.contains b
       | _ => true }
+
+/-- Replace the comment line `same` finds with `k`, or add `k` at the
+    end; `none` removes the line. -/
+private def setMeta (d : Doc) (same : LineKind → Bool) (k : Option LineKind) : Doc :=
+  match d.lines.findIdx? (same ·.kind), k with
+  | some i, some k => { d with lines := d.lines.set! i (mkLine "" k) }
+  | some i, none => { d with lines := d.lines.eraseIdx! i }
+  | none, some k => { d with lines := d.lines.push (mkLine "" k) }
+  | none, none => d
+
+private def isVia (a b : String) : LineKind → Bool
+  | .via x y _ => x == a && y == b | _ => false
+private def isPort (a b : String) : LineKind → Bool
+  | .port x y _ _ => x == a && y == b | _ => false
+private def isRoute (a b : String) : LineKind → Bool
+  | .route x y _ => x == a && y == b | _ => false
 
 /-- Write `%% @route a b style`, replacing the one for `a b`; `elbow`
     for one pair removes its line (elbow is what a link without one gets
@@ -441,6 +463,52 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     for i in idxs do
       let some e := g.edges[i]? | throw s!"no edge {i}"
       d := setRouteLine d e.src e.dst st
+    return (d.render, none)
+  | .setVia i pts =>
+    let some e := g.edges[i]? | throw s!"no edge {i}"
+    let k := if pts.isEmpty then none else some (LineKind.via e.src e.dst pts)
+    return ((setMeta d (isVia e.src e.dst) k).render, none)
+  | .setPorts i o inn =>
+    let some e := g.edges[i]? | throw s!"no edge {i}"
+    unless sides.contains o && sides.contains inn do throw s!"a side is one of {sides}"
+    let k := if o == "auto" && inn == "auto" then none else some (LineKind.port e.src e.dst o inn)
+    return ((setMeta d (isPort e.src e.dst) k).render, none)
+  | .reconnect i a b =>
+    let some e := g.edges[i]? | throw s!"no edge {i}"
+    unless known g a do throw s!"no node {a}"
+    unless known g b do throw s!"no node {b}"
+    if a == e.src && b == e.dst then return (src, none)
+    let s := e.site
+    let some l := d.lines[s.line]? | throw "edge line"
+    let .stmts ss := l.kind | throw "edge line"
+    let .chain c := ss[s.stmt]! | throw "edge statement"
+    let one := c.groups.size == 2 && (c.groups.getD 0 #[]).size == 1 && (c.groups.getD 1 #[]).size == 1
+    let link := c.links[s.link]!
+    let d ←
+      if one then
+        /- `A --> B` alone: change the ids, keep the text each side had
+           (a node whose text was given only here gets it back on its own line). -/
+        let ra := (c.groups.getD 0 #[])[0]!
+        let rb := (c.groups.getD 1 #[])[0]!
+        let na : NodeRef := if a == ra.id then ra else { id := a }
+        let nb : NodeRef := if b == rb.id then rb else { id := b }
+        let keepA := if a != ra.id && ra.shape.isSome then #[Stmt.chain { groups := #[#[ra]], links := #[] }] else #[]
+        let keepB := if b != rb.id && rb.shape.isSome then #[Stmt.chain { groups := #[#[rb]], links := #[] }] else #[]
+        let ss := (ss.set! s.stmt (.chain { groups := #[#[na], #[nb]], links := #[link] }))
+        pure (setStmts d s.line (keepA ++ keepB ++ ss))
+      else
+        let d := rewriteAll d (fun _ => false)
+          (fun li si => if li == s.line && si == s.stmt then #[(s.link, s.a, s.b)] else #[])
+        let st := Stmt.chain { groups := #[#[{ id := a }], #[{ id := b }]], links := #[link] }
+        pure (insertLines d (topEnd d) #[stmtLine (topIndent d) st])
+    /- The link's drawing goes with it. -/
+    let move (same : String → String → LineKind → Bool) (mk : LineKind → Option LineKind) (d : Doc) : Doc :=
+      match d.lines.find? (same e.src e.dst ·.kind) with
+      | some l => setMeta (setMeta d (same e.src e.dst) none) (same a b) (mk l.kind)
+      | none => d
+    let d := move isRoute (fun k => match k with | .route _ _ st => some (.route a b st) | _ => none) d
+    let d := move isPort (fun k => match k with | .port _ _ o i => some (.port a b o i) | _ => none) d
+    let d := setMeta d (isVia e.src e.dst) none
     return (d.render, none)
   | .moveToGroup ids target =>
     for id in ids do unless known g id do throw s!"no node {id}"

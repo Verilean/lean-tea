@@ -34,6 +34,9 @@ private def editHelp : String :=
   "connect {src, dst, kind? (\"-->\", \"---\", \"-.->\", \"-.-\", \"==>\", \"===\", \"--o\", \"--x\", \"<-->\"), label?}; " ++
   "label {id, label} (a box's text or a group's title); shape {id, shape}; " ++
   "edge {index, kind, label?}; route {edges?:[index], style: elbow|straight|curved}; " ++
+  "via {index, points:[{x,y}]} (bends a link passes through; [] removes them); " ++
+  "ports {index, out?, in?} (sides T|R|B|L|auto a link leaves and enters by); " ++
+  "reconnect {index, src, dst}; " ++
   "delete {ids?:[...], edges?:[index]}; group {ids, title} (answers the new group id); " ++
   "ungroup {id}; moveTo {ids, group?} (no group: out of every group). " ++
   "Shapes: " ++ ", ".intercalate (Shape.all.map Shape.name) ++ ". " ++
