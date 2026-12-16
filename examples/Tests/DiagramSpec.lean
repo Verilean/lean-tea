@@ -259,9 +259,12 @@ def arch : String :=
   "    service gw(internet)[Gateway]\n" ++
   "    db:L -- R:server\n" ++
   "    server:T --> B:j\n" ++
-  "    gw:R --> L:api{group}\n"
+  "    gw:R --> L:db{group}\n"
 
 def archOk (op : Op) : String := ok (applyAny arch op)
+
+def lastEdge (src : String) : Option (String × String) :=
+  (graphOf? src).bind fun gg => gg.edges.back?.map fun e => (e.src, e.dst)
 
 def architecture : LSpec :=
   let ag := (graphOf? arch).getD default
@@ -277,7 +280,7 @@ def architecture : LSpec :=
     it "move writes a place comment" (archOk (.move #[("db", 40, 60)]) == arch ++ "%% @pos db 40 60\n"),
     it "add a service with an icon, in a group"
       (archOk (.addAttrs #[("icon", "infra:queue"), ("label", "Jobs")] 0 0 (some "api")) ==
-        (arch.replace "    gw:R --> L:api{group}\n" "    gw:R --> L:api{group}\n    service s1(infra:queue)[Jobs] in api\n") ++ "%% @pos s1 0 0\n"),
+        (arch.replace "    gw:R --> L:db{group}\n" "    gw:R --> L:db{group}\n    service s1(infra:queue)[Jobs] in api\n") ++ "%% @pos s1 0 0\n"),
     it "connect writes sides and arrows"
       (archOk (.connect "gw" "db" "<-->" none) == arch ++ "    gw:R <--> L:db\n"),
     it "rename and change the icon (the built-in ones by Mermaid's name)"
@@ -290,11 +293,29 @@ def architecture : LSpec :=
        ((graphOf? t).bind (·.node? "db")).bind (·.parent) == some "g1"),
     it "ungroup: members go to the group's parent, links to the group go"
       (let t := archOk (.ungroup "api")
-       !((t.splitOn "group api").length > 1) && !((t.splitOn "api{group}").length > 1) &&
+       !((t.splitOn "group api").length > 1) && !((t.splitOn "{group}").length > 1) &&
        ((graphOf? t).bind (·.node? "db")).bind (·.parent) == none),
     it "delete a service: its links and places go"
       (archOk (.delete #["server"] #[]) ==
-        "architecture-beta\n    group api(cloud)[API]\n    service db(database)[Database] in api\n    junction j in api\n    service gw(internet)[Gateway]\n    gw:R --> L:api{group}\n"),
+        "architecture-beta\n    group api(cloud)[API]\n    service db(database)[Database] in api\n    junction j in api\n    service gw(internet)[Gateway]\n    gw:R --> L:db{group}\n"),
+    it "a link to a group is written on a service in it, and read as the group's"
+      (archOk (.connect "gw" "api" "<--" none) == arch ++ "    gw:R <-- L:db{group}\n" &&
+       lastEdge (arch ++ "    gw:R <-- L:db{group}\n") == some ("gw", "api")),
+    it "a link from a group written the old way, on the group's own id, is still the group's"
+      (lastEdge (arch ++ "    api{group}:B --> T:gw\n") == some ("api", "gw")),
+    it "a group with no service in it cannot be linked"
+      ((ok (applyAny "architecture-beta\n    group e(cloud)[Empty]\n    service s(server)[S]\n" (.connect "s" "e" "-->" none))).startsWith "ERROR"),
+    it "the service a group link is written on goes: the link is written on another one"
+      (let t := archOk (.delete #["db"] #[])
+       ((t.splitOn "gw:R --> L:server{group}").length > 1) &&
+         lastEdge t == some ("gw", "api")),
+    it "the service a group link is written on leaves the group: the link stays the group's"
+      (let t := archOk (.moveToGroup #["db"] none)
+       ((t.splitOn "gw:R --> L:server{group}").length > 1)),
+    it "titles with brackets are refused, the diagram is kept"
+      ((archOk (.setLabel "db" "API [primary]")).startsWith "ERROR" &&
+       (archOk (.addNode "a]b" .rect 0 0 none)).startsWith "ERROR" &&
+       (archOk (.group #["gw"] "[x]")).startsWith "ERROR"),
     it "styles and flowchart shapes are refused"
       ((archOk (.setStyle #["db"] #[] #[("fill", "red")])).startsWith "ERROR" &&
        (archOk (.setShapeName "db" "doc")).startsWith "ERROR"),

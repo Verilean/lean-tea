@@ -128,6 +128,14 @@ def waitCode (part : String) : StepM Unit := do
 
 def contains (s part : String) : Bool := (s.splitOn part).length > 1
 
+/-- Go to diagram `n` and wait until its text (holding `part`) is shown. -/
+def openAt (n part : String) : StepM Unit := do
+  discard <| js ("(() => { location.hash = '" ++ n ++ "'; return 'ok' })()")
+  let ok ← js ("(async () => { for (let i = 0; i < 100; i++) { if (window.diagramState().name === '" ++ n ++ "'" ++
+    " && document.getElementById('code').value.includes(" ++ jsLit part ++ ")) return 'yes';" ++
+    " await new Promise(r => setTimeout(r, 50)); } return 'no'; })()")
+  unless ok == "yes" do throw s!"{n} did not open: {← code}"
+
 def spec : Spec := group "Diagram editor in a browser" [
   it "the page loads with an empty flowchart" do
     navigate "/#spec"
@@ -502,6 +510,57 @@ def spec : Spec := group "Diagram editor in a browser" [
       let got ← js ("fetch('/api/get?name=" ++ n ++ "').then(r => r.json()).then(j => j.source)")
       expectEq s!"{n} unchanged" got text
     expectEq "the page shows it unchanged" (← code) text
+  ,
+  it "a revision on its way back is not restored onto a diagram opened meanwhile" do
+    settled
+    let save (n src : String) (base : String) : StepM String :=
+      js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+        " body: JSON.stringify({ name: '" ++ n ++ "', source: " ++ jsLit src ++ ", baseRev: " ++ base ++ " }) })" ++
+        ".then(r => r.json()).then(j => String(j.rev))")
+    let r1 ← save "histold" "flowchart LR\n  A[Earlier]\n" "0"
+    discard <| save "histold" "flowchart LR\n  A[Newer]\n" r1
+    let other := "flowchart LR\n  B[Different diagram]\n"
+    discard <| save "histnew" other "0"
+    openAt "histold" "Newer"
+    discard <| evaluate "document.getElementById('history').click()"
+    waitFor ".history-row:nth-child(2) button:not([disabled])"
+    discard <| js ("(async () => { const f = window.__fetch = window.fetch;" ++
+      " window.fetch = (u, o) => String(u).includes('&rev=')" ++
+      " ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o);" ++
+      " document.querySelector('.history-row:nth-child(2) button').click();" ++
+      " await new Promise(r => setTimeout(r, 150)); location.hash = 'histnew'; return 'ok' })()")
+    pause 1500
+    discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
+    settled
+    expectEq "the page shows the other diagram" (← code) other
+    let got ← js "fetch('/api/get?name=histnew').then(r => r.json()).then(j => j.source)"
+    expectEq "the other diagram is unchanged" got other
+  ,
+  it "copying a box with an icon keeps the icon" do
+    settled
+    discard <| js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'outsel', source: " ++
+      jsLit "flowchart LR\n  A@{ icon: \"infra:server\", form: square, label: \"API\" }\n  subgraph g [G]\n    C --> D\n  end\n" ++
+      ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "outsel" "infra:server"
+    let pr ← js "(async () => { try { S.sel = new Set(['A']); S.selEdges.clear(); copySel(); await paste(); return 'ok ' + JSON.stringify(S.clip) } catch (e) { return 'err ' + e } })()"
+    expect "pasted" (pr.startsWith "ok") pr
+    try waitCode "n1@{"
+    catch e => throw s!"{e}; {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let t ← code
+    expect "the copy has the icon and its form" ((t.splitOn "icon: \"infra:server\"").length == 3 && (t.splitOn "form: square").length == 3) t
+  ,
+  it "exporting a selected group takes what it holds; a selection exports as PNG too" do
+    let svg ← js "(() => { S.sel = new Set(['g']); return window.__exportSvg(true) })()"
+    expect "the group's boxes and link" (contains svg "data-id=\"C\"" && contains svg "data-id=\"D\"" &&
+      contains svg "class=\"edge" && !contains svg "data-id=\"A\"") (svg.take 300).toString
+    let one ← js "(async () => { S.sel = new Set(['A']); return await window.__exportPngSize(true) })()"
+    let all ← js "(async () => await window.__exportPngSize(false))()"
+    let size (x : String) : Nat × Nat := match x.splitOn "x" with
+      | [w, h] => (w.toNat?.getD 0, h.toNat?.getD 0) | _ => (0, 0)
+    expect "the selection's PNG is smaller than the whole" ((size one).1 > 0 && (size one).1 < (size all).1) s!"{one} / {all}"
+    discard <| js "(() => { S.sel.clear(); return 'ok' })()"
   ,
   it "taking a remove made elsewhere drops the text here, and it is not saved again" do
     settled

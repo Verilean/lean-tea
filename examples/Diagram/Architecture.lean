@@ -11,11 +11,13 @@ Mermaid's diagram for cloud and network architecture:
         junction j in api
         db:L -- R:server
         server:T --> B:j
-        gw{group}:B --> T:server
+        gw:R --> L:db{group}
 
 Groups, services (an icon and a title) and junctions, each optionally
 `in` a group; links between sides (`L`, `R`, `T`, `B`) with an arrow at
-either end (`<`, `>`). An icon is one of Mermaid's (`cloud`, `database`,
+either end (`<`, `>`). A link to or from a group is written on a
+service in it, `db{group}` (Mermaid does not take a group's own id
+there); it is read, and drawn, as the group's. An icon is one of Mermaid's (`cloud`, `database`,
 `disk`, `internet`, `server`) or `pack:name` from a registered pack.
 
 The diagram is read into the same `Graph` a flowchart gives (services
@@ -186,6 +188,7 @@ def graph (ls : Array Line) : Graph := Id.run do
   let mut routes : Std.HashMap (String × String) String := {}
   let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
   let mut folds : Std.HashSet String := {}
+  let mut links : Array (Nat × Link) := #[]
   for i in [0:ls.size] do
     match ls[i]!.kind with
     | .pos id x y sz => pos := pos.insert id ((x, y), sz)
@@ -202,13 +205,20 @@ def graph (ls : Array Line) : Graph := Id.run do
       else
         let n : Node := { id := it.id, label := it.title.getD it.id, icon := iconRef it.icon, parent := it.parent }
         nodes := nodes.push n
-    | some (.link l) =>
-      let kind := (if l.arrowA then "<" else "") ++ (if l.arrowB then "-->" else "---")
-      let kind := if kind == "<---" then "<--" else kind
-      let site : Site := { line := i, stmt := 0, link := 0, a := 0, b := 0 }
-      let e : Edge := { src := l.a, dst := l.b, kind, label := none, site, ports := (l.aSide, l.bSide) }
-      edges := edges.push e
+    | some (.link l) => links := links.push (i, l)
     | _ => pure ()
+  /- `x{group}` is the group x is in (or x itself, written the old way). -/
+  let parentOf (x : String) : Option String :=
+    ((nodes.find? (·.id == x)).bind (·.parent))
+  let isGroup (x : String) := groups.any (·.id == x)
+  let resolve (x : String) (grp : Bool) : String :=
+    if grp && !isGroup x then (parentOf x).getD x else x
+  for (i, l) in links do
+    let kind := (if l.arrowA then "<" else "") ++ (if l.arrowB then "-->" else "---")
+    let kind := if kind == "<---" then "<--" else kind
+    let site : Site := { line := i, stmt := 0, link := 0, a := 0, b := 0 }
+    edges := edges.push { src := resolve l.a l.aGroup, dst := resolve l.b l.bGroup, kind, label := none, site,
+                          ports := (l.aSide, l.bSide) }
   nodes := nodes.map fun n =>
     let p := pos.get? n.id
     let n := { n with pos := p.map (·.1), size := p.bind (·.2) }
@@ -289,8 +299,59 @@ private def sidesFor (g : Graph) (a b : String) : String × String :=
     else (if dy ≥ 0 then ("B", "T") else ("T", "B"))
   | _, _ => ("R", "L")
 
-/-- Make `op` in an architecture diagram. -/
-def apply (src : String) (op : Op) : Except String (String × Option String) := do
+private def items (ls : Array Line) : Array Item :=
+  ls.filterMap fun l => match l.stmt with | some (.item it) => some it | _ => none
+
+/-- How a link names the end `x` (a service, junction or group) in Mermaid:
+    a group through a service in it, `svc{group}`, keeping `w` (the
+    service written there now) when it still is in it. `none` when it
+    cannot be named: `x` is gone, or no service is in the group. -/
+private def nameEnd (its : Array Item) (x w : String) : Option (String × Bool) :=
+  match its.find? (·.id == x) with
+  | some it =>
+    if it.kind == "group" then
+      if its.any (fun s => s.id == w && s.kind == "service" && s.parent == some x) then some (w, true)
+      else match its.find? (fun s => s.kind == "service" && s.parent == some x) with
+        | some s => some (s.id, true)
+        | none => if w == x then some (x, true) else none
+    else some (x, false)
+  | none => none
+
+private def noEnd (x : String) : String :=
+  s!"a link to the group {x} is written on a service in it; put one in it first"
+
+/-- A title goes in `[…]` and cannot hold a bracket. -/
+private def checkTitle (t : String) : Except String Unit := do
+  if t.any (fun c => c == '[' || c == ']' || c == '\n') then
+    throw "a title in an architecture diagram cannot hold [ or ] or a line break"
+
+/-- After the groups changed: every link names its ends as it did before
+    (`old`, read as `og`), through a service still in each group; a link
+    whose end has gone, or whose group holds no service now, goes. -/
+private def keepEnds (old : Array Line) (og : Graph) (out : Array Line) : Array Line := Id.run do
+  let mut was : Std.HashMap String (Array (String × String)) := {}
+  for e in og.edges do
+    let t := old[e.site.line]!.raw.trimAscii.toString
+    was := was.insert t ((was.getD t #[]).push (e.src, e.dst))
+  let its := items out
+  let mut res : Array Line := #[]
+  for l in out do
+    match l.stmt with
+    | some (.link lk) =>
+      let t := l.raw.trimAscii.toString
+      match (was.getD t #[])[0]? with
+      | some (x, y) =>
+        was := was.insert t ((was.getD t #[]).extract 1 (was.getD t #[]).size)
+        match nameEnd its x lk.a, nameEnd its y lk.b with
+        | some (a, ag), some (b, bg) =>
+          let lk' := { lk with a, aGroup := ag, b, bGroup := bg }
+          res := res.push (if lk' == lk then l else mk l.indent (.link lk'))
+        | _, _ => pure ()
+      | none => res := res.push l
+    | _ => res := res.push l
+  return res
+
+private def applyCore (src : String) (op : Op) : Except String (String × Option String) := do
   let ls := parse src
   let g := graph ls
   let known (id : String) := (g.node? id).isSome || (g.group? id).isSome
@@ -308,6 +369,7 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     return (render (setMetaLine ls (fun k => match k with | .pos i _ _ _ => i == id | _ => false)
       (some (.pos id x y (some (max w 20, max h 20))))), none)
   | .addNode label _ x y grp | .addAttrs #[("label", label)] x y grp =>
+    checkTitle label
     let id := freshId g "s"
     if let some gid := grp then unless (g.group? gid).isSome do throw s!"no group {gid}"
     let st := Stmt.item { kind := "service", id, icon := some "server", title := some label, parent := grp }
@@ -316,6 +378,7 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
   | .addAttrs attrs x y grp =>
     let at_ (k : String) := (attrs.find? (·.1 == k)).map (·.2)
     let junction := at_ "shape" == some "f-circ" || at_ "shape" == some "junction"
+    if let some t := at_ "label" then checkTitle t
     let id := freshId g (if junction then "j" else "s")
     if let some gid := grp then unless (g.group? gid).isSome do throw s!"no group {gid}"
     let it : Item := if junction then { kind := "junction", id, parent := grp }
@@ -327,12 +390,16 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     unless known a do throw s!"no node {a}"
     unless known b do throw s!"no node {b}"
     let (sa, sb) := sidesFor g a b
-    let l : Link := { a, aSide := sa, aGroup := (g.group? a).isSome, b, bSide := sb, bGroup := (g.group? b).isSome,
+    let its := items ls
+    let some (a', ag) := nameEnd its a "" | throw (noEnd a)
+    let some (b', bg) := nameEnd its b "" | throw (noEnd b)
+    let l : Link := { a := a', aSide := sa, aGroup := ag, b := b', bSide := sb, bGroup := bg,
                       arrowA := kind.startsWith "<", arrowB := kind.endsWith ">" }
     return (render (insertAt ls (stmtEnd ls) #[mk u (.link l)]), none)
   | .setLabel id label =>
     unless known id do throw s!"no node {id}"
     if (g.node? id).any (·.shapeName == some "f-circ") then throw "a junction has no title"
+    checkTitle label
     return (render (mapItems ls fun it => if it.id == id then { it with title := some label } else it), none)
   | .setIcon id icon _ =>
     unless (g.node? id).isSome do throw s!"no service {id}"
@@ -355,8 +422,11 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     let some e := g.edges[i]? | throw s!"no edge {i}"
     unless known a do throw s!"no node {a}"
     unless known b do throw s!"no node {b}"
+    let its := items ls
+    let some (a', ag) := nameEnd its a "" | throw (noEnd a)
+    let some (b', bg) := nameEnd its b "" | throw (noEnd b)
     let ls := ls.set! e.site.line (match ls[e.site.line]!.stmt with
-      | some (.link l) => mk ls[e.site.line]!.indent (.link { l with a, b, aGroup := (g.group? a).isSome, bGroup := (g.group? b).isSome })
+      | some (.link l) => mk ls[e.site.line]!.indent (.link { l with a := a', b := b', aGroup := ag, bGroup := bg })
       | _ => ls[e.site.line]!)
     return (render ls, none)
   | .setRoute idxs st =>
@@ -383,13 +453,17 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       let l := ls[i]!
       match l.stmt, l.kind with
       | some (.item it), _ => if gone.contains it.id then none else some l
-      | some (.link lk), _ => if gone.contains lk.a || gone.contains lk.b || cut.contains i then none else some l
+      | some (.link _), _ =>
+        match g.edges.find? (·.site.line == i) with
+        | some e => if gone.contains e.src || gone.contains e.dst || cut.contains i then none else some l
+        | none => some l
       | _, .pos id _ _ _ => if gone.contains id then none else some l
       | _, .route a b _ | _, .via a b _ => if gone.contains a || gone.contains b then none else some l
       | _, _ => some l
     return (render ls, none)
   | .group ids title =>
     if ids.isEmpty then throw "nothing to group"
+    checkTitle title
     for id in ids do unless known id do throw s!"no node {id}"
     let gid := freshId g "g"
     let parentOf (id : String) := match g.node? id with
@@ -421,5 +495,14 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     return (render (setMetaLine ls (fun k => match k with | .fold x => x == gid | _ => false)
       (if folded then some (.fold gid) else none)), none)
   | .setStyle .. => throw "architecture diagrams have no styles"
+
+/-- Make `op` in an architecture diagram. -/
+def apply (src : String) (op : Op) : Except String (String × Option String) := do
+  let (out, id) ← applyCore src op
+  match op with
+  | .group .. | .ungroup .. | .moveToGroup .. | .delete .. =>
+    let old := parse src
+    return (render (keepEnds old (graph old) (parse out)), id)
+  | _ => return (out, id)
 
 end Diagram.Architecture
