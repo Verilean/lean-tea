@@ -277,7 +277,10 @@ partial def serveLoopConcurrent (server : Socket.Server) (handler : Handler)
     | none => IO.mkRef 0
   if let some client ← acceptOrWait server then
     let conn ← Transport.ofTcp client
-    admit active limits conn (fun t => discard (IO.asTask t))
+    /- A thread of its own: a connection waits for its next request, and a
+       handler may wait for a change (a long poll), so on the shared pool
+       (a thread per core) a few of them would stall every other one. -/
+    admit active limits conn (fun t => discard (IO.asTask t (prio := .dedicated)))
       (handleConn handler ws takeover conn requestTimeoutMs limits)
   serveLoopConcurrent server handler ws requestTimeoutMs takeover limits (some active)
 

@@ -777,12 +777,13 @@ private def setStyles (d : Doc) (g : Graph) (ids : Array String) (edges : Array 
   return d
 
 /-- After an edit, `linkStyle` numbers follow their links: each link of
-    `old` is found again in `new` (same ends and kind, in order;
-    `changed` names a link the edit itself changed: where a reconnected
-    link went, or that its kind is now the one at the same number), and a
-    style whose link is gone goes with it. -/
+    `old` is found again in `new` (same ends and kind, in order), and a
+    style whose link is gone goes with it. `changed` names a link the
+    edit itself changed, with its ends and kind now: it stays at its
+    number when it is there, else it is the last such link (a link cut
+    out of `A & B --> C` is written at the end). -/
 private def renumberLinkStyles (old : Graph) (src : String)
-    (changed : Option (Nat × Option (String × String) × Bool)) : String := Id.run do
+    (changed : Option (Nat × String × String × String)) : String := Id.run do
   let d := parse src
   let neu := d.graph
   if old.edges.size == 0 then return src
@@ -792,17 +793,17 @@ private def renumberLinkStyles (old : Graph) (src : String)
   let key (e : Edge) := (e.src, e.dst, e.kind)
   let mut used : Std.HashSet Nat := {}
   let mut map : Std.HashMap Nat Nat := {}
+  if let some (j, a, b, k) := changed then
+    let want := (a, b, k)
+    let at? := if (neu.edges[j]?.map key) == some want then some j
+      else (List.range neu.edges.size).reverse.find? fun n => key neu.edges[n]! == want
+    if let some n := at? then
+      used := used.insert n
+      map := map.insert j n
   for i in [0:old.edges.size] do
+    if (changed.map (·.1)) == some i then continue
     let e := old.edges[i]!
-    let want := match changed with
-      | some (j, ends, newKind) =>
-        if j == i then
-          let (a, b) := ends.getD (e.src, e.dst)
-          let k := if newKind then (neu.edges[i]?.map (·.kind)).getD e.kind else e.kind
-          (a, b, k)
-        else key e
-      | none => key e
-    let found := (List.range neu.edges.size).find? fun k => !used.contains k && key neu.edges[k]! == want
+    let found := (List.range neu.edges.size).find? fun k => !used.contains k && key neu.edges[k]! == key e
     if let some k := found then
       used := used.insert k
       map := map.insert i k
@@ -831,9 +832,10 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
   | _ =>
     let old := (parse src).graph
     let (out, id) ← applyCore src op
+    let edgeOf (i : Nat) := old.edges[i]?
     let changed := match op with
-      | .reconnect i a b => some (i, some (a, b), false)
-      | .setEdge i _ _ => some (i, none, true)
+      | .reconnect i a b => (edgeOf i).map fun e => (i, a, b, e.kind)
+      | .setEdge i kind _ => (edgeOf i).map fun e => (i, e.src, e.dst, kind)
       | _ => none
     return (renumberLinkStyles old out changed, id)
 

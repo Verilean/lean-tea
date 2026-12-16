@@ -80,6 +80,8 @@ const S = {
   arrow: '-->', snap: true, zoom: 1,
   undo: [], redo: [],
   saving: null, saveTimer: 0, sceneTimer: 0, conflict: null, watching: 0,
+  // One more each time a diagram is opened, the same one again too.
+  opened: 0,
   drag: null, hover: null, editing: null
 }
 
@@ -92,10 +94,11 @@ const el = (tag, attrs, parent) => {
 }
 const snapV = v => S.snap ? Math.round(v / GRID) * GRID : Math.round(v)
 
-async function api (path, body) {
+async function api (path, body, signal) {
   const opts = body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   }
+  if (signal) opts.signal = signal
   const r = await fetch(path, opts)
   let j = null
   try { j = await r.json() } catch (_) {}
@@ -137,7 +140,7 @@ function build () {
     '<button id="zoom100" title="Actual size">100%</button><button id="fit" title="Zoom to fit (selection, or everything)">Fit</button>' +
     '<select id="output" title="Export, copy, print"><option value="">Output…</option>' +
     '<option value="svg">Export SVG</option><option value="png">Export PNG</option>' +
-    '<option value="svg-sel">Export selection as SVG</option><option value="copy">Copy Mermaid text</option>' +
+    '<option value="svg-sel">Export selection as SVG</option><option value="png-sel">Export selection as PNG</option><option value="copy">Copy Mermaid text</option>' +
     '<option value="print">Print</option></select>' +
     '<button id="theme" title="Light or dark">◐</button>' +
     '<button id="history" title="Earlier revisions">History</button>' +
@@ -329,10 +332,11 @@ async function open (name) {
     return
   }
   S.name = name
+  const me = ++S.opened
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('/api/get?name=' + encodeURIComponent(name))
   // Another diagram was opened while this one was on its way.
-  if (S.name !== name) return
+  if (S.opened !== me) return
   S.rev = r.json.rev || 0
   S.by = r.json.by
   S.source = S.saved = r.json.source || ''
@@ -343,6 +347,7 @@ async function open (name) {
   S.undo = []; S.redo = []
   S.sel.clear(); S.selEdges.clear()
   hideConflict()
+  $('history-panel').hidden = true
   $('code').value = S.source
   S.scene = r.json.scene || null
   if (!S.scene) await redrawFromText()
@@ -436,13 +441,19 @@ async function takeTheirs () {
 }
 
 // Changes made elsewhere (another page, an AI over MCP) come in here.
+// One wait at a time: the one for the diagram open before is called off,
+// so waits left behind never take the connections the page has to the
+// server (a browser opens only a few to one server).
 async function watch () {
   const me = ++S.watching
+  if (S.waitAbort) S.waitAbort.abort()
+  const stop = S.waitAbort = new AbortController()
   while (me === S.watching) {
     let r
     try {
-      r = await api('/api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev)
+      r = await api('/api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev, undefined, stop.signal)
     } catch (_) {
+      if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
       continue
     }
@@ -493,13 +504,15 @@ function setSource (text, scene, opts) {
 // A request made on the text, answered for the text it was sent with.
 // When the text changes on the way (typing, undo, a change from
 // elsewhere) the answer is not taken: the request is made again on the
-// text there now, so nothing written meanwhile is lost. Null when the
-// page went to another diagram.
-async function onText (path, body) {
+// text there now, so nothing written meanwhile is lost. Null when a
+// diagram was opened since the request was asked for (`opened`), even
+// the same one again: it is not made on that one.
+async function onText (path, body, opened) {
   for (let i = 0; i < 3; i++) {
-    const name = S.name, sent = S.source
+    if (S.opened !== opened) return null
+    const sent = S.source
     const r = await api(path, body(sent))
-    if (S.name !== name) return null
+    if (S.opened !== opened) return null
     if (S.source === sent || r.status !== 200) return r
   }
   return { status: 409, json: { error: 'Not made: the text kept changing; try again' } }
@@ -510,8 +523,9 @@ async function onText (path, body) {
 // what an earlier one made as "$k".
 let queue = Promise.resolve()
 function op (o) {
+  const opened = S.opened
   const p = queue.then(async () => {
-    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o })
+    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o }, opened)
     if (!r) return null
     if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); render(); return null }
     setSource(r.json.source, r.json.scene)
@@ -523,7 +537,7 @@ function op (o) {
 
 async function tidy () {
   const ids = selNodes()
-  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true })
+  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true }, S.opened)
   if (!r) return
   if (r.status === 200) setSource(r.json.source, r.json.scene)
   else setStatus(r.json.error || 'Cannot lay out this diagram')
@@ -1259,12 +1273,20 @@ function render () {
 
 // ── View: fit, rulers, mini-map ──
 
+// The selection with everything the selected groups hold.
+function selWithInside () {
+  const all = new Set(S.sel)
+  for (const id of S.sel) if (S.scene.groups.some(g => g.id === id)) for (const x of inside(id)) all.add(x)
+  return all
+}
+
 function contentBox (onlySel) {
   const sc = S.scene
   if (!sc || !sc.flowchart) return null
-  let bs = sc.nodes.filter(n => !onlySel || S.sel.has(n.id))
+  const sel = onlySel ? selWithInside() : null
+  let bs = sc.nodes.filter(n => !onlySel || sel.has(n.id))
   const gb = groupBoxes(new Set())
-  const gs = sc.groups.filter(g => !onlySel || S.sel.has(g.id)).map(g => gb.get(g.id))
+  const gs = sc.groups.filter(g => !onlySel || sel.has(g.id)).map(g => gb.get(g.id))
   bs = bs.concat(gs)
   if (!bs.length) return null
   const x0 = Math.min(...bs.map(b => b.x)); const y0 = Math.min(...bs.map(b => b.y))
@@ -1372,11 +1394,12 @@ function standaloneSvg (onlySel) {
     if (m.getAttribute('stroke') === 'context-stroke') m.setAttribute('stroke', '#3c4043')
   })
   if (onlySel) {
-    copy.querySelectorAll('.node').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
-    copy.querySelectorAll('.group').forEach(n => { if (!S.sel.has(n.dataset.id)) n.remove() })
+    const sel = selWithInside()
+    copy.querySelectorAll('.node').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
+    copy.querySelectorAll('.group').forEach(n => { if (!sel.has(n.dataset.id)) n.remove() })
     copy.querySelectorAll('.edge').forEach(n => {
       const ed = S.scene.edges[+n.dataset.edge]
-      if (!ed || !S.sel.has(ed.src) || !S.sel.has(ed.dst)) n.remove()
+      if (!ed || !sel.has(ed.src) || !sel.has(ed.dst)) n.remove()
     })
   }
   copy.querySelectorAll('.sel').forEach(n => n.classList.remove('sel'))
@@ -1399,20 +1422,31 @@ async function output (how) {
     return
   }
   if (how === 'print') { window.print(); return }
-  const out = standaloneSvg(how === 'svg-sel')
+  const onlySel = how.endsWith('-sel')
+  if (onlySel && !S.sel.size) { setStatus('Select what to export first'); return }
+  const out = standaloneSvg(onlySel)
   if (!out) { setStatus('Nothing to export'); return }
-  if (how === 'svg' || how === 'svg-sel') {
+  if (how.startsWith('svg')) {
     download(S.name + '.svg', new Blob([out.text], { type: 'image/svg+xml' }))
     return
   }
-  const img = new Image()
-  img.onload = () => {
-    const c = document.createElement('canvas'); const k = 2
-    c.width = out.w * k; c.height = out.h * k
-    const g = c.getContext('2d'); g.scale(k, k); g.drawImage(img, 0, 0)
-    c.toBlob(b => download(S.name + '.png', b), 'image/png')
-  }
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.text)
+  const png = await pngOf(out)
+  download(S.name + '.png', png.blob)
+}
+
+// A standalone SVG drawn at twice its size.
+function pngOf (out) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas'); const k = 2
+      c.width = out.w * k; c.height = out.h * k
+      const g = c.getContext('2d'); g.scale(k, k); g.drawImage(img, 0, 0)
+      c.toBlob(blob => resolve({ blob, w: c.width, h: c.height }), 'image/png')
+    }
+    img.onerror = reject
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.text)
+  })
 }
 
 // ── History ──
@@ -1422,7 +1456,9 @@ async function toggleHistory () {
   p.hidden = !p.hidden
   if (p.hidden) return
   $('history-close').onclick = () => { p.hidden = true }
-  const r = await api('/api/history?name=' + encodeURIComponent(S.name))
+  const name = S.name; const opened = S.opened
+  const r = await api('/api/history?name=' + encodeURIComponent(name))
+  if (S.opened !== opened) return
   const list = $('history-list')
   list.innerHTML = ''
   for (const h of (r.json.revisions || []).slice().reverse()) {
@@ -1431,7 +1467,11 @@ async function toggleHistory () {
     t.textContent = new Date(h.at).toLocaleString() + ' · ' + (h.by || '') + (h.rev === S.rev ? ' (now)' : '')
     const b = document.createElement('button'); b.textContent = 'Restore'; b.disabled = h.rev === S.rev
     b.onclick = async () => {
-      const g = await api('/api/history?name=' + encodeURIComponent(S.name) + '&rev=' + h.rev)
+      // A revision of the diagram the list was made for, restored only
+      // while that diagram is still the one open.
+      if (S.opened !== opened) return
+      const g = await api('/api/history?name=' + encodeURIComponent(name) + '&rev=' + h.rev)
+      if (S.opened !== opened) { setStatus('Not restored: another diagram was opened'); return }
       if (typeof g.json.source === 'string') { setSource(g.json.source, null); setStatus('Restored; saving as a new revision') }
     }
     row.appendChild(t); row.appendChild(b); list.appendChild(row)
@@ -1983,7 +2023,7 @@ function copySel () {
   if (!ids.size) return
   const nodes = S.scene.nodes.filter(n => ids.has(n.id))
   const edges = S.scene.edges.filter(e => ids.has(e.src) && ids.has(e.dst))
-  S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, x: n.x, y: n.y, w: n.w, h: n.h })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
+  S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, icon: n.icon, form: n.form, img: n.img, x: n.x, y: n.y, w: n.w, h: n.h })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
   try { localStorage.setItem('diagram-clip', JSON.stringify(S.clip)) } catch (_) {}
   const text = 'flowchart ' + (S.scene.dir || 'TB') + '\n' +
     nodes.map(n => '  ' + n.id + '["' + n.label.replace(/"/g, '#quot;') + '"]').join('\n') + '\n' +
@@ -2001,7 +2041,10 @@ async function paste () {
   const ops = []; const index = new Map()
   for (const n of clip.nodes) {
     index.set(n.id, ops.length)
-    ops.push({ type: 'add', label: n.label, shape: n.shape, x: n.x + shift, y: n.y + shift })
+    const a = { type: 'add', label: n.label, x: n.x + shift, y: n.y + shift }
+    if (n.icon) { a.icon = n.icon; if (n.form) a.form = n.form } else a.shape = n.shape
+    if (n.img) a.img = n.img
+    ops.push(a)
   }
   for (const n of clip.nodes) {
     ops.push({ type: 'resize', id: '$' + index.get(n.id), x: n.x + shift, y: n.y + shift, w: n.w, h: n.h })
@@ -2020,6 +2063,7 @@ async function paste () {
 // For tests and for a page that hosts the editor: nothing is on its way.
 // For tests: add a pack, draw an icon.
 window.__exportSvg = onlySel => (standaloneSvg(onlySel) || {}).text || ''
+window.__exportPngSize = async onlySel => { const o = standaloneSvg(onlySel); if (!o) return ''; const p = await pngOf(o); return p.w + 'x' + p.h }
 window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
 window.__drawIcon = (g, ref) => iconInto(g, ref, 0, 0, 24)
 

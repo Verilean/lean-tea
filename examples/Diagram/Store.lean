@@ -77,7 +77,7 @@ def styleKeys : List String :=
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
     `{"type": "resize", "id", "x", "y", "w", "h"}`,
-    `{"type": "add", "label", "shape"? | "icon"? "form"?, "x", "y", "group"?}`,
+    `{"type": "add", "label", "shape"? | "icon"? "form"? | "img"?, "x", "y", "group"?}`,
     `{"type": "connect", "src", "dst", "kind"?, "label"?}`,
     `{"type": "label", "id", "label"}`, `{"type": "shape", "id", "shape"}`
     (any Mermaid 11 shape name), `{"type": "icon", "id", "icon", "form"?}`,
@@ -98,11 +98,12 @@ def opOfJson (j : Json) : Except String Op := do
   | "add" =>
     /- An icon, or a Mermaid 11 shape with no bracket form: `id@{ … }`. -/
     let named := strOpt j "shape"
-    if (strOpt j "icon").isSome || (named.isSome && (named.bind Shape.ofName?).isNone) then
+    if (strOpt j "icon").isSome || (strOpt j "img").isSome || (named.isSome && (named.bind Shape.ofName?).isNone) then
       let mut attrs : Array (String × String) := #[]
       if let some i := strOpt j "icon" then
         attrs := attrs.push ("icon", i)
         if let some f := strOpt j "form" then attrs := attrs.push ("form", f)
+      else if let some im := strOpt j "img" then attrs := attrs.push ("img", im)
       else if let some sh := named then attrs := attrs.push ("shape", sh)
       attrs := attrs.push ("label", (strOpt j "label").getD "")
       return .addAttrs attrs ((int? j "x").toOption.getD 40) ((int? j "y").toOption.getD 40) (strOpt j "group")
