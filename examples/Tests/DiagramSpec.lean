@@ -1,5 +1,6 @@
 import LeanTea
 import LeanTea.Diagram.Layout
+import LeanTea.Diagram.Mcp
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -186,8 +187,46 @@ def layout : LSpec :=
        ((scene sample).getObjValD "edges").getArr?.toOption.map (·.size) == some 6)
   ]
 
+/-- The text of an MCP answer, and whether it is an error. -/
+def mcpText (j : Lean.Json) : String × Bool :=
+  let t := match (j.getObjValD "content").getArrVal? 0 with
+    | .ok c => match c.getObjVal? "text" with | .ok (.str s) => s | _ => ""
+    | .error _ => ""
+  (t, match j.getObjVal? "isError" with | .ok (.bool b) => b | _ => false)
+
+def mcp : IO LSpec := do
+  let st ← Store.open none
+  let call (tool : String) (args : List (String × Lean.Json)) :=
+    McpTools.callTool st tool (Lean.Json.mkObj args)
+  let (_, e0) := mcpText (← call "diagram_set" [("name", "m"), ("source", "flowchart TB\n  A --> B\n"), ("baseRev", 0)])
+  let rev : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  let ops := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "C"), ("x", 200), ("y", 40)],
+    Lean.Json.mkObj [("type", "connect"), ("src", "B"), ("dst", "n1")]]
+  let (t1, e1) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev : Lean.Json)), ("ops", ops)])
+  let after := ((← st.get? "m").map (·.source)).getD ""
+  let (t2, e2) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev : Lean.Json)), ("ops", ops)])
+  let rev2 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  let bad := Lean.Json.arr #[Lean.Json.mkObj [("type", "add"), ("label", "D")],
+    Lean.Json.mkObj [("type", "connect"), ("src", "A"), ("dst", "nope")]]
+  let (t3, e3) := mcpText (← call "diagram_edit" [("name", "m"), ("baseRev", (rev2 : Lean.Json)), ("ops", bad)])
+  let (t4, _) := mcpText (← call "diagram_get" [("name", "m")])
+  let by_ := ((← st.get? "m").map (·.by_)).getD ""
+  let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
+  return group "MCP" [
+    it "diagram_set makes a diagram from revision 0" (!e0),
+    it "diagram_edit makes the ops in order and names what it made"
+      (!e1 && contains' t1 "\"id\": \"n1\"" && contains' after "  B --> n1\n" && contains' after "n1[C]") t1,
+    it "an edit from an old revision is refused" (e2 && contains' t2 "not") t2,
+    it "an op that fails saves nothing" (e3 && contains' t3 "op 1" && rev3 == rev2) t3,
+    it "diagram_get gives the text and the picture" (contains' t4 "\"picture\"" && contains' t4 "\"rev\""),
+    it "changes are recorded as made by mcp" (by_ == "mcp")
+  ]
+where
+  contains' (s part : String) : Bool := (s.splitOn part).length > 1
+
 end DiagramSpec
 
 def main : IO Unit := do
-  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout])
+  let m ← DiagramSpec.mcp
+  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout, m])
   if code != 0 then IO.Process.exit code.toUInt8

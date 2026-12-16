@@ -88,7 +88,7 @@ built), **planned**.
 |---|---|---|
 | 7.1 | Named diagrams with revisions; a change is made from the revision its author read and is never written over another change. | done |
 | 7.2 | Changes made elsewhere (another page, the AI) show at once; when the person has unsaved work, a bar offers to keep theirs or take the other. | done |
-| 7.3 | MCP for an AI: list, read, write the text; every picture edit (add, connect, move, group, style, route, tidy) as a tool; the AI's change shows in open pages. | next |
+| 7.3 | MCP for an AI: list, read, write the text; every picture edit (add, connect, move, group, route, tidy) through `diagram_edit`; the AI's change shows in open pages. | done |
 | 7.4 | Diagrams on disk as `NAME.mmd`, readable by any tool. | done |
 | 7.5 | Embedding in the desktop's diagram window. | planned |
 | 7.6 | Revision history to look back at and restore. | planned |

@@ -216,6 +216,23 @@ def spec : Spec := group "Diagram editor in a browser" [
     catch e => throw s!"{e}; page {← js "JSON.stringify(window.diagramState())"}; saved rev {rev}"
     waitCode "Z[From elsewhere]"
   ,
+  it "an AI's edit over MCP shows in the open page, and touches only its lines" do
+    settled
+    let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
+    let before ← code
+    let call := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"diagram_edit\"," ++
+      "\"arguments\":{\"name\":\"spec\",\"baseRev\":" ++ rev ++ ",\"ops\":[" ++
+      "{\"type\":\"add\",\"label\":\"Queue\",\"shape\":\"cylinder\",\"x\":600,\"y\":40}," ++
+      "{\"type\":\"connect\",\"src\":\"Z\",\"dst\":\"n2\",\"kind\":\"-.->\"}]}}}"
+    let d ← read
+    let out ← liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (d.appBase ++ "/mcp") call)
+    expect "MCP answered a revision" (contains out "rev") out
+    waitFor (nodeSel "n2") (timeoutMs := 30000)
+    waitCode "Z -.-> n2"
+    let after ← code
+    let kept := (before.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "%%")
+    expect "every line the page had is still there" (kept.all fun l => contains after l) after
+  ,
   it "a write from an old revision is refused" do
     let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ name: 'spec', source: 'flowchart TB\\n  X\\n', baseRev: 1 }) }).then(r => String(r.status))")

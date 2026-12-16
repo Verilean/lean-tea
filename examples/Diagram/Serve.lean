@@ -1,5 +1,6 @@
 import LeanTea
 import LeanTea.Diagram.Store
+import LeanTea.Diagram.Mcp
 
 /-! # diagram_serve — a diagram editor where the text and the picture are one
 
@@ -33,7 +34,16 @@ With `--data DIR` each diagram is the file `DIR/NAME.mmd`.
 * `POST /api/remove {name, baseRev}`
 * `POST /api/scene {source}` → the picture of a text (`Diagram.scene`)
 * `POST /api/op {source, op}` → `{source, scene, id}` (`Diagram.opOfJson`)
-* `POST /api/layout {source, fresh}` → `{source, scene}` -/
+* `POST /api/layout {source, fresh}` → `{source, scene}`
+
+## MCP
+
+`POST /mcp` serves the same diagrams to an AI (`LeanTea.Diagram.Mcp`):
+`diagram_list`, `diagram_get`, `diagram_set`, `diagram_edit`,
+`diagram_layout`, `diagram_remove`. Its changes show in open pages at
+once. On loopback it needs no token unless `LEANTEA_MCP_TOKEN` (or
+`LEANTEA_MCP_TOKEN_FILE`) sets one; listening elsewhere, MCP is only
+served with a token. Requests with an `Origin` header are refused. -/
 
 open LeanTea LeanTea.Net.Http LeanTea.Net.Server LeanTea.Diagram
 open Lean (Json)
@@ -73,7 +83,11 @@ def saveAnswer (r : SaveResult) (source : String) : Response :=
   | .conflict now => Response.json 409 (conflictJson now)
   | .refused why => Response.jsonError 400 why
 
-def handler (store : Store) (req : Request) : IO Response := do
+def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Request) : IO Response := do
+  if req.path == "/mcp" then
+    match mcp with
+    | some h => return ← h req
+    | none => return Response.text 403 "mcp: not served on this address without a token\n"
   let isJson := (req.header? "content-type").any (·.startsWith "application/json")
   let body : Json :=
     if req.method == "POST" && isJson then
@@ -143,7 +157,15 @@ def serveMain (args : List String) : IO Unit := do
   if let some d := a.data then IO.println s!"diagram_serve: saving to {d}"
   IO.println s!"diagram_serve: http://{a.host}:{a.port}/"
   let loopback := a.host == "localhost" || a.host.startsWith "127."
-  let h := handler store
+  let token ← LeanTea.Mcp.tokenFromEnv
+  let mcp : Option LeanTea.Mcp.HttpHandler :=
+    if loopback || token.isSome then
+      some (LeanTea.Mcp.httpHandler (McpTools.handler store)
+        { token, loopbackOnly := loopback && a.allowHosts.isEmpty })
+    else none
+  if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"
+  else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
+  let h := handler store mcp
   let h := if loopback || !a.allowHosts.isEmpty then
       allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
     else h
