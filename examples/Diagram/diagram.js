@@ -2015,6 +2015,16 @@ function arrange (how) {
   if (ops.length) op(ops)
 }
 
+// A box as Mermaid writes it: its icon, image or shape with its text.
+function nodeText (n) {
+  const q = v => '"' + String(v).replace(/"/g, '#quot;') + '"'
+  const label = q(n.label)
+  if (n.icon) return n.id + '@{ icon: ' + q(n.icon) + (n.form ? ', form: ' + n.form : '') + ', label: ' + label + ' }'
+  if (n.img) return n.id + '@{ img: ' + q(n.img) + ', label: ' + label + ' }'
+  if (!n.shape || n.shape === 'rect') return n.id + '[' + label + ']'
+  return n.id + '@{ shape: ' + (n.shape === 'round' ? 'rounded' : n.shape) + ', label: ' + label + ' }'
+}
+
 // Copy: the boxes and the links among them, as Mermaid text on the
 // clipboard (and kept here, for pasting with their places).
 function copySel () {
@@ -2026,7 +2036,7 @@ function copySel () {
   S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, icon: n.icon, form: n.form, img: n.img, x: n.x, y: n.y, w: n.w, h: n.h })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
   try { localStorage.setItem('diagram-clip', JSON.stringify(S.clip)) } catch (_) {}
   const text = 'flowchart ' + (S.scene.dir || 'TB') + '\n' +
-    nodes.map(n => '  ' + n.id + '["' + n.label.replace(/"/g, '#quot;') + '"]').join('\n') + '\n' +
+    nodes.map(n => '  ' + nodeText(n)).join('\n') + '\n' +
     edges.map(e => '  ' + e.src + ' ' + e.kind + (e.label ? '|' + e.label + '|' : '') + ' ' + e.dst).join('\n') + '\n'
   if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {})
   setStatus('Copied ' + nodes.length + (nodes.length === 1 ? ' box' : ' boxes'))
@@ -2062,6 +2072,7 @@ async function paste () {
 
 // For tests and for a page that hosts the editor: nothing is on its way.
 // For tests: add a pack, draw an icon.
+window.__nodeText = nodeText
 window.__exportSvg = onlySel => (standaloneSvg(onlySel) || {}).text || ''
 window.__exportPngSize = async onlySel => { const o = standaloneSvg(onlySel); if (!o) return ''; const p = await pngOf(o); return p.w + 'x' + p.h }
 window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
