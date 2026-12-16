@@ -223,6 +223,10 @@ def checkMatch (t : Tables) (bs : List MatchBranch) : Except String Unit := do
   | some (w :: _) => throw s!"`match` is missing a case: `{w.show}`"
   | _ => pure ()
 
+private def isSpread : Ast.Expr → Bool
+  | .spreadE _ => true
+  | _ => false
+
 mutual
 
 partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
@@ -232,13 +236,14 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
     | .var n =>
       match lookupArity t.arity n with
       | some k =>
-        if args.length != k then
+        -- a spread argument can supply any number of arguments
+        if !args.any isSpread && args.length != k then
           throw s!"`{n}` expects {k} argument(s), got {args.length}"
       | none => pure ()
     | _ => pure ()
     /- Recurse into callee and args regardless. -/
     checkExpr t f
-    for a in args do checkExpr t a
+    for a in args do checkElem t a
   | .num _ | .numF _ | .str _ | .var _ | .nullE | .boolE _ => pure ()
   | .binop _ l r       => do checkExpr t l; checkExpr t r
   | .letE _ v b        => do checkExpr t v; checkExpr t b
@@ -250,11 +255,11 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
     for b in bs do checkExpr t b.body
   | .dotE e _          => checkExpr t e
   | .awaitE e          => checkExpr t e
-  | .arrE xs           => xs.forM (checkExpr t)
+  | .arrE xs           => xs.forM (checkElem t)
   | .objE fs           => fs.forM (fun (_, v) => checkExpr t v)
   | .idxE e ix         => do checkExpr t e; checkExpr t ix
   | .unopE _ e         => checkExpr t e
-  | .newE c args       => do checkExpr t c; args.forM (checkExpr t)
+  | .newE c args       => do checkExpr t c; args.forM (checkElem t)
   | .optDotE e _       => checkExpr t e
   | .assignE l r       => do checkExpr t l; checkExpr t r
   | .seqE a b          => do checkExpr t a; checkExpr t b
@@ -272,6 +277,21 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
   | .whileE c body     => do checkExpr t c; checkExpr t body
   | .letMutE _ v b     => do checkExpr t v; checkExpr t b
   | .updE b fs         => do checkExpr t b; fs.forM (fun (_, v) => checkExpr t v)
+  | .tmplE _ xs        => xs.forM (checkExpr t)
+  | .spreadE _         => throw "`...` is only allowed in a call, an array or an object literal"
+  | .objXE es          => es.forM fun
+    | .field _ v => checkExpr t v
+    | .computed k v => do checkExpr t k; checkExpr t v
+    | .spread e => checkExpr t e
+  | .tryE b h f        => do
+    checkExpr t b
+    if let some (_, h) := h then checkExpr t h
+    if let some f := f then checkExpr t f
+
+/-- An element of an argument list or array literal, where `...e` is allowed. -/
+partial def checkElem (t : Tables) : Ast.Expr → Except String Unit
+  | .spreadE e => checkExpr t e
+  | e => checkExpr t e
 
 end
 
@@ -398,6 +418,16 @@ partial def checkNames (sc : Scope) : Ast.Expr → Except String Unit
     for (f, _) in fs do checkField sc b f
     checkNames sc b
     fs.forM (fun (_, v) => checkNames sc v)
+  | .tmplE _ xs => xs.forM (checkNames sc)
+  | .spreadE e => checkNames sc e
+  | .objXE es => es.forM fun
+    | .field _ v => checkNames sc v
+    | .computed k v => do checkNames sc k; checkNames sc v
+    | .spread e => checkNames sc e
+  | .tryE b h f => do
+    checkNames sc b
+    if let some (x, h) := h then checkNames (if x == "_" then sc else sc.bind [x]) h
+    if let some f := f then checkNames sc f
 
 def checkTopNames (sc : Scope) : TopDef → Except String Unit
   | .defE _ ps _ body | .asyncDefE _ ps body =>
@@ -482,6 +512,16 @@ partial def orderErr (idx : List (String × Nat)) (fns : List (String × List St
   | .forE v it b => do go locals it; go (v :: locals) b
   | .whileE c b => do go locals c; go locals b
   | .updE b fs => do go locals b; fs.forM (fun (_, v) => go locals v)
+  | .tmplE _ xs => xs.forM (go locals)
+  | .spreadE x => go locals x
+  | .objXE es => es.forM fun
+    | .field _ v => go locals v
+    | .computed k v => do go locals k; go locals v
+    | .spread x => go locals x
+  | .tryE b h f => do
+    go locals b
+    if let some (x, h) := h then go (x :: locals) h
+    if let some f := f then go locals f
 
 /-- The first use of a name before its definition, in code that runs
     as the module loads. -/

@@ -138,6 +138,26 @@ inductive Expr where
       fields replaced; `base` is untouched. The functional way to
       "change" a record: lowers to `{...base, f1: v1, f2: v2}`. -/
   | updE (base : Expr) (fields : List (String × Expr))
+  /-- `` `text ${e} more` `` — a template literal. `parts` has one more
+      element than `exprs`: the text before, between and after the
+      interpolations, with escapes already decoded. -/
+  | tmplE (parts : List String) (exprs : List Expr)
+  /-- `...e` — spread. Only meaningful as an element of an array
+      literal, an argument of a call or `new`, or (via `ObjEntry`) an
+      entry of an object literal; `Check` rejects it anywhere else. -/
+  | spreadE (e : Expr)
+  /-- An object literal with entries a plain `objE` can't hold:
+      `{...base, [key]: v, k: v}`. Plain literals stay `objE`. -/
+  | objXE (entries : List ObjEntry)
+  /-- `try body catch e => handler finally fin` — a statement. At least
+      one of `handler` / `fin` is present; the binder may be `_`. -/
+  | tryE (body : Expr) (handler : Option (String × Expr)) (fin : Option Expr)
+
+/-- One entry of an `objXE` literal. -/
+inductive ObjEntry where
+  | field    (key : String) (value : Expr) : ObjEntry
+  | computed (key value : Expr) : ObjEntry
+  | spread   (e : Expr) : ObjEntry
 
 /-- One arm of a `match`. `pat` carries either a constructor
     pattern (with named field binders), a string literal, or a
@@ -155,6 +175,7 @@ def body : MatchBranch → Expr
 end MatchBranch
 
 instance : Inhabited Expr := ⟨.num 0⟩
+instance : Inhabited ObjEntry := ⟨.spread (.num 0)⟩
 instance : Inhabited MatchBranch := ⟨.mk .wildcard (.num 0)⟩
 
 /-- One formal parameter of a `def` (or field of a constructor).

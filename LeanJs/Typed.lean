@@ -108,7 +108,16 @@ partial def emitExpr (cx : Ctx) (ind : Nat) : Ast.Expr → Except String String
     let as ← args.mapM (emitExpr cx ind)
     .ok (s!"({f'} " ++ String.intercalate " " (as.map (s!"({·})")) ++ ")")
   | .binop op l r => do
+    -- `===` / `!==` are `==` / `!=` (BEq) on the Lean side
+    let op := match op with | "===" => "==" | "!==" => "!=" | o => o
     .ok s!"({← emitExpr cx ind l} {op} {← emitExpr cx ind r})"
+  | .tmplE parts xs => do
+    -- Lean's own interpolation: `s!"text {x} more"`
+    let lit (p : String) := (quote p).drop 1 |>.dropEnd 1 |>.toString.replace "{" "\\{"
+    let mut out := "s!\"" ++ lit (parts.headD "")
+    for (x, p) in xs.zip parts.tail do
+      out := out ++ "{" ++ (← emitExpr cx ind x) ++ "}" ++ lit p
+    .ok (out ++ "\"")
   | .unopE op e => do .ok s!"({op}{← emitExpr cx ind e})"
   | .letE n v b | .letMutE n v b => do
     -- one `let` per line, so an error points at the line it is about
@@ -144,6 +153,9 @@ partial def emitExpr (cx : Ctx) (ind : Nat) : Ast.Expr → Except String String
   | .newE _ _ => .error "`new` is JavaScript only"
   | .optDotE _ _ => .error "`?.` is JavaScript only"
   | .awaitE _ => .error "`await` is JavaScript only"
+  | .spreadE _ => .error "`...` is JavaScript only"
+  | .objXE _ => .error "an object literal with `...` or `[key]` is JavaScript only"
+  | .tryE _ _ _ => .error "`try` is JavaScript only"
 
 partial def fields (cx : Ctx) (ind : Nat) (fs : List (String × Ast.Expr)) : Except String String := do
   let kvs ← fs.mapM fun (k, v) => do .ok s!"{name k} := {← emitExpr cx ind v}"
@@ -214,6 +226,7 @@ partial def mentions (n : String) : Ast.Expr → Bool
   | .forE _ i b => mentions n i || mentions n b
   | .whileE c b => mentions n c || mentions n b
   | .updE b fs => mentions n b || fs.any (mentions n ·.2)
+  | .tmplE _ xs => xs.any (mentions n)
   | _ => false
 
 def emitTop (cx : Ctx) : TopDef → Except String String

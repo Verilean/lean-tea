@@ -58,6 +58,8 @@ partial def emitExpr : Ast.Expr → String
   | .binop op l r =>
     -- Lean uses the same arithmetic / comparison glyphs we do; ==
     -- needs to become BEq's `==` which works on most types.
+    -- `===` / `!==` are `==` / `!=` (BEq) on the Lean side
+    let op := match op with | "===" => "==" | "!==" => "!=" | o => o
     s!"({emitExpr l} {op} {emitExpr r})"
   | .letE n v b   => s!"(let {n} := {emitExpr v}; {emitExpr b})"
   | .ifE c t e    => s!"(if {emitExpr c} then {emitExpr t} else {emitExpr e})"
@@ -88,6 +90,14 @@ partial def emitExpr : Ast.Expr → String
   | .optDotE _ _  => "(panic! \"?.: JS-only construct\")"
   | .assignE _ _  => "(panic! \"<- assignment: JS-only construct\")"
   | .seqE _ b     => emitExpr b  -- comma expr — just keep the result
+  | .tmplE parts xs =>
+    -- Lean's own interpolation: `s!"text {x} more"`
+    let lit (p : String) := escape p |>.replace "{" "\\{" |>.replace "\n" "\\n"
+    let mid := (xs.zip parts.tail).map fun (x, p) => "{" ++ emitExpr x ++ "}" ++ lit p
+    "s!\"" ++ lit (parts.headD "") ++ String.join mid ++ "\""
+  | .spreadE _    => "(panic! \"...: JS-only construct\")"
+  | .objXE _      => "(panic! \"object literal: unsupported in LeanEmit\")"
+  | .tryE _ _ _   => "(panic! \"try: JS-only construct\")"
   | .recordLitE cls fields =>
     /- `({ k1 := v1, k2 := v2 } : Cls)` — Lean record syntax with the
        expected-type annotation pinned outside the braces. -/

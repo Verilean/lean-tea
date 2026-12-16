@@ -149,7 +149,8 @@ private def reserved : List String :=
    "class", "instance", "record",
    "null", "new", "import", "from", "as", "include",
    "true", "false",
-   "do", "for", "while", "mut"]
+   "do", "for", "while", "mut",
+   "try", "catch", "finally"]
 
 private def hexDigitValue (c : Char) : Nat :=
   if c.isDigit then c.toNat - '0'.toNat
@@ -238,13 +239,64 @@ private def parenExpr (parseExpr : Parser Expr) : Parser Expr := do
   sym ")"
   return e
 
+/-- The current input position (a character index). Used to give the
+    hidden names destructuring introduces a spelling unique in the file. -/
+private def curPos : Parser Nat := fun it => .success it it.i
+
+/-- A destructuring pattern on the left of `let` or in a parameter:
+    `x`, `{a, b: c, d = 0}`, `[x, _, y = 1, ...rest]`. Destructuring is
+    sugar: the parser lowers it to ordinary `let`s (`desugarBind`), so
+    every later pass (Check, Eval, Codegen, Typed) sees plain code. -/
+inductive BindPat where
+  | name (n : String)
+  /-- fields: key, sub-pattern, default -/
+  | obj  (fields : List (String × BindPat × Option Expr))
+  /-- elements (`none` = a hole), then the `...rest` name -/
+  | arr  (elems : List (Option (BindPat × Option Expr))) (rest : Option String)
+  deriving Inhabited
+
+private def isIdentKey (k : String) : Bool :=
+  !k.isEmpty && !k.front.isDigit && k.all (fun c => c.isAlphanum || c == '_')
+
+/-- `e.k`, or `e["k"]` for a key that isn't an identifier. -/
+private def fieldOf (e : Expr) (k : String) : Expr :=
+  if isIdentKey k then .dotE e k else .idxE e (.str k)
+
+/-- `v`, or `d` when `v` is `undefined` (JavaScript's default rule). -/
+private def withDefault (v : Expr) : Option Expr → Expr
+  | none => v
+  | some d => .ifE (.binop "===" v (.var "undefined")) d v
+
+/-- The bindings a pattern makes from the value `src`, in order. -/
+partial def bindsOf (src : Expr) : BindPat → List (String × Expr)
+  | .name n => [(n, src)]
+  | .obj fs => fs.flatMap fun (k, p, d) => bindsOf (withDefault (fieldOf src k) d) p
+  | .arr es rest =>
+    let elems := es.zipIdx.flatMap fun
+      | (some (p, d), k) => bindsOf (withDefault (.idxE src (.num k)) d) p
+      | (none, _) => []
+    elems ++ (match rest with
+      | some r => [(r, .app (.dotE src "slice") [.num es.length])]
+      | none => [])
+
+/-- `let pat := value; body` as plain `let`s. A value that isn't a
+    variable is bound once, to `tmp`, so it is evaluated only once. -/
+def desugarBind (tmp : String) (pat : BindPat) (value body : Expr) : Expr :=
+  match pat with
+  | .name n => .letE n value body
+  | _ =>
+    let (pre, src) := match value with
+      | .var _ => ([], value)
+      | _ => ([(tmp, value)], .var tmp)
+    (pre ++ bindsOf src pat).foldr (fun (n, v) b => .letE n v b) body
+
 /-! ## let / if / fun / app / arithmetic — mutually recursive -/
 
 mutual
 
 partial def parseExpr : Parser Expr := do
   if let some _ ← peek? then
-    (parseDo <|> parseLet <|> parseIf <|> parseFun <|> parseMatch
+    (parseDo <|> parseTry <|> parseLet <|> parseIf <|> parseFun <|> parseMatch
       <|> parseAwait <|> parseAssign)
   else
     fail "empty expression"
@@ -260,6 +312,22 @@ partial def parseDo : Parser Expr := attempt do
   let body ← parseStmtSeq
   return .doBlock body
 
+/-- `try body catch e => handler finally fin` (Lean's shape). Each part
+    is a statement or a parenthesised `( a; b )` sequence; `catch` or
+    `finally` may be left out, not both. The binder may be `_`. -/
+partial def parseTry : Parser Expr := attempt do
+  keyword "try"
+  let body ← parseStmtBody
+  let handler ← optional (attempt do
+    keyword "catch"
+    let e ← ident
+    sym "=>"
+    let h ← parseStmtBody
+    return (e, h))
+  let fin ← optional (attempt do keyword "finally"; parseStmtBody)
+  if handler.isNone && fin.isNone then fail "`try` needs `catch` or `finally`"
+  return .tryE body handler fin
+
 partial def parseStmtSeq : Parser Expr :=
   parseLetStmt <|> (do
     let s ← parseStmt
@@ -272,12 +340,59 @@ partial def parseStmtSeq : Parser Expr :=
 partial def parseLetStmt : Parser Expr := attempt do
   keyword "let"
   let isMut ← (do keyword "mut"; pure true) <|> pure false
-  let name ← ident
+  let at_ ← curPos
+  let pat ← if isMut then (BindPat.name <$> ident) else parseBindPat
   sym ":="
   let val ← parseExpr
   sym ";"
   let body ← parseStmtSeq
-  return (if isMut then .letMutE name val body else .letE name val body)
+  match pat with
+  | .name name => return (if isMut then .letMutE name val body else .letE name val body)
+  | _ => return desugarBind s!"__d{at_}" pat val body
+
+/-- A destructuring pattern (`BindPat`): a name, `{…}` or `[…]`. -/
+partial def parseBindPat : Parser BindPat :=
+  (attempt do
+    sym "{"
+    let field : Parser (String × BindPat × Option Expr) := attempt do
+      let k ← (do let s ← stringLitRaw; pure s) <|> ident
+      let sub ← (attempt do sym ":"; parseBindPat) <|> (if isIdentKey k then pure (.name k) else fail "a quoted key needs `: name`")
+      let d ← parseBindDefault
+      return (k, sub, d)
+    let fs ← sepBy field (sym ",")
+    sym "}"
+    return .obj fs.toList)
+  <|> (attempt do
+    sym "["
+    let elem : Parser (Option (BindPat × Option Expr)) :=
+      (attempt do
+        skipChar '_'
+        match ← peek? with
+        | some c => if c.isAlphanum || c == '_' then fail "ident starting with _" else pure ()
+        | none => pure ()
+        whitespace
+        return none)
+      <|> (do let p ← parseBindPat; let d ← parseBindDefault; return some (p, d))
+    let es ← sepBy (attempt (do
+      match ← peek? with
+      | some '.' => fail "rest"
+      | _ => elem)) (sym ",")
+    let rest ← optional (attempt do
+      if !es.isEmpty then sym ","
+      sym "..."
+      ident)
+    sym "]"
+    return .arr es.toList rest)
+  <|> (BindPat.name <$> ident)
+
+/-- `= default` after a pattern element (not `==` or `=>`). -/
+partial def parseBindDefault : Parser (Option Expr) :=
+  optional (attempt do
+    skipChar '='
+    match ← peek? with
+    | some '=' | some '>' => fail "not a default"
+    | _ => whitespace
+    parseAdd)
 
 /-- One non-binding statement: a `for` / `while` loop, or an
     expression optionally followed by `:= rhs` (reassignment). -/
@@ -384,12 +499,13 @@ partial def parseMatchBranch : Parser MatchBranch := attempt do
 
 partial def parseLet : Parser Expr := attempt do
   keyword "let"
-  let name ← ident
+  let at_ ← curPos
+  let pat ← parseBindPat
   sym ":="
   let val ← parseExpr
   sym ";"
   let body ← parseExpr
-  return .letE name val body
+  return desugarBind s!"__d{at_}" pat val body
 
 /-- `if c then a else b`. The `else` branch may be left out: it is
     then `null`, which in a statement block means "do nothing". -/
@@ -404,11 +520,25 @@ partial def parseIf : Parser Expr := attempt do
 partial def parseFun : Parser Expr := attempt do
   keyword "fun"
   sym "("
-  let params ← sepBy ident (sym ",")
+  let params ← sepBy parsePatParam (sym ",")
   sym ")"
   sym "=>"
   let body ← parseExpr
-  return .fnE params.toList body
+  return .fnE (params.toList.map (·.1)) (wrapParams params.toList body)
+
+/-- A parameter that may be a destructuring pattern. A pattern becomes
+    a hidden parameter `__pN`, unpacked at the top of the body. -/
+partial def parsePatParam : Parser (String × Option BindPat) := do
+  let at_ ← curPos
+  match ← parseBindPat with
+  | .name n => return (n, none)
+  | p => return (s!"__p{at_}", some p)
+
+/-- Unpack the pattern parameters at the start of `body`. -/
+partial def wrapParams (ps : List (String × Option BindPat)) (body : Expr) : Expr :=
+  ps.foldr (fun (n, p?) b => match p? with
+    | some p => desugarBind n p (.var n) b
+    | none => b) body
 
 -- Precedence climb:
 --   || (lowest) → && → == != → < <= > >= → + - → * / %  (tightest)
@@ -445,7 +575,11 @@ partial def parseEq : Parser Expr := do
   parseEqTail head
 
 partial def parseEqTail (acc : Expr) : Parser Expr := do
-  if (← optional (attempt (skipString "==" <* whitespace))).isSome then
+  if (← optional (attempt (skipString "===" <* whitespace))).isSome then
+    let rhs ← parseCmp; parseEqTail (.binop "===" acc rhs)
+  else if (← optional (attempt (skipString "!==" <* whitespace))).isSome then
+    let rhs ← parseCmp; parseEqTail (.binop "!==" acc rhs)
+  else if (← optional (attempt (skipString "==" <* whitespace))).isSome then
     let rhs ← parseCmp; parseEqTail (.binop "==" acc rhs)
   else if (← optional (attempt (skipString "!=" <* whitespace))).isSome then
     let rhs ← parseCmp; parseEqTail (.binop "!=" acc rhs)
@@ -529,7 +663,7 @@ partial def parseAppTail (acc : Expr) : Parser Expr := do
        for parseSpaceApp, which merges it into the existing arg list
        rather than treating it as a separate (curried) call. -/
     sym "("
-    let args ← sepBy parseExpr (sym ",")
+    let args ← sepBy parseArg (sym ",")
     sym ")"
     parseAppTailMembers (.app acc args.toList)
   | some '?' =>
@@ -556,15 +690,18 @@ partial def parseAppTail (acc : Expr) : Parser Expr := do
        chain only member access (parseAppTailMembers) so a follow-up
        `(...)` becomes a parseSpaceApp arg rather than a curried call. -/
     sym "["
-    let first ← parseExpr
-    match ← peek? with
-    | some ',' =>
+    let first ← parseArg
+    match ← peek?, first with
+    | some ',', _ =>
       sym ","
-      let rest ← sepBy parseExpr (sym ",")
+      let rest ← sepBy parseArg (sym ",")
       sym "]"
       let arrArg := Expr.arrE (first :: rest.toList)
       parseAppTailMembers (.app acc [arrArg])
-    | _ =>
+    | _, .spreadE _ =>
+      sym "]"
+      parseAppTailMembers (.app acc [.arrE [first]])
+    | _, _ =>
       sym "]"
       parseAppTailMembers (.idxE acc first)
   | _ => return acc
@@ -592,15 +729,18 @@ partial def parseAppTailMembers (acc : Expr) : Parser Expr := do
     parseAppTail (.dotE acc f)
   | some '[' =>
     sym "["
-    let first ← parseExpr
-    match ← peek? with
-    | some ',' =>
+    let first ← parseArg
+    match ← peek?, first with
+    | some ',', _ =>
       sym ","
-      let rest ← sepBy parseExpr (sym ",")
+      let rest ← sepBy parseArg (sym ",")
       sym "]"
       let arrArg := Expr.arrE (first :: rest.toList)
       parseAppTailMembers (.app acc [arrArg])
-    | _ =>
+    | _, .spreadE _ =>
+      sym "]"
+      parseAppTailMembers (.app acc [.arrE [first]])
+    | _, _ =>
       sym "]"
       parseAppTailMembers (.idxE acc first)
   | _ => return acc
@@ -680,7 +820,7 @@ partial def parseNew : Parser Expr := attempt do
     dots head)
   let args ← (do
     sym "("
-    let xs ← sepBy parseExpr (sym ",")
+    let xs ← sepBy parseArg (sym ",")
     sym ")"
     return xs.toList) <|> pure []
   return .newE cls args
@@ -711,12 +851,49 @@ partial def parseRecordLit : Parser Expr := attempt do
 
 partial def parseAtom : Parser Expr :=
   parseNullLit <|> parseBoolLit <|> parseNew
-    <|> number <|> stringLit <|> arrayLit <|> updateLit <|> objectLit
+    <|> number <|> stringLit <|> templateLit <|> arrayLit <|> updateLit <|> objectLit
     <|> parenExpr parseStmtSeq <|> parseRecordLit <|> varExpr
+
+/-- An element of an argument list or array literal: `...e` or `e`. -/
+partial def parseArg : Parser Expr :=
+  (attempt do sym "..."; let e ← parseAdd; return .spreadE e) <|> parseExpr
+
+/-- `` `text ${expr} more` ``. Escapes: `` \` `` `\$` `\\` `\n` `\t` `\r`;
+    any other backslash is dropped, as in JavaScript. -/
+partial def templateLit : Parser Expr := attempt do
+  skipChar '`'
+  let rec go (cur : String) (parts : Array String) (exprs : Array Expr) : Parser Expr := do
+    match ← peek? with
+    | none => fail "unterminated template literal"
+    | some '`' =>
+      skipChar '`'
+      whitespace
+      return .tmplE (parts.push cur).toList exprs.toList
+    | some '\\' =>
+      skipChar '\\'
+      let c ← satisfy (fun _ => true)
+      let d := match c with
+        | 'n' => "\n" | 't' => "\t" | 'r' => "\r"
+        | c => String.singleton c
+      go (cur ++ d) parts exprs
+    | some '$' =>
+      skipChar '$'
+      match ← peek? with
+      | some '{' =>
+        skipChar '{'
+        whitespace
+        let e ← parseExpr
+        skipChar '}'
+        go "" (parts.push cur) (exprs.push e)
+      | _ => go (cur ++ "$") parts exprs
+    | some c =>
+      let _ ← satisfy (fun _ => true)
+      go (cur.push c) parts exprs
+  go "" #[] #[]
 
 partial def arrayLit : Parser Expr := attempt do
   sym "["
-  let xs ← sepBy parseExpr (sym ",")
+  let xs ← sepBy parseArg (sym ",")
   sym "]"
   return .arrE xs.toList
 
@@ -734,18 +911,42 @@ partial def updateLit : Parser Expr := attempt do
   sym "}"
   return .updE base fields.toList
 
+/-- `{k: v, "a-b": v, [key]: v, ...base, name}`. A literal of plain
+    `key: value` fields (and shorthand names) stays an `objE`; one with
+    a spread or a computed key becomes an `objXE`. -/
 partial def objectLit : Parser Expr := attempt do
   sym "{"
-  let fields ← sepBy parseObjField (sym ",")
+  let entries ← sepBy parseObjEntry (sym ",")
   sym "}"
-  return .objE fields.toList
+  let plain := entries.toList.filterMap fun | .field k v => some (k, v) | _ => none
+  if plain.length == entries.size then return .objE plain
+  return .objXE entries.toList
 
-partial def parseObjField : Parser (String × Expr) := attempt do
-  -- Key is an unquoted identifier — keeps the parser cheap.
-  let k ← ident
-  sym ":"
-  let v ← parseExpr
-  return (k, v)
+partial def parseObjEntry : Parser ObjEntry :=
+  (attempt do sym "..."; let e ← parseAdd; return .spread e)
+  <|> (attempt do
+    sym "["
+    let k ← parseExpr
+    sym "]"
+    sym ":"
+    let v ← parseExpr
+    return .computed k v)
+  <|> (attempt do
+    -- a quoted key, or any identifier (keywords are fine as keys)
+    let k ← stringLitRaw <|> (do let k ← identCore; whitespace; pure k)
+    sym ":"
+    let v ← parseExpr
+    return .field k v)
+  <|> (attempt do
+    -- shorthand `{x}` = `{x: x}`
+    let n ← ident
+    return .field n (.var n))
+
+/-- A double-quoted string literal's text. -/
+partial def stringLitRaw : Parser String := do
+  match ← stringLit with
+  | .str s => return s
+  | _ => fail "string"
 
 partial def sepBy (p : Parser α) (sep : Parser Unit) : Parser (Array α) := do
   match ← (optional p) with
@@ -793,6 +994,18 @@ partial def parseParam : Parser Param := do
   let type? ← parseTypeAnn
   return { name, type? }
 
+/-- A `def` parameter: `name`, `name : Type`, or a destructuring pattern
+    (a hidden `__pN` parameter unpacked at the top of the body). -/
+partial def parseDefParam : Parser (Param × Option BindPat) :=
+  (do let p ← parseParam; return (p, none))
+  <|> (do
+    let (n, p?) ← parsePatParam
+    return ({ name := n }, p?))
+
+/-- Unpack the pattern parameters at the start of a `def` body. -/
+def wrapDefParams (ps : List (Param × Option BindPat)) (body : Expr) : Expr :=
+  wrapParams (ps.map fun (p, b) => (p.name, b)) body
+
 partial def parseDef : Parser TopDef := do
   keyword "def"
   let name ← ident
@@ -804,7 +1017,7 @@ partial def parseDef : Parser TopDef := do
      in an explicit `fun () =>` so Codegen treats it as a callable. -/
   let parens ← optional (do
     sym "("
-    let ps ← sepBy parseParam (sym ",")
+    let ps ← sepBy parseDefParam (sym ",")
     sym ")"
     return ps.toList)
   -- Optional return-type annotation: `def f(...) : Int := …`
@@ -814,7 +1027,7 @@ partial def parseDef : Parser TopDef := do
   let body ← parseExpr
   match parens with
   | some [] => return .defE name [] retType? (.fnE [] body)
-  | some ps => return .defE name ps retType? body
+  | some ps => return .defE name (ps.map (·.1)) retType? (wrapDefParams ps body)
   | none    => return .defE name [] retType? body
 
 partial def parseAsyncDef : Parser TopDef := attempt do
@@ -823,7 +1036,7 @@ partial def parseAsyncDef : Parser TopDef := attempt do
   let name ← ident
   let params ← (do
     sym "("
-    let ps ← sepBy parseParam (sym ",")
+    let ps ← sepBy parseDefParam (sym ",")
     sym ")"
     return ps.toList) <|> pure []
   sym ":="
@@ -832,7 +1045,7 @@ partial def parseAsyncDef : Parser TopDef := attempt do
   -- `let` / `let mut` / `for` / `while` / reassignment natively, and
   -- `compileAsyncDefE` lowers the same chain into an async arrow.
   let body ← parseStmtSeq
-  return .asyncDefE name params body
+  return .asyncDefE name (params.map (·.1)) (wrapDefParams params body)
 
 partial def parseExtern : Parser TopDef := attempt do
   keyword "extern"

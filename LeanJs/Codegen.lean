@@ -111,6 +111,18 @@ partial def compileExpr : Ast.Expr → LeanTea.Js.Expr
     call (arrow [] [forOf v (compileExpr iter) (compileStmts false body)]) []
   | .whileE c body =>
     call (arrow [] [whileS (compileExpr c) (compileStmts false body)]) []
+  | .tmplE parts xs => tmpl parts (xs.map compileExpr)
+  | .spreadE e => E.raw ("..." ++ LeanTea.Js.renderExpr (compileExpr e))
+  | .objXE entries =>
+    let one : ObjEntry → String
+      | .field k v => LeanTea.Js.renderKey k ++ ":" ++ LeanTea.Js.renderExpr (compileExpr v)
+      | .computed k v => "[" ++ LeanTea.Js.renderExpr (compileExpr k) ++ "]:" ++ LeanTea.Js.renderExpr (compileExpr v)
+      | .spread e => "..." ++ LeanTea.Js.renderExpr (compileExpr e)
+    E.raw ("({" ++ String.intercalate "," (entries.map one) ++ "})")
+  | e@(.tryE _ _ _) =>
+    -- `try` in expression position: run the statement in an IIFE
+    -- whose result is the value of whichever block finishes.
+    call (arrow [] (compileStmts true e)) []
 
 /-- The test a pattern makes on the value at `e` (`none` = always
     matches). Nested constructor fields are reached through `e.$k`. -/
@@ -197,6 +209,16 @@ partial def compileStmts (tail : Bool) : Ast.Expr → Block
     -- scoping (const/let are block-scoped), no closure per iteration,
     -- and a tail `return` still returns the enclosing block's value.
     [.rawS ("{" ++ (compileStmts tail body).render ++ "}")]
+  | .tryE body handler fin =>
+    let blk (t : Bool) (e : Ast.Expr) := "{" ++ (compileStmts t e).render ++ "}"
+    let c := match handler with
+      | some ("_", h) => "catch" ++ blk tail h
+      | some (x, h) => s!"catch({x})" ++ blk tail h
+      | none => ""
+    let f := match fin with
+      | some e => "finally" ++ blk false e
+      | none => ""
+    [.rawS ("try" ++ blk tail body ++ c ++ f)]
   | terminal =>
     if tail then [retE (compileExpr terminal)]
     else [doE (compileExpr terminal)]
