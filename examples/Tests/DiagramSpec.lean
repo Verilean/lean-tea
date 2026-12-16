@@ -198,6 +198,26 @@ def editing : LSpec := group "Edits write only what they must" [
   it "a linkStyle of a deleted link goes"
     (let t := "flowchart TB\n  A --> B\n  B --> C\n  linkStyle 1 stroke:red\n"
      ok (apply t (.delete #[] #[1])) == "flowchart TB\n  A --> B\n  C\n"),
+  it "Mermaid 11 nodes: id@{ … } read, with label, shape and icon, and written back as they were"
+    (let t := "flowchart LR\n  a@{ shape: doc, label: \"Spec, v2\" } --> b@{ icon: \"infra:server\", form: square, label: \"API\" }\n"
+     let gg := (parse t).graph
+     (parse t).render == t &&
+       ((gg.node? "a").map fun n => (n.label, n.shapeName)) == some ("Spec, v2", some "doc") &&
+       ((gg.node? "b").map fun n => (n.label, n.icon, n.form)) == some ("API", some "infra:server", some "square")),
+  it "rename a Mermaid 11 node: its label attribute"
+    (ok (apply "flowchart LR\n  a@{ shape: doc, label: \"Spec\" }\n" (.setLabel "a" "New spec")) ==
+      "flowchart LR\n  a@{ shape: doc, label: \"New spec\" }\n"),
+  it "a shape with no bracket form turns the node into id@{ shape, label }"
+    (ok (apply sample (.setShapeName "A" "doc")) == with_ "A[Start]" "A@{ shape: doc, label: Start }"),
+  it "a bracket shape keeps the brackets"
+    (ok (apply sample (.setShapeName "A" "decision")) == with_ "A[Start]" "A{Start}"),
+  it "an icon replaces the shape and keeps the text"
+    (ok (apply sample (.setIcon "A" "infra:user" (some "circle"))) ==
+      with_ "A[Start]" "A@{ icon: \"infra:user\", form: circle, label: Start }"),
+  it "a new icon node, and bad icon names refused"
+    (newId (apply sample (.addAttrs #[("icon", "circuit:resistor"), ("label", "R1")] 0 0 none)) == some "n1" &&
+     (ok (apply sample (.setIcon "A" "<script>" none))).startsWith "ERROR" &&
+     (ok (apply sample (.setShapeName "A" "nope"))).startsWith "ERROR"),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]
@@ -232,6 +252,13 @@ def layout : LSpec :=
       (match gb.find? (·.1 == "g1"), gb.find? (·.1 == "g2") with
        | some (_, b1), some (_, b2) => inside b1 b2 && inside b2 bs[4]! && inside b1 bs[2]!
        | _, _ => false),
+    it "no group's box covers a box it does not hold"
+      (let t := "flowchart LR\n  U --> C --> L\n  subgraph v [Net]\n    L --> A & B\n    A --> D\n    B --> D\n  end\n  R --> X --> G\n"
+       let gg := (parse t).graph
+       let bs := gg.boxes
+       let gbs := gg.groupBoxes bs
+       (gg.nodes.zip bs).all fun (nd, b) =>
+         gbs.all fun (gid, gb) => (gg.inside gid).contains nd.id || !(gb.overlaps b 0)),
     it "a decision box is larger than its text alone"
       (defaultSize { id := "x", label := "Is it?", shape := .rhombus } == (140, 80)),
     it "layoutAll writes every place and reads back the same boxes"

@@ -76,9 +76,10 @@ def styleKeys : List String :=
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
     `{"type": "resize", "id", "x", "y", "w", "h"}`,
-    `{"type": "add", "label", "shape", "x", "y", "group"?}`,
+    `{"type": "add", "label", "shape"? | "icon"? "form"?, "x", "y", "group"?}`,
     `{"type": "connect", "src", "dst", "kind"?, "label"?}`,
-    `{"type": "label", "id", "label"}`, `{"type": "shape", "id", "shape"}`,
+    `{"type": "label", "id", "label"}`, `{"type": "shape", "id", "shape"}`
+    (any Mermaid 11 shape name), `{"type": "icon", "id", "icon", "form"?}`,
     `{"type": "edge", "index", "kind", "label"?}`,
     `{"type": "delete", "ids"?, "edges"?}`, `{"type": "group", "ids", "title"}`,
     `{"type": "ungroup", "id"}`, `{"type": "moveTo", "ids", "group"?}`,
@@ -94,13 +95,24 @@ def opOfJson (j : Json) : Except String Op := do
     return .move (← ms.mapM fun m => do return (← str? m "id", ← int? m "x", ← int? m "y"))
   | "resize" => return .resize (← str? j "id") (← int? j "x") (← int? j "y") (← nat? j "w") (← nat? j "h")
   | "add" =>
+    /- An icon, or a Mermaid 11 shape with no bracket form: `id@{ … }`. -/
+    let named := strOpt j "shape"
+    if (strOpt j "icon").isSome || (named.isSome && (named.bind Shape.ofName?).isNone) then
+      let mut attrs : Array (String × String) := #[]
+      if let some i := strOpt j "icon" then
+        attrs := attrs.push ("icon", i)
+        if let some f := strOpt j "form" then attrs := attrs.push ("form", f)
+      else if let some sh := named then attrs := attrs.push ("shape", sh)
+      attrs := attrs.push ("label", (strOpt j "label").getD "")
+      return .addAttrs attrs ((int? j "x").toOption.getD 40) ((int? j "y").toOption.getD 40) (strOpt j "group")
     let shape := (shape? j "shape").toOption.getD .rect
     return .addNode (← str? j "label") shape ((int? j "x").toOption.getD 40)
       ((int? j "y").toOption.getD 40) (strOpt j "group")
   | "connect" =>
     return .connect (← str? j "src") (← str? j "dst") ((strOpt j "kind").getD "-->") (strOpt j "label")
   | "label" => return .setLabel (← str? j "id") (← str? j "label")
-  | "shape" => return .setShape (← str? j "id") (← shape? j "shape")
+  | "shape" => return .setShapeName (← str? j "id") (← str? j "shape")
+  | "icon" => return .setIcon (← str? j "id") (← str? j "icon") (strOpt j "form")
   | "edge" => return .setEdge (← nat? j "index") (← str? j "kind") (strOpt j "label")
   | "delete" =>
     let ids := (strs? j "ids").toOption.getD #[]

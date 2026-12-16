@@ -288,6 +288,24 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     expectEq "drawn" (← js "getComputedStyle(document.querySelector('.node[data-id=\"B\"] .body')).fill") "rgb(255, 204, 0)"
   ,
+  it "the library lists shapes and icons; clicking an icon adds it, drawn from the pack" do
+    let ok ← js ("(async () => { for (let i = 0; i < 100; i++) {" ++
+      " if (document.querySelectorAll('.lib-item[data-kind=\"icon\"]').length > 40) return 'yes';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return document.getElementById('lib-list').children.length + ' ' + document.querySelectorAll('.lib-item').length; })()")
+    expectEq "icons listed" ok "yes"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'database'; s.dispatchEvent(new Event('input')) })()"
+    let (ix, iy) ← center ".lib-item[data-value=\"infra:database\"]"
+    clickAt ix iy
+    waitCode "icon: \"infra:database\""
+    settled
+    expect "drawn with the pack's shapes" ((← js "String(document.querySelectorAll('.node .icon path, .node .icon ellipse').length)").toNat?.getD 0 ≥ 2)
+  ,
+  it "an icon pack cannot run script in the page" do
+    let out ← js ("(() => { window.__iconTest('evil', { prefix: 'evil', icons: { x: { body: '<script>window.__pwned=1</script><path d=\"M0 0h1\" onclick=\"window.__pwned=1\"/><foreignObject><div>x</div></foreignObject><image href=\"javascript:1\"/>' } } });" ++
+      " const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); window.__drawIcon(g, 'evil:x');" ++
+      " return JSON.stringify({ html: g.innerHTML, pwned: !!window.__pwned }) })()")
+    expect "only the path, without its handler" (contains out "<path" && !contains out "onclick" && !contains out "script" && !contains out "foreignObject" && !contains out "image" && contains out "\"pwned\":false") out
+  ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let src ← code

@@ -13,7 +13,7 @@ revision; a change is made from the revision its author read, so a
 change made meanwhile elsewhere (another page, an AI over MCP) is never
 written over: the page says so and lets the person choose.
 
-    diagram_serve [--port N] [--host ADDR] [--data DIR] [--allow-host NAME]...
+    diagram_serve [--port N] [--host ADDR] [--data DIR] [--icons DIR] [--allow-host NAME]...
 
 It listens on 127.0.0.1 unless `--host` says otherwise; there is no
 sign-in, so put it behind `auth_proxy` before listening elsewhere. On a
@@ -22,7 +22,10 @@ or `[::1]`, plus the names given with `--allow-host` (421 otherwise).
 Requests that change something must be `application/json`, which a
 page on another site cannot send without asking first.
 
-With `--data DIR` each diagram is the file `DIR/NAME.mmd`.
+With `--data DIR` each diagram is the file `DIR/NAME.mmd`. With
+`--icons DIR`, the icon packs there (Iconify JSON) join the built-in
+ones (`infra`, `circuit`); the page draws them with only plain shape
+elements and attributes, so a pack cannot run script.
 
 ## API (JSON)
 
@@ -54,6 +57,31 @@ namespace DiagramServe
 private def styles : String := include_str "diagram.css"
 private def script : String := include_str "diagram.js"
 
+/-- The icon packs that come with the editor (Iconify JSON), drawn for
+    it: infrastructure (`infra:`) and electrical symbols (`circuit:`).
+    Mermaid draws `@{ icon: "infra:server" }` the same way once a page
+    registers the pack. -/
+private def builtinPacks : List (String × String) :=
+  [("infra", include_str "icons/infra.json"), ("circuit", include_str "icons/circuit.json")]
+
+/-- Icon packs a team adds with `--icons DIR`: every `*.json` there in
+    Iconify's format, named by its `prefix`. -/
+def loadPacks (dir : Option System.FilePath) : IO (List (String × String)) := do
+  let some d := dir | return builtinPacks
+  let mut out := builtinPacks
+  for e in ← d.readDir do
+    if e.fileName.endsWith ".json" then
+      let text ← IO.FS.readFile e.path
+      match Json.parse text with
+      | .ok j =>
+        match j.getObjVal? "prefix", j.getObjVal? "icons" with
+        | .ok (.str pfx), .ok (.obj _) =>
+          if validName pfx && !(out.any (·.1 == pfx)) then out := out ++ [(pfx, text)]
+          else IO.eprintln s!"diagram_serve: {e.path}: prefix {pfx} is taken or not a plain name"
+        | _, _ => IO.eprintln s!"diagram_serve: {e.path}: not an icon pack (no prefix or icons)"
+      | .error err => IO.eprintln s!"diagram_serve: {e.path}: {err}"
+  return out
+
 private def indexHtml : String :=
   "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n" ++
   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" ++
@@ -84,7 +112,7 @@ def saveAnswer (r : SaveResult) (source : String) : Response :=
   | .conflict now => Response.json 409 (conflictJson now)
   | .refused why => Response.jsonError 400 why
 
-def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Request) : IO Response := do
+def handler (store : Store) (packs : List (String × String)) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Request) : IO Response := do
   if req.path == "/mcp" then
     match mcp with
     | some h => return ← h req
@@ -101,6 +129,9 @@ def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Reques
   | "GET", "/" => return Response.html 200 indexHtml
   | "GET", "/diagram.js" => return asset "application/javascript" script
   | "GET", "/diagram.css" => return asset "text/css" styles
+  | "GET", "/api/icons" =>
+    return Response.json 200 (Json.mkObj [("packs", Json.arr (packs.toArray.map fun (p, _) =>
+      Json.mkObj [("prefix", p), ("url", "/icons/" ++ p ++ ".json")]))])
   | "GET", "/api/list" =>
     let ds ← store.list
     return Response.json 200 (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r) =>
@@ -142,9 +173,17 @@ def handler (store : Store) (mcp : Option LeanTea.Mcp.HttpHandler) (req : Reques
     match (if ids.isEmpty then layoutAll (jStr body "source") fresh else layoutSome (jStr body "source") ids) with
     | .ok out => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out)])
     | .error e => return Response.jsonError 400 e
+  | "GET", path =>
+    if path.startsWith "/icons/" && path.endsWith ".json" then
+      let name := ((path.drop 7).dropEnd 5).toString
+      match packs.find? (·.1 == name) with
+      | some (_, body) => return asset "application/json" body
+      | none => return Response.notFound
+    else return Response.notFound
   | _, _ => return Response.notFound
 
 private structure Args where
+  icons : Option String := none
   port : UInt16 := 8016
   host : String := "127.0.0.1"
   data : Option String := none
@@ -155,6 +194,7 @@ private partial def parseArgs (xs : List String) (a : Args) : Args :=
   | "--port" :: v :: rest => parseArgs rest { a with port := (v.toNat?.getD 8016).toUInt16 }
   | "--host" :: v :: rest => parseArgs rest { a with host := v }
   | "--data" :: v :: rest => parseArgs rest { a with data := some v }
+  | "--icons" :: v :: rest => parseArgs rest { a with icons := some v }
   | "--allow-host" :: v :: rest => parseArgs rest { a with allowHosts := a.allowHosts ++ [v] }
   | _ :: rest => parseArgs rest a
   | [] => a
@@ -173,7 +213,8 @@ def serveMain (args : List String) : IO Unit := do
     else none
   if mcp.isNone then IO.eprintln "diagram_serve: MCP is off: listening beyond loopback needs LEANTEA_MCP_TOKEN"
   else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
-  let h := handler store mcp
+  let packs ← loadPacks (a.icons.map System.FilePath.mk)
+  let h := handler store packs mcp
   let h := if loopback || !a.allowHosts.isEmpty then
       allowHosts ((if loopback then loopbackHosts else []) ++ a.allowHosts) h
     else h

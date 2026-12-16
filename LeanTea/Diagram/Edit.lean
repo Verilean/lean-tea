@@ -47,6 +47,14 @@ inductive Op where
       groups (`style ID …`) and links (`linkStyle N …`); an empty value
       removes the property. -/
   | setStyle (ids : Array String) (edges : Array Nat) (props : Array (String × String))
+  /-- A node written as `id@{ … }` (Mermaid 11): `shape`, `icon`, `form`,
+      `img`, `label`, … -/
+  | addAttrs (attrs : Array (String × String)) (x y : Int) (group : Option String)
+  /-- Any Mermaid 11 shape name (`@{ shape: name }`); the bracket shapes
+      keep their brackets. -/
+  | setShapeName (id name : String)
+  /-- Show a node as an icon (`@{ icon: "pack:name", form: … }`). -/
+  | setIcon (id icon : String) (form : Option String)
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -357,6 +365,37 @@ private def detach (d : Doc) (ids : Array String) (drop : Nat → Bool) : Doc :=
 private def known (g : Graph) (id : String) : Bool :=
   (g.node? id).isSome || (g.group? id).isSome
 
+/-- `attrs` with `k` set to `v` (in place when present, else at the end). -/
+def setAttr (attrs : Array (String × String)) (k v : String) : Array (String × String) :=
+  if attrs.any (·.1 == k) then attrs.map fun (a, b) => if a == k then (a, v) else (a, b)
+  else attrs.push (k, v)
+
+def dropAttrs (attrs : Array (String × String)) (ks : List String) : Array (String × String) :=
+  attrs.filter (!ks.contains ·.1)
+
+/-- Mermaid 11's shape names (`@{ shape: … }`), with the short and the
+    long form of each. -/
+def shapeNames : List String :=
+  ["rect", "rounded", "stadium", "subproc", "cyl", "circle", "dbl-circ", "odd", "diam", "hex",
+   "lean-r", "lean-l", "trap-b", "trap-t", "doc", "docs", "notch-rect", "delay", "h-cyl", "lin-cyl",
+   "curv-trap", "div-rect", "fork", "hourglass", "bolt", "brace", "brace-r", "braces", "win-pane",
+   "f-circ", "lin-doc", "tri", "flip-tri", "sl-rect", "card", "bow-rect", "cross-circ", "tag-doc",
+   "tag-rect", "st-rect", "text", "sm-circ", "fr-circ", "fr-rect", "lin-rect", "notch-pent", "flag",
+   "bang", "cloud", "das",
+   "decision", "process", "event", "terminal", "pill", "database", "document", "documents",
+   "manual-input", "manual-file", "manual", "data-input-output", "in-out", "preparation", "extract",
+   "collate", "comment", "display", "stored-data", "internal-storage", "multi-process", "paper-tape",
+   "junction", "start", "stop", "summary", "lined-document", "divided-process", "loop-limit",
+   "delay", "direct-access-storage", "disk", "card", "hard-drive", "odd",
+   "round", "double-circle", "cylinder", "subroutine", "lean-right", "lean-left", "trapezoid",
+   "trapezoid-alt"]
+
+/-- `pack:name`, letters, digits, `-` and `_`. -/
+def validIcon (s : String) : Bool :=
+  match s.splitOn ":" with
+  | [p, n] => !p.isEmpty && !n.isEmpty && (p ++ n).all (fun c => c.isAlphanum || c == '-' || c == '_')
+  | _ => false
+
 /-- Every op but styles, before `linkStyle` numbers are brought up to date. -/
 private def applyCore (src : String) (op : Op) : Except String (String × Option String) := do
   let d := parse src
@@ -399,11 +438,54 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
         | s => s
       return ((setStmts d gr.first ss).render, none)
     unless known g id do throw s!"no node {id}"
-    return (relabel d id (fun r => { r with label, quoted := false }) .rect label |>.render, none)
+    let f (r : NodeRef) : NodeRef :=
+      if r.attrs.isEmpty then { r with label, quoted := false }
+      else { r with attrs := setAttr r.attrs "label" label }
+    return (relabel d id f .rect label |>.render, none)
   | .setShape id shape =>
     unless (g.node? id).isSome do throw s!"no node {id}"
     let lab := ((g.node? id).map (·.label)).getD id
-    return (relabel d id (fun r => { r with shape := some shape }) shape lab |>.render, none)
+    let f (r : NodeRef) : NodeRef :=
+      if r.attrs.isEmpty then { r with shape := some shape }
+      else { r with attrs := setAttr (dropAttrs r.attrs ["icon", "form", "img"]) "shape" shape.v11 }
+    return (relabel d id f shape lab |>.render, none)
+  | .setShapeName id name =>
+    let some n := g.node? id | throw s!"no node {id}"
+    unless shapeNames.contains name do throw s!"unknown shape {name}"
+    match Shape.ofName? name with
+    | some sh =>
+      let f (r : NodeRef) : NodeRef :=
+        if r.attrs.isEmpty then { r with shape := some sh }
+        else { r with attrs := setAttr (dropAttrs r.attrs ["icon", "form", "img"]) "shape" sh.v11 }
+      return (relabel d id f sh n.label |>.render, none)
+    | none =>
+      let f (r : NodeRef) : NodeRef :=
+        { id := r.id, cls := r.cls,
+          attrs := setAttr (setAttr (dropAttrs r.attrs ["icon", "form", "img", "shape", "label"]) "shape" name) "label" n.label }
+      return (relabel d id f .rect n.label |>.render, none)
+  | .setIcon id icon form =>
+    let some n := g.node? id | throw s!"no node {id}"
+    unless validIcon icon do throw "an icon is pack:name (letters, digits, - and _)"
+    let base := setAttr (dropAttrs #[] []) "icon" icon
+    let base := match form with | some fm => setAttr base "form" fm | none => base
+    let f (r : NodeRef) : NodeRef :=
+      { id := r.id, cls := r.cls, attrs := setAttr (base ++ dropAttrs r.attrs ["icon", "form", "img", "shape", "label"]) "label" n.label }
+    return (relabel d id f .rect n.label |>.render, none)
+  | .addAttrs attrs x y grp =>
+    if let some i := (attrs.find? (·.1 == "icon")).map (·.2) then
+      unless validIcon i do throw "an icon is pack:name (letters, digits, - and _)"
+    if let some sh := (attrs.find? (·.1 == "shape")).map (·.2) then
+      unless shapeNames.contains sh do throw s!"unknown shape {sh}"
+    let id := fresh g "n"
+    let r : NodeRef := { id, attrs }
+    let line (ind : String) := stmtLine ind (.chain { groups := #[#[r]], links := #[] })
+    let d ← match grp with
+      | some gid =>
+        let some gr := g.group? gid | throw s!"no group {gid}"
+        if gr.first == gr.last then throw s!"group {gid} is written on one line; edit it as text"
+        pure (insertLines d (gr.first + 1) #[line (innerIndent d gr)])
+      | none => pure (insertLines d (topEnd d) #[line (topIndent d)])
+    return ((setPos d id x y none).render, some id)
   | .setEdge i kind label =>
     let some e := g.edges[i]? | throw s!"no edge {i}"
     unless arrowKinds.contains kind || kind == e.kind do throw s!"unknown arrow {kind}"
@@ -538,7 +620,7 @@ where
   relabel (d : Doc) (id : String) (f : NodeRef → NodeRef) (shape : Shape) (label : String) : Doc := Id.run do
     let hasText := d.lines.any fun l => match l.kind with
       | .stmts ss => ss.any fun s => match s with
-        | .chain c => c.groups.any (·.any fun r => r.id == id && r.shape.isSome)
+        | .chain c => c.groups.any (·.any fun r => r.id == id && (r.shape.isSome || !r.attrs.isEmpty))
         | _ => false
       | _ => false
     let mut first := true
@@ -553,7 +635,7 @@ where
           | .chain c =>
             let gs := c.groups.map fun grp => grp.map fun r =>
               if r.id != id then r
-              else if r.shape.isSome then f r
+              else if r.shape.isSome || !r.attrs.isEmpty then f r
               else if !hasText && first then { r with shape := some shape, label }
               else r
             if c.groups.any (·.any (·.id == id)) && !hasText then first := false

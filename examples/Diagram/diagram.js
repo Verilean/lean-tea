@@ -12,8 +12,61 @@ const SHAPES = [
   ['rect', 'Box'], ['round', 'Rounded'], ['stadium', 'Pill'], ['decision', 'Decision'],
   ['circle', 'Circle'], ['cylinder', 'Database'], ['hexagon', 'Hexagon'],
   ['subroutine', 'Subroutine'], ['lean-right', 'Input / output'], ['trapezoid', 'Trapezoid'],
-  ['flag', 'Flag'], ['double-circle', 'Double circle']
+  ['odd', 'Flag'], ['double-circle', 'Double circle']
 ]
+
+// Mermaid 11 shapes (`@{ shape: … }`), by the name the library shows, and
+// every name Mermaid accepts for each, to the drawing below.
+const SHAPES11 = [
+  ['doc', 'Document'], ['docs', 'Documents'], ['lin-doc', 'Lined document'], ['tag-doc', 'Tagged document'],
+  ['card', 'Card'], ['delay', 'Delay'], ['h-cyl', 'Direct access storage'], ['lin-cyl', 'Disk storage'],
+  ['display', 'Display'], ['div-rect', 'Divided process'], ['st-rect', 'Multi-process'],
+  ['tag-rect', 'Tagged process'], ['lin-rect', 'Lined process'], ['win-pane', 'Internal storage'],
+  ['bow-rect', 'Stored data'], ['sl-rect', 'Manual input'], ['notch-pent', 'Loop limit'],
+  ['tri', 'Extract'], ['flip-tri', 'Manual file'], ['hourglass', 'Collate'], ['fork', 'Fork / join'],
+  ['sm-circ', 'Start'], ['fr-circ', 'Stop'], ['f-circ', 'Junction'], ['cross-circ', 'Summary'],
+  ['bolt', 'Communication link'], ['brace', 'Comment'], ['flag', 'Paper tape'], ['cloud', 'Cloud'],
+  ['bang', 'Bang'], ['text', 'Text']
+]
+const ALIAS = {
+  rect: 'rect', rectangle: 'rect', process: 'rect', proc: 'rect',
+  rounded: 'round', event: 'round', round: 'round',
+  stadium: 'stadium', pill: 'stadium', terminal: 'stadium',
+  subproc: 'subroutine', subprocess: 'subroutine', subroutine: 'subroutine', 'framed-rectangle': 'subroutine', 'fr-rect': 'subroutine',
+  cyl: 'cylinder', cylinder: 'cylinder', database: 'cylinder', db: 'cylinder',
+  circle: 'circle', circ: 'circle', 'dbl-circ': 'double-circle', 'double-circle': 'double-circle',
+  odd: 'odd', diam: 'decision', diamond: 'decision', decision: 'decision', question: 'decision',
+  hex: 'hexagon', hexagon: 'hexagon', prepare: 'hexagon', preparation: 'hexagon',
+  'lean-r': 'lean-right', 'lean-right': 'lean-right', 'in-out': 'lean-right', 'data-input-output': 'lean-right',
+  'lean-l': 'lean-left', 'lean-left': 'lean-left', 'out-in': 'lean-left',
+  'trap-b': 'trapezoid', trapezoid: 'trapezoid', priority: 'trapezoid', 'trapezoid-bottom': 'trapezoid',
+  'trap-t': 'trapezoid-alt', 'trapezoid-alt': 'trapezoid-alt', manual: 'trapezoid-alt', 'inv-trapezoid': 'trapezoid-alt', 'trapezoid-top': 'trapezoid-alt',
+  doc: 'doc', document: 'doc', docs: 'docs', documents: 'docs', 'st-doc': 'docs', 'stacked-document': 'docs',
+  'lin-doc': 'lin-doc', 'lined-document': 'lin-doc', 'tag-doc': 'tag-doc', 'tagged-document': 'tag-doc',
+  'notch-rect': 'card', card: 'card', 'notched-rectangle': 'card',
+  delay: 'delay', 'half-rounded-rectangle': 'delay',
+  'h-cyl': 'h-cyl', das: 'h-cyl', 'horizontal-cylinder': 'h-cyl',
+  'lin-cyl': 'lin-cyl', disk: 'lin-cyl', 'lined-cylinder': 'lin-cyl',
+  'curv-trap': 'display', display: 'display', 'curved-trapezoid': 'display',
+  'div-rect': 'div-rect', 'divided-process': 'div-rect', 'div-proc': 'div-rect', 'divided-rectangle': 'div-rect',
+  'st-rect': 'st-rect', 'multi-process': 'st-rect', 'processes': 'st-rect', 'stacked-rectangle': 'st-rect',
+  'tag-rect': 'tag-rect', 'tagged-process': 'tag-rect', 'tag-proc': 'tag-rect', 'tagged-rectangle': 'tag-rect',
+  'lin-rect': 'lin-rect', 'lined-process': 'lin-rect', 'lin-proc': 'lin-rect', 'lined-rectangle': 'lin-rect', 'shaded-process': 'lin-rect',
+  'win-pane': 'win-pane', 'internal-storage': 'win-pane', 'window-pane': 'win-pane',
+  'bow-rect': 'bow-rect', 'stored-data': 'bow-rect', 'bow-tie-rectangle': 'bow-rect',
+  'sl-rect': 'sl-rect', 'manual-input': 'sl-rect', 'sloped-rectangle': 'sl-rect',
+  'notch-pent': 'notch-pent', 'loop-limit': 'notch-pent', 'notched-pentagon': 'notch-pent',
+  tri: 'tri', extract: 'tri', triangle: 'tri', 'flip-tri': 'flip-tri', 'manual-file': 'flip-tri', 'flipped-triangle': 'flip-tri',
+  hourglass: 'hourglass', collate: 'hourglass', fork: 'fork', join: 'fork',
+  'sm-circ': 'sm-circ', start: 'sm-circ', 'small-circle': 'sm-circ',
+  'fr-circ': 'fr-circ', stop: 'fr-circ', 'framed-circle': 'fr-circ',
+  'f-circ': 'f-circ', junction: 'f-circ', 'filled-circle': 'f-circ',
+  'cross-circ': 'cross-circ', summary: 'cross-circ', 'crossed-circle': 'cross-circ',
+  bolt: 'bolt', 'com-link': 'bolt', 'lightning-bolt': 'bolt',
+  brace: 'brace', comment: 'brace', 'brace-l': 'brace', 'brace-r': 'brace-r', braces: 'braces',
+  flag: 'flag', 'paper-tape': 'flag', 'flag-shape': 'flag',
+  cloud: 'cloud', bang: 'bang', text: 'text'
+}
 const ARROWS = [
   ['-->', 'Arrow'], ['---', 'Line'], ['-.->', 'Dotted arrow'], ['-.-', 'Dotted line'],
   ['==>', 'Thick arrow'], ['===', 'Thick line'], ['--o', 'Circle end'], ['--x', 'Cross end'],
@@ -102,6 +155,8 @@ function build () {
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
+    '<div class="library" id="library"><input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<div class="lib-list" id="lib-list"></div></div>' +
     '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
     '<div class="notice" id="notice" hidden></div></div>' +
     '<div class="code"><div class="code-head">Mermaid</div>' +
@@ -121,7 +176,8 @@ function build () {
     pal.appendChild(b)
   }
   for (const [k, t] of ARROWS) $('arrow').add(new Option(t + '  ' + k, k))
-  for (const [k, t] of SHAPES) $('shape').add(new Option(t, k))
+  for (const [k, t] of SHAPES.concat(SHAPES11)) $('shape').add(new Option(t, k))
+  $('lib-search').addEventListener('input', buildLibrary)
 
   $('arrow').addEventListener('change', e => { S.arrow = e.target.value })
   $('line').addEventListener('change', e => {
@@ -200,13 +256,18 @@ function build () {
   svg.addEventListener('pointerleave', () => { if (!S.drag) setHover(null) })
   const wrap = $('wrap')
   wrap.addEventListener('keydown', onKey)
-  wrap.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/x-shape')) e.preventDefault() })
+  wrap.addEventListener('dragover', e => {
+    if (e.dataTransfer.types.includes('text/x-shape') || e.dataTransfer.types.includes('text/x-icon')) e.preventDefault()
+  })
   wrap.addEventListener('drop', e => {
     const shape = e.dataTransfer.getData('text/x-shape')
-    if (!shape) return
+    const icon = e.dataTransfer.getData('text/x-icon')
+    if (!shape && !icon) return
     e.preventDefault()
     const p = toDiagram(e)
-    addNode(shape, p.x - 50, p.y - 20, groupAt(p, new Set()))
+    const g = groupAt(p, new Set())
+    if (shape) addNode(shape, p.x - 50, p.y - 20, g)
+    else addIcon(icon, icon.split(':')[1].replace(/-/g, ' '), p.x - 40, p.y - 40, g)
   })
   wrap.addEventListener('wheel', e => {
     if (!e.ctrlKey) return
@@ -430,9 +491,93 @@ function redo () {
 function shapeInto (parent, shape, x, y, w, h) {
   const cls = { class: 'body' }
   const poly = pts => el('polygon', Object.assign({ points: pts.map(p => p.join(',')).join(' ') }, cls), parent)
+  const pth = (d, extra) => el('path', Object.assign({ d }, cls, extra || {}), parent)
+  const line = (x1, y1, x2, y2) => el('line', { x1, y1, x2, y2, class: 'body' }, parent)
   const r = x + w; const b = y + h; const cx = x + w / 2; const cy = y + h / 2
   const k = Math.min(16, w / 5)
+  const wave = Math.min(8, h / 5)
+  shape = ALIAS[shape] || shape
   switch (shape) {
+    case 'odd': return poly([[x, y], [r, y], [r, b], [x, b], [x + k, cy]])
+    case 'doc': return pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+    case 'lin-doc': {
+      pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+      return line(x + 10, y, x + 10, b - wave)
+    }
+    case 'tag-doc': {
+      pth(`M${x},${y} H${r} V${b - wave} Q${x + w * 0.75},${b - wave * 2.2} ${cx},${b - wave} T${x},${b - wave} Z`)
+      return pth(`M${r - 16},${b - wave * 1.4} L${r},${b - wave * 2.6}`)
+    }
+    case 'docs': {
+      pth(`M${x + 8},${y} H${r} V${b - wave - 8}`, { 'fill-opacity': 0 })
+      pth(`M${x + 4},${y + 4} H${r - 4} V${b - wave - 4}`, { 'fill-opacity': 0 })
+      return pth(`M${x},${y + 8} H${r - 8} V${b - wave} Q${x + (w - 8) * 0.75},${b - wave * 2.2} ${x + (w - 8) / 2},${b - wave} T${x},${b - wave} Z`)
+    }
+    case 'card': return poly([[x + 12, y], [r, y], [r, b], [x, b], [x, y + 12]])
+    case 'delay': return pth(`M${x},${y} H${r - h / 2} A${h / 2},${h / 2} 0 0 1 ${r - h / 2},${b} H${x} Z`)
+    case 'h-cyl': {
+      const e = Math.min(10, w / 6)
+      pth(`M${x + e},${y} H${r - e} A${e},${h / 2} 0 0 1 ${r - e},${b} H${x + e} A${e},${h / 2} 0 0 1 ${x + e},${y} Z`)
+      return pth(`M${r - e},${y} A${e},${h / 2} 0 0 0 ${r - e},${b}`, { 'fill-opacity': 0 })
+    }
+    case 'lin-cyl': {
+      const e = Math.min(8, h / 5)
+      pth(`M${x},${y + e} A${w / 2},${e} 0 0 1 ${r},${y + e} V${b - e} A${w / 2},${e} 0 0 1 ${x},${b - e} Z`)
+      pth(`M${x},${y + e} A${w / 2},${e} 0 0 0 ${r},${y + e}`, { 'fill-opacity': 0 })
+      return pth(`M${x},${y + e * 2.4} A${w / 2},${e} 0 0 0 ${r},${y + e * 2.4}`, { 'fill-opacity': 0 })
+    }
+    case 'display': return pth(`M${x},${cy} L${x + k},${y} H${r - h / 2} A${h / 2},${h / 2} 0 0 1 ${r - h / 2},${b} H${x + k} Z`)
+    case 'div-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return line(x, y + 12, r, y + 12) }
+    case 'st-rect': {
+      el('rect', Object.assign({ x: x + 8, y, width: w - 8, height: h - 8 }, cls), parent)
+      el('rect', Object.assign({ x: x + 4, y: y + 4, width: w - 8, height: h - 8 }, cls), parent)
+      return el('rect', Object.assign({ x, y: y + 8, width: w - 8, height: h - 8 }, cls), parent)
+    }
+    case 'tag-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return poly([[r - 14, b], [r, b], [r, b - 14]]) }
+    case 'lin-rect': { el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent); return line(x + 8, y, x + 8, b) }
+    case 'win-pane': {
+      el('rect', Object.assign({ x, y, width: w, height: h }, cls), parent)
+      line(x + 10, y, x + 10, b); return line(x, y + 10, r, y + 10)
+    }
+    case 'bow-rect': return pth(`M${x + 10},${y} H${r} A10,${h / 2} 0 0 0 ${r},${b} H${x + 10} A10,${h / 2} 0 0 1 ${x + 10},${y} Z`)
+    case 'sl-rect': return poly([[x, y + h * 0.3], [r, y], [r, b], [x, b]])
+    case 'notch-pent': return poly([[x + k, y], [r - k, y], [r, y + k], [r, b], [x, b], [x, y + k]])
+    case 'tri': return poly([[cx, y], [r, b], [x, b]])
+    case 'flip-tri': return poly([[x, y], [r, y], [cx, b]])
+    case 'hourglass': return poly([[x, y], [r, y], [x, b], [r, b]])
+    case 'fork': return el('rect', Object.assign({ x, y: cy - 5, width: w, height: 10, style: 'fill: var(--node-stroke)' }, cls), parent)
+    case 'sm-circ': { const rr = Math.min(w, h) / 2; return el('circle', Object.assign({ cx, cy, r: Math.min(rr, 14) }, cls), parent) }
+    case 'fr-circ': {
+      const rr = Math.min(14, Math.min(w, h) / 2)
+      el('circle', Object.assign({ cx, cy, r: rr }, cls), parent)
+      return el('circle', { cx, cy, r: rr - 5, class: 'body', style: 'fill: var(--node-stroke)' }, parent)
+    }
+    case 'f-circ': return el('circle', { cx, cy, r: 6, class: 'body', style: 'fill: var(--node-stroke)' }, parent)
+    case 'cross-circ': {
+      const rr = Math.min(w, h) / 2
+      el('circle', Object.assign({ cx, cy, r: rr }, cls), parent)
+      const q = rr * 0.707
+      line(cx - q, cy - q, cx + q, cy + q); return line(cx + q, cy - q, cx - q, cy + q)
+    }
+    case 'bolt': return pth(`M${x + w * 0.55},${y} L${x + w * 0.2},${cy + 4} H${cx} L${x + w * 0.45},${b} L${x + w * 0.8},${cy - 4} H${cx} Z`)
+    case 'brace': { el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent); return pth(`M${x + 12},${y} Q${x + 4},${y} ${x + 4},${y + 8} V${cy - 6} L${x},${cy} L${x + 4},${cy + 6} V${b - 8} Q${x + 4},${b} ${x + 12},${b}`, { 'fill-opacity': 0 }) }
+    case 'brace-r': { el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent); return pth(`M${r - 12},${y} Q${r - 4},${y} ${r - 4},${y + 8} V${cy - 6} L${r},${cy} L${r - 4},${cy + 6} V${b - 8} Q${r - 4},${b} ${r - 12},${b}`, { 'fill-opacity': 0 }) }
+    case 'braces': {
+      el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent)
+      pth(`M${x + 12},${y} Q${x + 4},${y} ${x + 4},${y + 8} V${cy - 6} L${x},${cy} L${x + 4},${cy + 6} V${b - 8} Q${x + 4},${b} ${x + 12},${b}`, { 'fill-opacity': 0 })
+      return pth(`M${r - 12},${y} Q${r - 4},${y} ${r - 4},${y + 8} V${cy - 6} L${r},${cy} L${r - 4},${cy + 6} V${b - 8} Q${r - 4},${b} ${r - 12},${b}`, { 'fill-opacity': 0 })
+    }
+    case 'flag': return pth(`M${x},${y + wave} Q${x + w / 4},${y - wave} ${cx},${y + wave} T${r},${y + wave} V${b - wave} Q${x + w * 0.75},${b + wave} ${cx},${b - wave} T${x},${b - wave} Z`)
+    case 'cloud': return pth(`M${x + w * 0.25},${b} A${w * 0.18},${h * 0.3} 0 0 1 ${x + w * 0.15},${cy} A${w * 0.2},${h * 0.32} 0 0 1 ${x + w * 0.38},${y + h * 0.18} A${w * 0.2},${h * 0.32} 0 0 1 ${x + w * 0.7},${y + h * 0.16} A${w * 0.18},${h * 0.3} 0 0 1 ${x + w * 0.88},${cy} A${w * 0.16},${h * 0.3} 0 0 1 ${x + w * 0.75},${b} Z`)
+    case 'bang': {
+      const pts = []
+      for (let i = 0; i < 16; i++) {
+        const a = i / 16 * Math.PI * 2; const f = i % 2 ? 0.72 : 1
+        pts.push([cx + Math.cos(a) * w / 2 * f, cy + Math.sin(a) * h / 2 * f])
+      }
+      return poly(pts)
+    }
+    case 'text': return el('rect', { x, y, width: w, height: h, class: 'body', style: 'fill: transparent; stroke: none' }, parent)
     case 'round': return el('rect', Object.assign({ x, y, width: w, height: h, rx: 10 }, cls), parent)
     case 'stadium': return el('rect', Object.assign({ x, y, width: w, height: h, rx: h / 2 }, cls), parent)
     case 'circle': return el('ellipse', Object.assign({ cx, cy, rx: w / 2, ry: h / 2 }, cls), parent)
@@ -461,6 +606,123 @@ function shapeInto (parent, shape, x, y, w, h) {
     }
     default: return el('rect', Object.assign({ x, y, width: w, height: h, rx: 2 }, cls), parent)
   }
+}
+
+// ── Icons ──
+//
+// Packs in Iconify's JSON: the built-in ones and those a team added to the
+// server. An icon is drawn from plain shape elements only: anything else
+// in a pack (scripts, links, foreign content, event attributes) is left out.
+
+const ICON_TAGS = new Set(['g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'])
+const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2',
+  'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray',
+  'stroke-miterlimit', 'fill-rule', 'clip-rule', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform'])
+
+S.icons = {}
+
+async function loadIcons () {
+  try {
+    const r = await api('/api/icons')
+    for (const p of r.json.packs || []) {
+      const res = await fetch(p.url)
+      S.icons[p.prefix] = await res.json()
+    }
+  } catch (_) {}
+  buildLibrary()
+  render()
+}
+
+function safeCopy (src, into) {
+  for (const c of src.childNodes) {
+    if (c.nodeType !== 1 || !ICON_TAGS.has(c.localName)) continue
+    const n = document.createElementNS(SVGNS, c.localName)
+    for (const a of c.attributes) {
+      const v = a.value
+      if (ICON_ATTRS.has(a.name) && !/url\(|javascript:|expression/i.test(v)) n.setAttribute(a.name, v)
+    }
+    into.appendChild(n)
+    safeCopy(c, n)
+  }
+}
+
+// Draw icon `ref` ("pack:name") at x, y in a size × size box.
+function iconInto (parent, ref, x, y, size) {
+  const [pfx, name] = String(ref).split(':')
+  const pack = S.icons[pfx]
+  const icon = pack && pack.icons && pack.icons[name]
+  if (!icon) {
+    el('rect', { x, y, width: size, height: size, rx: 6, class: 'missing-icon' }, parent)
+    return
+  }
+  const w = icon.width || pack.width || 24; const h = icon.height || pack.height || 24
+  const sc = size / Math.max(w, h)
+  const g = el('g', { class: 'icon', transform: `translate(${x + (size - w * sc) / 2},${y + (size - h * sc) / 2}) scale(${sc})` }, parent)
+  const doc = new DOMParser().parseFromString('<svg xmlns="' + SVGNS + '">' + icon.body + '</svg>', 'image/svg+xml')
+  if (doc.documentElement.localName === 'svg') safeCopy(doc.documentElement, g)
+}
+
+// ── Library ──
+
+function libraryItems () {
+  const items = []
+  for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
+  for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
+  const names = { infra: 'Infrastructure', circuit: 'Electrical' }
+  for (const [pfx, pack] of Object.entries(S.icons)) {
+    for (const name of Object.keys(pack.icons || {})) {
+      items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
+    }
+  }
+  return items
+}
+
+function buildLibrary () {
+  const lib = $('library')
+  if (!lib) return
+  const q = ($('lib-search').value || '').toLowerCase()
+  const list = $('lib-list')
+  list.innerHTML = ''
+  let group = null; let box = null
+  for (const it of libraryItems()) {
+    if (q && !(it.title.toLowerCase().includes(q) || it.value.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))) continue
+    if (it.group !== group) {
+      group = it.group
+      const h = document.createElement('div'); h.className = 'lib-head'; h.textContent = group
+      list.appendChild(h)
+      box = document.createElement('div'); box.className = 'lib-grid'
+      list.appendChild(box)
+    }
+    const b = document.createElement('button')
+    b.className = 'lib-item'; b.title = it.title + ' — click to add, Shift+click to change the selected boxes'
+    b.draggable = true; b.dataset.kind = it.kind; b.dataset.value = it.value
+    const sv = el('svg', { viewBox: '0 0 52 40' }, b)
+    if (it.kind === 'shape') shapeInto(sv, it.value, 4, 6, 44, 28)
+    else iconInto(sv, it.value, 10, 4, 32)
+    const cap = document.createElement('span'); cap.textContent = it.title
+    b.appendChild(cap)
+    b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-' + it.kind, it.value) })
+    b.addEventListener('click', e => {
+      if (e.shiftKey && selNodes().length) {
+        const ops = selNodes().map(id => it.kind === 'shape' ? { type: 'shape', id, shape: it.value } : { type: 'icon', id, icon: it.value })
+        op(ops)
+      } else if (it.kind === 'shape') addAtView(it.value)
+      else addIconAtView(it.value, it.title)
+    })
+    box.appendChild(b)
+  }
+}
+
+function addIconAtView (icon, title) {
+  const w = $('wrap')
+  addIcon(icon, title, (w.scrollLeft + w.clientWidth / 2) / S.zoom - 40, (w.scrollTop + w.clientHeight / 2) / S.zoom - 40, null)
+}
+
+async function addIcon (icon, title, x, y, group) {
+  const id = await op({ type: 'add', icon, label: title.charAt(0).toUpperCase() + title.slice(1), x: snapV(x), y: snapV(y), group: group || undefined })
+  if (!id) return
+  S.sel.clear(); S.selEdges.clear(); S.sel.add(id)
+  render()
 }
 
 function textInto (parent, label, cx, cy, cls) {
@@ -829,9 +1091,22 @@ function render () {
   for (const n of sc.nodes) {
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
-    shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
-    for (const b of e.querySelectorAll('.body')) paint(b, n.style)
-    paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+    if (n.icon || n.img) {
+      // The picture above, the text under it; a form behind the picture.
+      const size = Math.min(48, n.w - 16, n.h - 28)
+      const ix = n.x + (n.w - size) / 2; const iy = n.y + 4
+      el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, class: 'hitbox' }, e)
+      if (n.form === 'square' || n.form === 'rounded') el('rect', { x: ix - 4, y: iy - 4, width: size + 8, height: size + 8, rx: n.form === 'rounded' ? 8 : 0, class: 'body' }, e)
+      if (n.form === 'circle') el('circle', { cx: ix + size / 2, cy: iy + size / 2, r: size / 2 + 6, class: 'body' }, e)
+      if (n.icon) iconInto(e, n.icon, ix, iy, size)
+      else if (/^(https?:|data:image\/)/.test(n.img)) el('image', { href: n.img, x: ix, y: iy, width: size, height: size }, e)
+      for (const b of e.querySelectorAll('.body')) paint(b, n.style)
+      paintText(textInto(e, n.label, n.x + n.w / 2, iy + size + 4 + 9 * n.label.split('\n').length), n.style)
+    } else {
+      shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
+      for (const b of e.querySelectorAll('.body')) paint(b, n.style)
+      paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
+    }
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
   const over = el('g', { id: 'overlay' }, svg)
@@ -1418,6 +1693,10 @@ async function paste () {
 }
 
 // For tests and for a page that hosts the editor: nothing is on its way.
+// For tests: add a pack, draw an icon.
+window.__iconTest = (pfx, pack) => { S.icons[pfx] = pack }
+window.__drawIcon = (g, ref) => iconInto(g, ref, 0, 0, 24)
+
 window.diagramState = () => ({ sel: [...S.sel], selEdges: [...S.selEdges], status: $('status').textContent, name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
 window.diagramIdle = () => !S.saving && S.source === S.saved && !S.drag && !S.conflict
 
@@ -1426,4 +1705,5 @@ window.addEventListener('beforeunload', e => {
 })
 
 build()
+loadIcons()
 open(decodeURIComponent(location.hash.slice(1)) || 'main')

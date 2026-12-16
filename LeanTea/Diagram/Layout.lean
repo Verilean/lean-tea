@@ -48,6 +48,10 @@ def defaultSize (n : Node) : Nat × Nat :=
   let tw := lines.foldl (fun a l => max a (width l)) 0
   let w := snapUp (min 320 (max 100 (tw + 40)))
   let h := snapUp (40 + 18 * (lines.length - 1))
+  if n.icon.isSome || n.img.isSome then
+    /- The picture above, the text under it. -/
+    (snapUp (max 80 (tw + 16)), snapUp (60 + 18 * lines.length))
+  else
   match n.shape with
   | .rhombus => (snapUp (w + 40), snapUp (h + 40))
   | .circle | .dblCircle => let s := max w h; (s, s)
@@ -155,6 +159,29 @@ private def autoAll (g : Graph) : Array Box := Id.run do
       let (w, h) := dims[i]!
       out := out.set! i (if horizontal then { x := a, y := c, w, h } else { x := c, y := a, w, h })
       c := c + breadthOf i + 60
+  /- A group takes a band across the ranks it spans; a box of those
+     ranks that is not in it moves past the band, so no group's box
+     covers a box it does not hold. Outer groups first. -/
+  let cross (b : Box) : Int × Int := if horizontal then (b.y, b.y + b.h) else (b.x, b.x + b.w)
+  let shift (b : Box) (d : Int) : Box := if horizontal then { b with y := b.y + d } else { b with x := b.x + d }
+  let inGroup (i : Nat) (gid : String) : Bool := (groupPath g g.nodes[i]!.parent).contains gid
+  for _ in [0:3] do
+    for gr in g.groups do
+      let members := (List.range n).filter (inGroup · gr.id)
+      if members.isEmpty then continue
+      let lo := members.foldl (fun m i => min m (cross out[i]!).1) (cross out[members[0]!]!).1 - 40
+      let hi := members.foldl (fun m i => max m (cross out[i]!).2) (cross out[members[0]!]!).2 + 40
+      let r0 := members.foldl (fun m i => min m rk[i]!) rk[members[0]!]!
+      let r1 := members.foldl (fun m i => max m rk[i]!) rk[members[0]!]!
+      for i in [0:n] do
+        if inGroup i gr.id || rk[i]! < r0 || rk[i]! > r1 then continue
+        let (a, b) := cross out[i]!
+        if b > lo && a < hi then
+          /- Past the band, and everything after it in its rank with it. -/
+          let d := hi + 20 - a
+          for j in [0:n] do
+            if rk[j]! == rk[i]! && !inGroup j gr.id && (cross out[j]!).1 ≥ a then
+              out := out.set! j (shift out[j]! d)
   /- Move everything to start at (40, 40), on the grid. -/
   let minX := out.foldl (fun m b => min m b.x) 0
   let minY := out.foldl (fun m b => min m b.y) 0
@@ -240,7 +267,8 @@ def scene (src : String) : Json :=
     let (nodeStyles, linkStyles) := styles d g
     let sj (ps : Array (String × String)) : Json := Json.mkObj (ps.toList.map fun (k, v) => (k, Json.str v))
     let nodes := (g.nodes.zip bs).map fun (n, b) =>
-      Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shape.name),
+      Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shapeName.getD n.shape.name),
+        ("icon", jStr? n.icon), ("form", jStr? n.form), ("img", jStr? n.img),
         ("cls", jStr? n.cls), ("parent", jStr? n.parent),
         ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("placed", n.pos.isSome),
         ("style", sj (nodeStyles.getD n.id #[]))]
