@@ -310,6 +310,16 @@ def spec : Spec := group "Diagram editor in a browser" [
       " return JSON.stringify({ html: g.innerHTML, pwned: !!window.__pwned }) })()")
     expect "only the path, without its handler" (contains out "<path" && !contains out "onclick" && !contains out "script" && !contains out "foreignObject" && !contains out "image" && contains out "\"pwned\":false") out
   ,
+  it "double-clicking a box edits its text in place" do
+    let (nx, ny) ← center (nodeSel "n1")
+    doubleClickAt nx ny
+    waitFor ".inline-edit"
+    discard <| evaluate "document.querySelector('.inline-edit').select()"
+    typeText "Renamed"
+    key "Enter"
+    waitCode "n1[Renamed]"
+    settled
+  ,
   it "typing on a selected box replaces its text" do
     let (bx, by_) ← center (nodeSel "B")
     clickAt bx by_
@@ -357,6 +367,37 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "undo brings it back" ok "yes"
     settled
     discard <| evaluate "document.getElementById('history-close').click()"
+  ,
+  it "a link's text is edited in place and dragged along the link" do
+    /- A link whose middle no box covers. -/
+    let pick ← js ("(() => { for (const p of document.querySelectorAll('.edge path.hit')) {" ++
+      " p.scrollIntoView({ block: 'nearest', inline: 'nearest' });" ++
+      " const L = p.getTotalLength(); const q = p.getPointAtLength(L / 2); const m = p.getScreenCTM();" ++
+      " const x = q.x * m.a + m.e, y = q.y * m.d + m.f; const h = document.elementFromPoint(x, y);" ++
+      " if (h && h.closest('.edge') === p.closest('.edge')) return JSON.stringify([+p.dataset.edge, x, y]); }" ++
+      " return 'none' })()")
+    let (i, ex, ey) ← match Lean.Json.parse pick with
+      | .ok (.arr #[.num i, .num x, .num y]) => pure (i.mantissa.toNat, x.toFloat, y.toFloat)
+      | _ => throw s!"no free link: {pick}"
+    doubleClickAt ex ey
+    try waitFor ".inline-edit"
+    catch _ =>
+      let probe := "(() => { const e = document.elementFromPoint(" ++ toString ex ++ ", " ++ toString ey ++
+        "); return e ? e.outerHTML.slice(0, 200) : 'none' })()"
+      throw s!"edge {i} at ({ex},{ey}): hit {← js probe}; state {← js "JSON.stringify(window.diagramState())"}"
+    typeText "yes"
+    key "Enter"
+    try waitCode "|yes|"
+    catch _ => throw s!"edge {i}: {← code} / {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let (lx, ly) ← center s!".edge[data-edge=\"{i}\"] .elabel rect"
+    let pt ← js s!"(() => \{ const p = document.querySelector('.edge[data-edge=\"{i}\"] path.line'); const q = p.getPointAtLength(p.getTotalLength() * 0.15); const m = p.getScreenCTM(); return JSON.stringify([q.x * m.a + m.e, q.y * m.d + m.f]) })()"
+    let (px, py) ← match Lean.Json.parse pt with
+      | .ok (.arr #[.num x, .num y]) => pure (x.toFloat, y.toFloat)
+      | _ => throw s!"no point: {pt}"
+    dragFromTo lx ly px py
+    waitCode "%% @label "
+    settled
   ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"

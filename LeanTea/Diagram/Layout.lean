@@ -293,7 +293,8 @@ def scene (src : String) : Json :=
     let edges := g.edges.mapIdx fun i e =>
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
-        ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[]))]
+        ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[])),
+        ("labelAt", match e.labelAt with | some k => (k : Json) | none => Json.null)]
     Json.mkObj [("flowchart", true), ("kind", if arch then "architecture" else "flowchart"), ("dir", g.dir), ("grid", grid),
       ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
 

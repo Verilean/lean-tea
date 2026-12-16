@@ -415,6 +415,7 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
       if ids.contains t || ids.any (fun i => (g.inside i).contains t) then throw "a group cannot go into itself"
     return (render (mapItems ls fun it => if ids.contains it.id then { it with parent := target } else it), none)
   | .setShapeName .. | .setShape .. => throw "an architecture service is drawn by its icon; change the icon"
+  | .setLabelAt .. => throw "architecture links have no text"
   | .setFold gid folded =>
     unless (g.group? gid).isSome do throw s!"no group {gid}"
     return (render (setMetaLine ls (fun k => match k with | .fold x => x == gid | _ => false)

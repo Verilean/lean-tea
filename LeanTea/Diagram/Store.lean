@@ -114,6 +114,11 @@ def opOfJson (j : Json) : Except String Op := do
   | "label" => return .setLabel (← str? j "id") (← str? j "label")
   | "shape" => return .setShapeName (← str? j "id") (← str? j "shape")
   | "icon" => return .setIcon (← str? j "id") (← str? j "icon") (strOpt j "form")
+  | "labelAt" =>
+    let at_ := match j.getObjVal? "at" with
+      | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then some n.mantissa.toNat else none
+      | _ => none
+    return .setLabelAt (← nat? j "index") at_
   | "fold" =>
     let folded := match j.getObjVal? "folded" with | .ok (.bool b) => b | _ => true
     return .setFold (← str? j "id") folded

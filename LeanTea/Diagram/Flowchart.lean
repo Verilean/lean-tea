@@ -130,6 +130,9 @@ inductive LineKind where
   | port (src dst out in_ : String)
   /-- `%% @fold gid`: the group is shown folded, as one box. -/
   | fold (gid : String)
+  /-- `%% @label src dst N`: where a link's text sits along it, in
+      thousandths of its length from `src`. -/
+  | labelAt (src dst : String) (at_ : Nat)
   | stmts (ss : Array Stmt)
   deriving BEq, Repr, Inhabited
 
@@ -402,6 +405,10 @@ private def parsePos? (body : String) : Option LineKind :=
   | ["@route", a, b, st] => if routeStyles.contains st then some (.route a b st) else none
   | ["@port", a, b, o, i] => if sides.contains o && sides.contains i then some (.port a b o i) else none
   | ["@fold", g] => some (.fold g)
+  | ["@label", a, b, n] => do
+    let k ← n.toNat?
+    if k > 1000 then none
+    return .labelAt a b k
   | "@via" :: a :: b :: pts => do
     let ps ← pts.mapM parsePoint?
     if ps.isEmpty then none
@@ -499,6 +506,7 @@ def LineKind.print (indent : String) : LineKind → String
   | .via a b pts => s!"%% @via {a} {b} " ++ " ".intercalate (pts.toList.map fun (x, y) => s!"{x},{y}")
   | .port a b o i => s!"%% @port {a} {b} {o} {i}"
   | .fold g => s!"%% @fold {g}"
+  | .labelAt a b k => s!"%% @label {a} {b} {k}"
   | .stmts ss => "\n".intercalate (ss.toList.map (indent ++ ·.print))
 
 def mkLine (indent : String) (k : LineKind) : Line :=
@@ -546,6 +554,8 @@ structure Edge where
   via : Array (Int × Int) := #[]
   /-- Sides the link leaves and enters by. -/
   ports : String × String := ("auto", "auto")
+  /-- Where its text sits, in thousandths of its length (`%% @label`). -/
+  labelAt : Option Nat := none
   deriving Repr, Inhabited
 
 structure Group where
@@ -635,6 +645,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let mut vias : Std.HashMap (String × String) (Array (Int × Int)) := {}
   let mut ports : Std.HashMap (String × String) (String × String) := {}
   let mut folds : Std.HashSet String := {}
+  let mut labelAts : Std.HashMap (String × String) Nat := {}
   for i in [0:d.lines.size] do
     match d.lines[i]!.kind with
     | .header h => dir := h
@@ -643,6 +654,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
     | .via a b pts => vias := vias.insert (a, b) pts
     | .port a b o i => ports := ports.insert (a, b) (o, i)
     | .fold gid => folds := folds.insert gid
+    | .labelAt a b k => labelAts := labelAts.insert (a, b) k
     | .stmts ss =>
       for si in [0:ss.size] do
         if let .chain c := ss[si]! then
@@ -678,7 +690,7 @@ def Doc.graph (d : Doc) : Graph := Id.run do
   let dflt := routes.getD ("*", "*") "elbow"
   edges := edges.map fun e =>
     { e with route := routes.getD (e.src, e.dst) dflt, via := vias.getD (e.src, e.dst) #[],
-             ports := ports.getD (e.src, e.dst) ("auto", "auto") }
+             ports := ports.getD (e.src, e.dst) ("auto", "auto"), labelAt := labelAts.get? (e.src, e.dst) }
   let nodes := order.map fun id =>
     let n := info.getD id { id, label := id }
     let p := pos.get? id

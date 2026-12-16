@@ -222,6 +222,11 @@ def editing : LSpec := group "Edits write only what they must" [
     (ok (apply sample (.setFold "g1" true)) == sample ++ "%% @fold g1\n" &&
      ok (apply (sample ++ "%% @fold g1\n") (.setFold "g1" false)) == sample &&
      ((parse (sample ++ "%% @fold g1\n")).graph.group? "g1").map (·.folded) == some true),
+  it "where a link's text sits: one comment, read back on the link"
+    (let t := ok (apply sample (.setLabelAt 1 (some 250)))
+     t == sample ++ "%% @label B C 250\n" && ((parse t).graph.edges[1]?.bind (·.labelAt)) == some 250 &&
+     ok (apply t (.setLabelAt 1 none)) == sample &&
+     (ok (apply sample (.setLabelAt 1 (some 1001)))).startsWith "ERROR"),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]

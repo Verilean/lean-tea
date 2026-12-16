@@ -186,3 +186,4 @@ body {
 .canvas .fold-toggle rect { fill: var(--bg); stroke: var(--group-stroke); cursor: pointer; }
 .canvas .fold-toggle path { stroke: var(--group-stroke); stroke-width: 1.6; pointer-events: none; }
 .canvas .fold-count { font-size: 11px; fill: var(--muted); pointer-events: none; }
+.canvas .elabel { cursor: grab; }

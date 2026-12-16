@@ -57,6 +57,9 @@ inductive Op where
   | setIcon (id icon : String) (form : Option String)
   /-- Show a group folded (one box) or open. -/
   | setFold (gid : String) (folded : Bool)
+  /-- Where a link's text sits along it, in thousandths from its start
+      (none: the middle). -/
+  | setLabelAt (edge : Nat) (at_ : Option Nat)
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -126,6 +129,7 @@ private def dropPos (d : Doc) (ids : Std.HashSet String) : Doc :=
       | .pos i _ _ _ => !ids.contains i
       | .route a b _ | .via a b _ | .port a b _ _ => !ids.contains a && !ids.contains b
       | .fold gid => !ids.contains gid
+      | .labelAt a b _ => !ids.contains a && !ids.contains b
       | _ => true }
 
 /-- Replace the comment line `same` finds with `k`, or add `k` at the
@@ -600,6 +604,11 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     let d := setMeta d (isVia e.src e.dst) none
     return (d.render, none)
   | .setStyle .. => throw "styles are set by apply"
+  | .setLabelAt i at_ =>
+    let some e := g.edges[i]? | throw s!"no edge {i}"
+    if at_.any (· > 1000) then throw "a place along a link is 0 to 1000"
+    return ((setMeta d (fun k => match k with | .labelAt x y _ => x == e.src && y == e.dst | _ => false)
+      (at_.map (LineKind.labelAt e.src e.dst ·))).render, none)
   | .setFold gid folded =>
     unless (g.group? gid).isSome do throw s!"no group {gid}"
     let k := if folded then some (LineKind.fold gid) else none

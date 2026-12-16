@@ -57,7 +57,7 @@ built), **planned**.
 | 4.5 | Elbow routing that goes around boxes instead of through them; parallel links are spread apart. | done |
 | 4.6 | Waypoints: drag the dot on a part of a selected link to add a bend, drag a bend to move it, double-click a bend to remove it. | done |
 | 4.7 | Reconnect: drag either end of a selected link to another box (and side). | done |
-| 4.8 | Link text edited in place; the text sits on the link and can be moved along it. | in place done |
+| 4.8 | Link text edited in place; the text sits on the link and can be dragged along it (`%% @label SRC DST N`). | done |
 | 4.9 | Jump-overs where links cross. | done |
 
 ## 5. Groups (containers)
@@ -69,7 +69,7 @@ built), **planned**.
 | 5.3 | Drop boxes into a group, or out of all groups, by dragging; the target group is highlighted. | done |
 | 5.4 | Rename a group by double-clicking its title. | done |
 | 5.5 | Fold a group into one box and open it again (`%% @fold`); links to what it holds go to its box. | done |
-| 5.6 | Links to and from a group. | done (drawn); creating by drag done |
+| 5.6 | Links to and from a group, drawn and made by dragging. | done |
 
 ## 6. Arranging
 

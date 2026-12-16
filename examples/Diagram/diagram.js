@@ -275,7 +275,9 @@ function build () {
   // The picture is drawn again on every press, so the two presses of a
   // double click land on different elements and no dblclick comes:
   // count them on mousedown instead.
-  svg.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 2) onDouble(e) })
+  // preventDefault: the press would otherwise move the focus to the
+  // canvas after the text field opened, and close it at once.
+  svg.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 2) { e.preventDefault(); onDouble(e) } })
   svg.addEventListener('pointerleave', () => { if (!S.drag) setHover(null) })
   const wrap = $('wrap')
   wrap.addEventListener('keydown', onKey)
@@ -1115,12 +1117,19 @@ function render () {
   S.plans = routeAll(view, boxes)
   for (const p of S.plans) {
     const ed = p.ed
-    const d = p.d; const mid = p.mid
+    const d = p.d
     const k = ed.kind
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
     const line = el('path', { class: 'line', d }, e)
     paint(line, ed.style, true)
+    // Text moved along the link sits there (thousandths of its length).
+    let mid = p.mid
+    if (ed.labelAt !== null && ed.labelAt !== undefined && ed.label) {
+      const L = line.getTotalLength()
+      const q = line.getPointAtLength(L * ed.labelAt / 1000)
+      mid = [q.x, q.y]
+    }
     const end = k[k.length - 1]
     if (end === '>') line.setAttribute('marker-end', 'url(#m-arrow)')
     else if (end === 'o') line.setAttribute('marker-end', 'url(#m-circle)')
@@ -1128,9 +1137,9 @@ function render () {
     if (k[0] === '<') line.setAttribute('marker-start', 'url(#m-arrow)')
     el('path', { class: 'hit', d, 'data-edge': ed.i }, e)
     if (ed.label) {
-      const lg = el('g', { class: 'elabel', 'data-edge': ed.i }, e)
+      const lg = el('g', { class: 'elabel', 'data-edge': ed.i, 'data-label': ed.i }, e)
       const w = Math.max(24, ed.label.length * 7 + 12)
-      el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i }, lg)
+      el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i, 'data-label': ed.i }, lg)
       paintText(textInto(lg, ed.label, mid[0], mid[1]), ed.style)
     }
   }
@@ -1476,6 +1485,9 @@ function onDown (e) {
   $('wrap').focus({ preventScroll: true })
   const p = toDiagram(e)
   const t = e.target
+  // The second press of a double click starts nothing here: the double
+  // click handler takes it (except on a bend, which it removes).
+  if (e.detail >= 2 && t.dataset.bend === undefined) return
   if (t.dataset.fold) {
     const g = S.scene.groups.find(x => x.id === t.dataset.fold)
     if (g) op({ type: 'fold', id: g.id, folded: !g.folded })
@@ -1503,6 +1515,11 @@ function onDown (e) {
     }
     S.drag = { kind: 'bend', i: ed.i, k, via, moved: t.dataset.addbend !== undefined }
     ed.via = via
+  } else if (t.dataset.label !== undefined && e.detail < 2) {
+    const i = +t.dataset.label
+    if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
+    S.selEdges.add(i)
+    S.drag = { kind: 'label', i, moved: false }
   } else if (t.closest('[data-edge]') && !t.closest('.node')) {
     const i = +t.closest('[data-edge]').dataset.edge
     if (!e.shiftKey) { S.sel.clear(); S.selEdges.clear() }
@@ -1580,6 +1597,20 @@ function onMove (e) {
       if (n.x >= x0 && n.y >= y0 && n.x + n.w <= x1 && n.y + n.h <= y1) S.sel.add(n.id)
     }
     render()
+  } else if (d.kind === 'label') {
+    // The nearest place along the link.
+    const path = $('svg').querySelector('.edge[data-edge="' + d.i + '"] path.line')
+    if (!path) return
+    const L = path.getTotalLength()
+    let best = 0; let bd = Infinity
+    for (let k = 0; k <= 200; k++) {
+      const q = path.getPointAtLength(L * k / 200)
+      const dd = (q.x - p.x) ** 2 + (q.y - p.y) ** 2
+      if (dd < bd) { bd = dd; best = k * 5 }
+    }
+    S.scene.edges[d.i].labelAt = best
+    d.at = best; d.moved = true
+    render()
   } else if (d.kind === 'bend') {
     d.via[d.k] = { x: snapV(p.x), y: snapV(p.y) }
     S.scene.edges[d.i].via = d.via
@@ -1654,6 +1685,9 @@ async function onUp (e) {
   } else if (d.kind === 'bend') {
     if (d.moved) await op({ type: 'via', index: d.i, points: d.via })
     else render()
+  } else if (d.kind === 'label') {
+    if (d.moved) await op({ type: 'labelAt', index: d.i, at: d.at })
+    else render()
   } else if (d.kind === 'resize') {
     const n = boxOf(d.id)
     render()
@@ -1664,11 +1698,19 @@ async function onUp (e) {
 
 function onDouble (e) {
   if (!S.scene || !S.scene.flowchart) return
-  const t = e.target
-  if (t.dataset.bend !== undefined || t.dataset.addbend !== undefined || t.dataset.end) return
+  // The first press captured the pointer for a drag, so the event may be
+  // aimed at the canvas: look at what is under the pointer instead.
+  const t = document.elementFromPoint(e.clientX, e.clientY) || e.target
+  if (t.dataset.bend !== undefined || t.dataset.end) return
   const p = toDiagram(e)
   const nodeEl = t.closest('.node')
-  const edgeEl = t.closest('[data-edge]')
+  let edgeEl = t.closest('[data-edge]')
+  // A double click on a link, even where a handle of the selected link
+  // lies on it, edits the link's text.
+  if (!nodeEl && (!edgeEl || t.dataset.addbend !== undefined)) {
+    const pt = new DOMPoint(p.x, p.y)
+    edgeEl = [...$('svg').querySelectorAll('.edge path.hit')].find(h => h.isPointInStroke(pt)) || null
+  }
   if (nodeEl) {
     const n = boxOf(nodeEl.dataset.id)
     editText(n.label, n, text => op({ type: 'label', id: n.id, label: text }))
