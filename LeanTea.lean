@@ -51,6 +51,7 @@ import LeanTea.Cdp
 import LeanTea.WebSpec
 import LeanTea.Template
 import LeanTea.Markdown
+import LeanTea.Diagram.Layout
 import LeanTea.Llm.Openai
 import LeanTea.Llm.McpOrchestrator
 import LeanTea.Llm.ChatStore

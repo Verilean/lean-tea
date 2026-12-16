@@ -745,6 +745,12 @@ lean_exe pure_spec where
   srcDir := "examples"
   root := `Tests.PureSpec
 
+/-- Mermaid flowcharts: reading and writing back, edits made on the
+    picture, and layout (`LeanTea.Diagram`). -/
+lean_exe diagram_spec where
+  srcDir := "examples"
+  root := `Tests.DiagramSpec
+
 /-- Offline tests for `LeanTea.Vision` (parsing, frames, image FFI,
     ANSI rendering, script actions, answer-cache replay). No model. -/
 lean_exe vision_spec where

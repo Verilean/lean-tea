@@ -1,0 +1,193 @@
+import LeanTea
+import LeanTea.Diagram.Layout
+
+/-! # diagram_spec — flowchart text, edits on the picture, layout
+
+Reading Mermaid flowcharts and writing them back unchanged; the picture
+they describe (nodes, links, groups, with Mermaid's rule for which group
+a node is in); each edit and the exact text it leaves; and the places
+found for boxes nobody placed. -/
+
+open LeanTea.Diagram LeanTea.LSpec
+
+namespace DiagramSpec
+
+def sample : String :=
+  "flowchart LR\n" ++
+  "  %% a comment\n" ++
+  "  A[Start] --> B{Is it?}\n" ++
+  "  B -- Yes --> C(OK)\n" ++
+  "  B -->|No| D[(DB)] & E\n" ++
+  "  subgraph g1 [My group]\n" ++
+  "    C\n" ++
+  "    subgraph g2\n" ++
+  "      E\n" ++
+  "    end\n" ++
+  "  end\n" ++
+  "  A -.-> E; E ==> A\n" ++
+  "  style B fill:#f9f\n" ++
+  "  classDef hot fill:#f00\n" ++
+  "%% @pos A 20 40\n"
+
+def g := (parse sample).graph
+
+def ok (r : Except String (String × Option String)) : String :=
+  match r with | .ok (s, _) => s | .error e => "ERROR " ++ e
+
+def newId (r : Except String (String × Option String)) : Option String :=
+  match r with | .ok (_, i) => i | .error _ => none
+
+def parents (src : String) : List (String × Option String) :=
+  ((parse src).graph.nodes.map fun n => (n.id, n.parent)).toList
+
+def nodeOf (src id : String) : Option Node := (parse src).graph.node? id
+
+/-- `sample` with `old` (one whole line, or several) replaced by `new`. -/
+def with_ (old new : String) : String := sample.replace old new
+
+def reading : LSpec := group "Reading" [
+  it "text is written back exactly as it was read" ((parse sample).render == sample),
+  it "CRLF line ends and a missing final newline read the same"
+    ((parse "flowchart TD\r\n  A --> B").graph.edges.size == 1),
+  it "the direction, with TD as TB" (g.dir == "LR" && (parse "graph TD\nA-->B").graph.dir == "TB"),
+  it "nodes in the order they first appear, with text and shape"
+    ((g.nodes.map fun n => (n.id, n.label, n.shape.name)).toList ==
+      [("A", "Start", "rect"), ("B", "Is it?", "decision"), ("C", "OK", "round"),
+       ("D", "DB", "cylinder"), ("E", "E", "rect")]),
+  it "every shape's brackets read back as that shape"
+    (Shape.all.all fun sh =>
+      let (o, c) := sh.delims
+      ((parse s!"flowchart TB\n  X{o}hi{c}").graph.node? "X").map (·.shape) == some sh),
+  it "quoted text with brackets, and #quot;"
+    ((nodeOf "flowchart TB\n  X[\"a [b] #quot;c#quot;\"]" "X").map (·.label) == some "a [b] \"c\""),
+  it "links: kinds, |text| and -- text --> forms, & fans out"
+    ((g.edges.map fun e => (e.src, e.dst, e.kind, e.label)).toList ==
+      [("A", "B", "-->", none), ("B", "C", "-->", some "Yes"), ("B", "D", "-->", some "No"),
+       ("B", "E", "-->", some "No"), ("A", "E", "-.->", none), ("E", "A", "==>", none)]),
+  it "dotted and thick text forms"
+    (((parse "flowchart TB\n  A -. maybe .-> B\n  C == big ==> D").graph.edges.map
+      fun e => (e.kind, e.label)).toList == [("-.->", some "maybe"), ("==>", some "big")]),
+  it "a dash inside an id, and a class suffix"
+    (((parse "flowchart TB\n  a-b:::hot --> c").graph.nodes.map fun n => (n.id, n.cls)).toList ==
+      [("a-b", some "hot"), ("c", none)]),
+  it "groups, nested, with titles" ((g.groups.map fun x => (x.id, x.title, x.parent)).toList ==
+      [("g1", "My group", none), ("g2", "g2", some "g1")]),
+  it "a node is in the inner group, not the outer one" (parents sample ==
+      [("A", none), ("B", none), ("C", some "g1"), ("D", none), ("E", some "g2")]),
+  it "named in two sibling groups, a node stays in the first to end"
+    (parents "flowchart TB\n  subgraph a\n    X\n  end\n  subgraph b\n    X\n  end\n" == [("X", some "a")]),
+  it "a group named in another group is nested in it"
+    (((parse "flowchart TB\n  subgraph a\n    X\n  end\n  subgraph b\n    a\n  end\n").graph.group? "a").bind (·.parent) == some "b"),
+  it "positions come from %% @pos" ((g.node? "A").bind (·.pos) == some (20, 40)),
+  it "other diagrams are kept as text and have no picture"
+    (!(parse "sequenceDiagram\n  A->>B: hi\n").isFlowchart &&
+      (parse "sequenceDiagram\n  A->>B: hi\n").render == "sequenceDiagram\n  A->>B: hi\n")
+]
+
+def editing : LSpec := group "Edits write only what they must" [
+  it "move: one @pos line per box, the rest untouched"
+    (ok (apply sample (.move #[("A", 40, 60), ("B", 200, 60)])) ==
+      with_ "%% @pos A 20 40\n" "%% @pos A 40 60\n%% @pos B 200 60\n"),
+  it "resize keeps the place and writes the size"
+    (ok (apply sample (.resize "A" 20 40 160 60)) == with_ "%% @pos A 20 40\n" "%% @pos A 20 40 160 60\n"),
+  it "add: a line in the group, at its indentation, and its place"
+    (ok (apply sample (.addNode "New box" .rect 100 100 (some "g2"))) ==
+      (with_ "    subgraph g2\n" "    subgraph g2\n      n1[New box]\n") ++ "%% @pos n1 100 100\n" &&
+     newId (apply sample (.addNode "x" .rect 0 0 none)) == some "n1"),
+  it "connect: one line after the last statement"
+    (ok (apply sample (.connect "C" "D" "-->" (some "go"))) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  C -->|go| D\n"),
+  it "rename: the text inside the brackets, quoted when it needs quotes"
+    (ok (apply sample (.setLabel "B" "Really [sure]?")) ==
+      with_ "B{Is it?}" "B{\"Really [sure]?\"}"),
+  it "rename a node that had no text gives its first mention one"
+    (ok (apply "flowchart TB\n  A --> B\n  B --> C\n" (.setLabel "B" "Bee")) ==
+      "flowchart TB\n  A --> B[Bee]\n  B --> C\n"),
+  it "rename a group: its title" (ok (apply sample (.setLabel "g1" "Renamed")) ==
+      with_ "subgraph g1 [My group]" "subgraph g1 [Renamed]"),
+  it "shape change keeps the text" (ok (apply sample (.setShape "B" .hexagon)) ==
+      with_ "B{Is it?}" "B{{Is it?}}"),
+  it "arrow change on a one-to-one link rewrites that statement"
+    (ok (apply sample (.setEdge 0 "-.->" (some "maybe"))) ==
+      with_ "  A[Start] --> B{Is it?}\n" "  A[Start] -.->|maybe| B{Is it?}\n"),
+  it "delete a node: its links, its style and its place go; nodes it linked stay"
+    (ok (apply sample (.delete #["B"] #[])) ==
+      "flowchart LR\n  %% a comment\n  A[Start]\n  C(OK)\n  D[(DB)]\n  subgraph g1 [My group]\n    C\n" ++
+      "    subgraph g2\n      E\n    end\n  end\n  A -.-> E; E ==> A\n  classDef hot fill:#f00\n%% @pos A 20 40\n"),
+  it "delete one link of an & fan-out"
+    (ok (apply sample (.delete #[] #[3])) == with_ "  B -->|No| D[(DB)] & E\n" "  B -->|No| D[(DB)]\n"),
+  it "delete a group with what is in it"
+    ((parse (ok (apply sample (.delete #["g1"] #[])))).graph.nodes.map (·.id) == #["A", "B", "D"] &&
+     (parse (ok (apply sample (.delete #["g1"] #[])))).graph.groups.isEmpty),
+  it "group: a new block at the top takes the nodes"
+    (parents (ok (apply sample (.group #["A", "D"] "Pair"))) ==
+      [("A", some "g3"), ("D", some "g3"), ("B", none), ("C", some "g1"), ("E", some "g2")] &&
+     newId (apply sample (.group #["A", "D"] "Pair")) == some "g3"),
+  it "group nodes of one group: the new group is inside it"
+    (((parse (ok (apply sample (.group #["C"] "Inner")))).graph.group? "g3").bind (·.parent) == some "g1"),
+  it "ungroup: the block's lines stay, one step less indented"
+    (ok (apply sample (.ungroup "g2")) == with_ "    subgraph g2\n      E\n    end\n" "    E\n"),
+  it "move into a group from an inner one"
+    (parents (ok (apply sample (.moveToGroup #["E"] (some "g1")))) ==
+      [("A", none), ("B", none), ("C", some "g1"), ("D", none), ("E", some "g1")]),
+  it "move out of every group"
+    (parents (ok (apply sample (.moveToGroup #["C"] none))) ==
+      [("A", none), ("B", none), ("C", none), ("D", none), ("E", some "g2")]),
+  it "a link inside a group that names the node moves out; the other end stays"
+    (parents (ok (apply "flowchart TB\n  subgraph a\n    X --> Y\n  end\n" (.moveToGroup #["X"] none))) ==
+      [("Y", some "a"), ("X", none)]),
+  it "unknown ids and arrows are refused"
+    ((ok (apply sample (.connect "A" "Z" "-->" none))).startsWith "ERROR" &&
+     (ok (apply sample (.connect "A" "B" "~~>" none))).startsWith "ERROR" &&
+     (ok (apply sample (.moveToGroup #["g1"] (some "g2")))).startsWith "ERROR"),
+  it "other diagrams are not edited on the picture"
+    ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
+]
+
+def onGrid (b : Box) : Bool := b.x % 20 == 0 && b.y % 20 == 0
+
+def noOverlap (bs : Array Box) : Bool :=
+  (List.range bs.size).all fun i => (List.range bs.size).all fun j =>
+    i == j || !(bs[i]!.overlaps bs[j]! 0)
+
+def chain10 : String :=
+  "flowchart TB\n" ++ String.join ((List.range 9).map fun i => s!"  n{i} --> n{i + 1}\n") ++
+  "  n0 --> n5\n  n3 --> n1\n"
+
+def layout : LSpec :=
+  let bs := g.boxes
+  let auto := (parse chain10).graph
+  let ab := auto.boxes
+  let mixed := (parse "flowchart TB\n  A --> B\n  A --> C\n  A --> D\n%% @pos A 100 100\n").graph
+  let mb := mixed.boxes
+  let gb := g.groupBoxes bs
+  let inside (outer inner : Box) := outer.x ≤ inner.x && outer.y ≤ inner.y &&
+    inner.right ≤ outer.right && inner.bottom ≤ outer.bottom
+  group "Layout" [
+    it "boxes on the grid, none overlapping" (bs.all onGrid && noOverlap bs),
+    it "a placed box stays where it was put" (bs[0]! == { x := 20, y := 40, w := 100, h := 40 }),
+    it "ten boxes with a cycle: ranks along the direction, no overlap"
+      (ab.all onGrid && noOverlap ab && (List.range 9).all fun i => ab[i]!.y < ab[i + 1]!.y),
+    it "boxes linked from a placed box go after it, side by side"
+      (mb.all onGrid && noOverlap mb && (mb.extract 1 4).all (·.y > 100)),
+    it "a group's box holds its nodes and its inner groups"
+      (match gb.find? (·.1 == "g1"), gb.find? (·.1 == "g2") with
+       | some (_, b1), some (_, b2) => inside b1 b2 && inside b2 bs[4]! && inside b1 bs[2]!
+       | _, _ => false),
+    it "a decision box is larger than its text alone"
+      (defaultSize { id := "x", label := "Is it?", shape := .rhombus } == (140, 80)),
+    it "layoutAll writes every place and reads back the same boxes"
+      (match layoutAll sample with
+       | .ok s => (parse s).graph.boxes == bs && (parse s).graph.nodes.all (·.pos.isSome)
+       | .error _ => false),
+    it "the scene lists nodes, groups and links"
+      (((scene sample).getObjValD "nodes").getArr?.toOption.map (·.size) == some 5 &&
+       ((scene sample).getObjValD "groups").getArr?.toOption.map (·.size) == some 2 &&
+       ((scene sample).getObjValD "edges").getArr?.toOption.map (·.size) == some 6)
+  ]
+
+end DiagramSpec
+
+def main : IO Unit := do
+  let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout])
+  if code != 0 then IO.Process.exit code.toUInt8
