@@ -238,13 +238,17 @@ async function refreshList () {
 }
 
 async function open (name) {
-  if (S.source !== S.saved && !confirm('This diagram has changes not saved yet. Leave it?')) {
+  const untouched = S.rev === 0 && S.source === 'flowchart TB\n'
+  if (S.source !== S.saved && !untouched && !confirm('This diagram has changes not saved yet. Leave it?')) {
     $('pick').value = S.name
+    history.replaceState(null, '', '#' + encodeURIComponent(S.name))
     return
   }
   S.name = name
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('/api/get?name=' + encodeURIComponent(name))
+  // Another diagram was opened while this one was on its way.
+  if (S.name !== name) return
   S.rev = r.json.rev || 0
   S.by = r.json.by
   S.source = S.saved = r.json.source || ''
@@ -330,7 +334,17 @@ async function keepMine () {
 async function takeTheirs () {
   const c = S.conflict
   hideConflict()
-  if (!c || c.source == null) { S.rev = 0; S.saved = ''; return }
+  // A save waiting to go out would write the text being given up.
+  clearTimeout(S.saveTimer); S.saveAgain = false
+  if (!c) return
+  if (c.source == null) {
+    // Removed elsewhere: the text here goes too (undo brings it back).
+    S.rev = 0; S.by = c.by
+    setSource('', null, { save: false })
+    S.saved = ''
+    setStatus('Removed elsewhere')
+    return
+  }
   S.rev = c.rev; S.by = c.by
   setSource(c.source, null, { save: false })
   S.saved = c.source
@@ -392,15 +406,30 @@ function setSource (text, scene, opts) {
   if (opts.save !== false) scheduleSave()
 }
 
+// A request made on the text, answered for the text it was sent with.
+// When the text changes on the way (typing, undo, a change from
+// elsewhere) the answer is not taken: the request is made again on the
+// text there now, so nothing written meanwhile is lost. Null when the
+// page went to another diagram.
+async function onText (path, body) {
+  for (let i = 0; i < 3; i++) {
+    const name = S.name, sent = S.source
+    const r = await api(path, body(sent))
+    if (S.name !== name) return null
+    if (S.source === sent || r.status !== 200) return r
+  }
+  return { status: 409, json: { error: 'Not made: the text kept changing; try again' } }
+}
+
 // Edits go one after another, each on the text the last one left. An
 // array of edits is one change (one undo step); an edit in it may name
 // what an earlier one made as "$k".
 let queue = Promise.resolve()
 function op (o) {
   const p = queue.then(async () => {
-    const body = Array.isArray(o) ? { source: S.source, ops: o } : { source: S.source, op: o }
-    const r = await api('/api/op', body)
-    if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); return null }
+    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o })
+    if (!r) return null
+    if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); render(); return null }
     setSource(r.json.source, r.json.scene)
     return Array.isArray(o) ? (r.json.made || []) : r.json.id
   })
@@ -410,7 +439,8 @@ function op (o) {
 
 async function tidy () {
   const ids = selNodes()
-  const r = await api('/api/layout', ids.length >= 2 ? { source: S.source, ids } : { source: S.source, fresh: true })
+  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true })
+  if (!r) return
   if (r.status === 200) setSource(r.json.source, r.json.scene)
   else setStatus(r.json.error || 'Cannot lay out this diagram')
 }
@@ -1440,3 +1470,7 @@ window.addEventListener('beforeunload', e => {
 
 build()
 open(decodeURIComponent(location.hash.slice(1)) || 'main')
+window.addEventListener('hashchange', () => {
+  const n = decodeURIComponent(location.hash.slice(1)) || 'main'
+  if (n !== S.name) open(n)
+})
