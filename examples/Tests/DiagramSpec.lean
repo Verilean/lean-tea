@@ -410,7 +410,7 @@ def mcp : IO LSpec := do
   let by_ := ((← st.get? "m").map (·.by_)).getD ""
   let rev3 : Nat := ((← st.get? "m").map (·.rev)).getD 0
   /- A host that names the AI: kept with the revision and in the history. -/
-  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" "diagram_set"
+  let (_, e5) := mcpText (← McpTools.callTool st "mcp:agent-7" false "diagram_set"
     (Lean.Json.mkObj [("name", "m"), ("source", "flowchart TB\n  Z\n"), ("baseRev", (rev3 : Lean.Json))]))
   let named := ((← st.get? "m").map (·.by_)).getD ""
   let kept := ((← st.revisions "m").back?.map (·.by_)).getD ""
