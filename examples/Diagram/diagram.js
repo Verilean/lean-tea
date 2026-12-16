@@ -97,6 +97,17 @@ const el = (tag, attrs, parent) => {
 }
 const snapV = v => S.snap ? Math.round(v / GRID) * GRID : Math.round(v)
 
+// Light or dark to start with: what the host asks for (`?theme=dark`, for
+// a page embedded where nothing can be stored), else what this browser
+// chose last, else the system's preference. Without storage the choice
+// still holds while the page is open, as the clipboard of boxes does.
+function startTheme () {
+  const asked = new URLSearchParams(location.search).get('theme')
+  if (asked === 'dark' || asked === 'light') return asked
+  try { const t = localStorage.getItem('diagram-theme'); if (t === 'dark' || t === 'light') return t } catch (_) {}
+  return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
 async function api (path, body, signal) {
   const opts = body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -255,7 +266,7 @@ function build () {
   $('prop-show').addEventListener('click', () => S.preview ? endPreview() : startPreview())
   $('prop-accept').addEventListener('click', acceptProposal)
   $('prop-reject').addEventListener('click', rejectProposal)
-  try { const t = localStorage.getItem('diagram-theme'); if (t) document.documentElement.dataset.theme = t } catch (_) {}
+  document.documentElement.dataset.theme = startTheme()
   $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
