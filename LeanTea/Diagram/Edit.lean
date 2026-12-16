@@ -42,6 +42,11 @@ inductive Op where
   | setPorts (edge : Nat) (out in_ : String)
   /-- Attach an end of a link to another node or group. -/
   | reconnect (edge : Nat) (src dst : String)
+  /-- Set style properties (`fill`, `stroke`, `stroke-width`,
+      `stroke-dasharray`, `color`, `font-size`, `font-weight`) of nodes or
+      groups (`style ID …`) and links (`linkStyle N …`); an empty value
+      removes the property. -/
+  | setStyle (ids : Array String) (edges : Array Nat) (props : Array (String × String))
   deriving Repr, Inhabited
 
 /-- The kinds of arrow an edit may write. -/
@@ -352,9 +357,8 @@ private def detach (d : Doc) (ids : Array String) (drop : Nat → Bool) : Doc :=
 private def known (g : Graph) (id : String) : Bool :=
   (g.node? id).isSome || (g.group? id).isSome
 
-/-- Make `op` in the text. Also returns the id of a node or group the
-    op made. -/
-def apply (src : String) (op : Op) : Except String (String × Option String) := do
+/-- Every op but styles, before `linkStyle` numbers are brought up to date. -/
+private def applyCore (src : String) (op : Op) : Except String (String × Option String) := do
   let d := parse src
   unless d.isFlowchart do throw "only flowcharts can be edited on the picture"
   let g := d.graph
@@ -510,6 +514,7 @@ def apply (src : String) (op : Op) : Except String (String × Option String) := 
     let d := move isPort (fun k => match k with | .port _ _ o i => some (.port a b o i) | _ => none) d
     let d := setMeta d (isVia e.src e.dst) none
     return (d.render, none)
+  | .setStyle .. => throw "styles are set by apply"
   | .moveToGroup ids target =>
     for id in ids do unless known g id do throw s!"no node {id}"
     match target with
@@ -558,5 +563,172 @@ where
         lines := lines.push (if changed then mkLine l.indent (.stmts out) else l)
       | _ => lines := lines.push l
     return { d with lines }
+
+/-! ## Styles
+
+Mermaid's own styling: `classDef NAME props`, `class A,B NAME`,
+`A:::NAME`, `style ID props` and `linkStyle N[,M] props` (or
+`linkStyle default props`). Properties are `key:value` pairs separated by
+commas. -/
+
+/-- `fill:#f9f,stroke:#333` → pairs, in order. -/
+def parseProps (s : String) : Array (String × String) :=
+  (s.splitOn ",").toArray.filterMap fun kv =>
+    match kv.splitOn ":" with
+    | k :: v => let k := k.trimAscii.toString; let v := (":".intercalate v).trimAscii.toString
+                if k.isEmpty then none else some (k, v.dropSuffix ";" |>.toString)
+    | [] => none
+
+def printProps (ps : Array (String × String)) : String :=
+  ",".intercalate (ps.toList.map fun (k, v) => k ++ ":" ++ v)
+
+/-- `ps` with `more` laid over it; an empty value removes the key. -/
+def mergeProps (ps more : Array (String × String)) : Array (String × String) :=
+  more.foldl (init := ps) fun acc (k, v) =>
+    let acc := acc.filter (·.1 != k)
+    if v.isEmpty then acc else acc.push (k, v)
+
+private def words (t : String) : List String := (t.splitOn " ").filter (!·.isEmpty)
+
+/-- The style of every node or group (`classDef` through `class` and
+    `:::`, then `style`), and of every link (`linkStyle default`, then
+    its own), by the edge numbers of `g`. -/
+def styles (d : Doc) (g : Graph) : Std.HashMap String (Array (String × String)) × Array (Array (String × String)) := Id.run do
+  let mut defs : Std.HashMap String (Array (String × String)) := {}
+  let mut classOf : Std.HashMap String (Array String) := {}
+  let mut own : Std.HashMap String (Array (String × String)) := {}
+  let mut linkDefault : Array (String × String) := #[]
+  let mut linkOwn : Std.HashMap Nat (Array (String × String)) := {}
+  for n in g.nodes do
+    if let some c := n.cls then classOf := classOf.insert n.id #[c]
+  for l in d.lines do
+    if let .stmts ss := l.kind then
+      for st in ss do
+        if let .other t := st then
+          match words t with
+          | "classDef" :: name :: rest => defs := defs.insert name (parseProps (" ".intercalate rest))
+          | "class" :: ids :: name :: _ =>
+            for id in ids.splitOn "," do classOf := classOf.insert id ((classOf.getD id #[]).push name)
+          | "style" :: id :: rest => own := own.insert id (mergeProps (own.getD id #[]) (parseProps (" ".intercalate rest)))
+          | "linkStyle" :: which :: rest =>
+            let ps := parseProps (" ".intercalate rest)
+            if which == "default" then linkDefault := mergeProps linkDefault ps
+            else for w in which.splitOn "," do
+              if let some i := w.toNat? then linkOwn := linkOwn.insert i (mergeProps (linkOwn.getD i #[]) ps)
+          | _ => pure ()
+  let ids := g.nodes.map (·.id) ++ g.groups.map (·.id)
+  let mut out : Std.HashMap String (Array (String × String)) := {}
+  for id in ids do
+    let base := (classOf.getD id #[]).foldl (fun acc c => mergeProps acc (defs.getD c #[])) (defs.getD "default" #[])
+    let ps := mergeProps base (own.getD id #[])
+    if !ps.isEmpty then out := out.insert id ps
+  let links := (List.range g.edges.size).toArray.map fun i => mergeProps linkDefault (linkOwn.getD i #[])
+  return (out, links)
+
+/-- Set `props` on nodes and groups (`style` lines) and links
+    (`linkStyle` lines, one per link changed). -/
+private def setStyles (d : Doc) (g : Graph) (ids : Array String) (edges : Array Nat)
+    (props : Array (String × String)) : Except String Doc := do
+  let mut d := d
+  for id in ids do
+    unless (g.node? id).isSome || (g.group? id).isSome do throw s!"no node {id}"
+    /- The last `style id` line holds the merged result; others go. -/
+    let mut cur : Array (String × String) := #[]
+    let mut at_ : Option Nat := none
+    let mut lines : Array Line := #[]
+    for l in d.lines do
+      match l.kind with
+      | .stmts #[.other t] =>
+        match words t with
+        | "style" :: i :: rest =>
+          if i == id then
+            cur := mergeProps cur (parseProps (" ".intercalate rest))
+            if at_.isNone then at_ := some lines.size; lines := lines.push l
+          else lines := lines.push l
+        | _ => lines := lines.push l
+      | _ => lines := lines.push l
+    let ps := mergeProps cur props
+    let line := mkLine (topIndent d) (.stmts #[.other ("style " ++ id ++ " " ++ printProps ps)])
+    d := match at_, ps.isEmpty with
+      | some i, true => { d with lines := lines.eraseIdx! i }
+      | some i, false => { d with lines := lines.set! i { line with indent := lines[i]!.indent, raw := lines[i]!.indent ++ "style " ++ id ++ " " ++ printProps ps } }
+      | none, true => { d with lines }
+      | none, false => insertLines { d with lines } (topEnd { d with lines }) #[line]
+  for i in edges do
+    unless i < g.edges.size do throw s!"no edge {i}"
+    let mut cur : Array (String × String) := #[]
+    let mut lines : Array Line := #[]
+    for l in d.lines do
+      match l.kind with
+      | .stmts #[.other t] =>
+        match words t with
+        | "linkStyle" :: which :: rest =>
+          let ns := which.splitOn ","
+          if ns.contains (toString i) then
+            cur := mergeProps cur (parseProps (" ".intercalate rest))
+            let left := ns.filter (· != toString i)
+            if !left.isEmpty then
+              lines := lines.push (mkLine l.indent (.stmts #[.other ("linkStyle " ++ ",".intercalate left ++ " " ++ " ".intercalate rest)]))
+          else lines := lines.push l
+        | _ => lines := lines.push l
+      | _ => lines := lines.push l
+    let ps := mergeProps cur props
+    let d' : Doc := { d with lines }
+    d := if ps.isEmpty then d'
+      else insertLines d' (topEnd d') #[mkLine (topIndent d') (.stmts #[.other s!"linkStyle {i} {printProps ps}"])]
+  return d
+
+/-- After an edit, `linkStyle` numbers follow their links: each link of
+    `old` is found again in `new` (same ends and kind, in order; `moved`
+    says where a reconnected link went), and a style whose link is gone
+    goes with it. -/
+private def renumberLinkStyles (old : Graph) (src : String) (moved : Option (Nat × String × String)) : String := Id.run do
+  let d := parse src
+  let neu := d.graph
+  if old.edges.size == 0 then return src
+  let hasLinkStyle := d.lines.any fun l => match l.kind with
+    | .stmts #[.other t] => t.startsWith "linkStyle" | _ => false
+  if !hasLinkStyle then return src
+  let key (e : Edge) := (e.src, e.dst, e.kind)
+  let mut used : Std.HashSet Nat := {}
+  let mut map : Std.HashMap Nat Nat := {}
+  for i in [0:old.edges.size] do
+    let e := old.edges[i]!
+    let want := match moved with
+      | some (j, a, b) => if j == i then (a, b, e.kind) else key e
+      | none => key e
+    let found := (List.range neu.edges.size).find? fun k => !used.contains k && key neu.edges[k]! == want
+    if let some k := found then
+      used := used.insert k
+      map := map.insert i k
+  if (List.range old.edges.size).all (fun i => map.get? i == some i) && old.edges.size == neu.edges.size then return src
+  let lines := d.lines.filterMap fun l => match l.kind with
+    | .stmts #[.other t] =>
+      match words t with
+      | "linkStyle" :: which :: rest =>
+        if which == "default" then some l
+        else
+          let ns := (which.splitOn ",").filterMap (fun w => w.toNat?.bind map.get?)
+          if ns.isEmpty then none
+          else some (mkLine l.indent (.stmts #[.other ("linkStyle " ++ ",".intercalate (ns.map toString) ++ " " ++ " ".intercalate rest)]))
+      | _ => some l
+    | _ => some l
+  return { d with lines }.render
+
+/-- Make `op` in the text. Also returns the id of a node or group the
+    op made. -/
+def apply (src : String) (op : Op) : Except String (String × Option String) := do
+  match op with
+  | .setStyle ids edges props =>
+    let d := parse src
+    unless d.isFlowchart do throw "only flowcharts can be edited on the picture"
+    return ((← setStyles d d.graph ids edges props).render, none)
+  | _ =>
+    let old := (parse src).graph
+    let (out, id) ← applyCore src op
+    let moved := match op with
+      | .reconnect i a b => some (i, a, b)
+      | _ => none
+    return (renumberLinkStyles old out moved, id)
 
 end LeanTea.Diagram

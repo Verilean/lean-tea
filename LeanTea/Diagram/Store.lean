@@ -69,6 +69,10 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
   | some sh => return sh
   | none => throw s!"unknown shape '{s}' (one of {", ".intercalate (Shape.all.map Shape.name)})"
 
+/-- Style properties an edit may set (Mermaid's CSS-like ones). -/
+def styleKeys : List String :=
+  ["fill", "stroke", "stroke-width", "stroke-dasharray", "color", "font-size", "font-weight", "font-style"]
+
 /-- An edit as the page and the MCP tools send it:
     `{"type": "move", "moves": [{"id", "x", "y"}]}`,
     `{"type": "resize", "id", "x", "y", "w", "h"}`,
@@ -81,7 +85,8 @@ private def shape? (j : Json) (k : String) : Except String Shape := do
     `{"type": "route", "edges"?, "style"}`,
     `{"type": "via", "index", "points": [{"x", "y"}]}`,
     `{"type": "ports", "index", "out"?, "in"?}`,
-    `{"type": "reconnect", "index", "src", "dst"}`. -/
+    `{"type": "reconnect", "index", "src", "dst"}`,
+    `{"type": "style", "ids"?, "edges"?, "props": {"fill": "#fde", …}}`. -/
 def opOfJson (j : Json) : Except String Op := do
   match ← str? j "type" with
   | "move" =>
@@ -111,6 +116,15 @@ def opOfJson (j : Json) : Except String Op := do
     return .setVia (← nat? j "index") pts
   | "ports" => return .setPorts (← nat? j "index") ((strOpt j "out").getD "auto") ((strOpt j "in").getD "auto")
   | "reconnect" => return .reconnect (← nat? j "index") (← str? j "src") (← str? j "dst")
+  | "style" =>
+    let props ← match j.getObjVal? "props" with
+      | .ok (.obj kvs) => kvs.toList.toArray.mapM fun (k, v) => match v with
+        | .str s => if styleKeys.contains k then pure (k, s) else throw s!"unknown style property '{k}'"
+        | _ => throw "style values are strings"
+      | _ => throw "'props' must be an object"
+    for (_, v) in props do
+      if v.any (fun c => c == ',' || c == ';' || c == '\n') then throw "a style value has no ',' ';' or newline"
+    return .setStyle ((strs? j "ids").toOption.getD #[]) ((nats j "edges").toOption.getD #[]) props
   | t => throw s!"unknown edit '{t}'"
 
 /-- `"$k"` in an op stands for the id op `k` of the same list made. -/

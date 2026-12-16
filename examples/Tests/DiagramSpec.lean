@@ -177,6 +177,27 @@ def editing : LSpec := group "Edits write only what they must" [
          corner (g2.boxes.extract 0 2) == corner (g.boxes.extract 0 2) &&
          ((g2.boxes)[0]!.x < (g2.boxes)[1]!.x)
      | .error _ => false),
+  it "style: the existing style line is merged, an empty value removes a property"
+    (ok (apply sample (.setStyle #["B"] #[] #[("stroke", "#333"), ("fill", "")])) ==
+      with_ "  style B fill:#f9f\n" "  style B stroke:#333\n"),
+  it "style: a node without one gets a line after the statements"
+    (ok (apply sample (.setStyle #["A"] #[] #[("fill", "#fde")])) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  style A fill:#fde\n"),
+  it "style of a link: one linkStyle line per link"
+    (ok (apply sample (.setStyle #[] #[2] #[("stroke", "red"), ("stroke-width", "3px")])) ==
+      with_ "  classDef hot fill:#f00\n" "  classDef hot fill:#f00\n  linkStyle 2 stroke:red,stroke-width:3px\n"),
+  it "styles are read through classDef, class, ::: and style"
+    (let t := "flowchart TB\n  A:::hot --> B\n  C\n  classDef hot fill:#f00,color:#fff\n  class C hot\n  style A color:#000\n"
+     let (ns, _) := styles (parse t) (parse t).graph
+     ns.get? "A" == some #[("fill", "#f00"), ("color", "#000")] && ns.get? "C" == some #[("fill", "#f00"), ("color", "#fff")] &&
+       (ns.get? "B").isNone),
+  it "linkStyle numbers follow their links when an earlier link is deleted"
+    (let t := "flowchart TB\n  A --> B\n  B --> C\n  C --> D\n  linkStyle 2 stroke:red\n  linkStyle 0 stroke:blue\n"
+     ok (apply t (.delete #[] #[1])) ==
+       "flowchart TB\n  A --> B\n  C --> D\n  linkStyle 1 stroke:red\n  linkStyle 0 stroke:blue\n"),
+  it "a linkStyle of a deleted link goes"
+    (let t := "flowchart TB\n  A --> B\n  B --> C\n  linkStyle 1 stroke:red\n"
+     ok (apply t (.delete #[] #[1])) == "flowchart TB\n  A --> B\n  C\n"),
   it "other diagrams are not edited on the picture"
     ((ok (apply "sequenceDiagram\n  A->>B: hi\n" (.move #[("A", 0, 0)]))).startsWith "ERROR")
 ]

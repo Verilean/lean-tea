@@ -82,6 +82,16 @@ function build () {
     '<span class="sep"></span>' +
     '<button id="zoomout" title="Zoom out">−</button><button id="zoomin" title="Zoom in">+</button>' +
     '<label class="tb"><input type="checkbox" id="snap" checked> Snap</label>' +
+    '<span class="sep"></span><span class="format" id="format">' +
+    '<label class="tb" title="Fill">Fill <input type="color" id="f-fill" value="#ffffff"></label>' +
+    '<label class="tb" title="Line colour">Line <input type="color" id="f-stroke" value="#3c4043"></label>' +
+    '<select id="f-width" title="Line width"><option value="">Width</option><option>1px</option><option>2px</option><option>3px</option><option>4px</option><option>6px</option></select>' +
+    '<select id="f-dash" title="Line pattern"><option value="">Pattern</option><option value="none">Solid</option><option value="6 4">Dashed</option><option value="2 3">Dotted</option></select>' +
+    '<label class="tb" title="Text colour">Text <input type="color" id="f-color" value="#1f1f1f"></label>' +
+    '<select id="f-size" title="Text size"><option value="">Size</option><option>11px</option><option>13px</option><option>16px</option><option>20px</option><option>24px</option></select>' +
+    '<button id="f-bold" title="Bold"><b>B</b></button>' +
+    '<button id="f-clear" title="Remove the formatting of the selection">Clear</button>' +
+    '</span>' +
     '<span class="status" id="status"></span>'
   app.appendChild(tb)
   const bar = document.createElement('div')
@@ -123,6 +133,24 @@ function build () {
     e.target.value = ''
     if (v) for (const id of selNodes()) op({ type: 'shape', id, shape: v })
   })
+  const fmt = (props) => {
+    const ids = [...S.sel]; const edges = [...S.selEdges]
+    if (ids.length || edges.length) op({ type: 'style', ids, edges, props })
+  }
+  $('f-fill').addEventListener('change', e => fmt({ fill: e.target.value }))
+  $('f-stroke').addEventListener('change', e => fmt({ stroke: e.target.value }))
+  $('f-color').addEventListener('change', e => fmt({ color: e.target.value }))
+  $('f-width').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'stroke-width': v }) })
+  $('f-dash').addEventListener('change', e => {
+    const v = e.target.value; e.target.value = ''
+    if (v) fmt({ 'stroke-dasharray': v === 'none' ? '' : v })
+  })
+  $('f-size').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-size': v }) })
+  $('f-bold').addEventListener('click', () => {
+    const first = S.scene && (boxOf([...S.sel][0] || '') || {}).style
+    fmt({ 'font-weight': first && first['font-weight'] === 'bold' ? '' : 'bold' })
+  })
+  $('f-clear').addEventListener('click', () => fmt({ fill: '', stroke: '', 'stroke-width': '', 'stroke-dasharray': '', color: '', 'font-size': '', 'font-weight': '', 'font-style': '' }))
   $('arrange').addEventListener('change', e => {
     const v = e.target.value
     e.target.value = ''
@@ -731,9 +759,9 @@ function defs (svg) {
     const m = el('marker', { id, viewBox: '0 0 10 10', refX: start ? 1 : 9, refY: 5, markerWidth: 9, markerHeight: 9, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, d)
     build(m)
   }
-  marker('m-arrow', m => el('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#3c4043' }, m))
-  marker('m-circle', m => el('circle', { cx: 5, cy: 5, r: 4, fill: '#fff', stroke: '#3c4043', 'stroke-width': 1.5 }, m))
-  marker('m-cross', m => el('path', { d: 'M1,1 L9,9 M9,1 L1,9', stroke: '#3c4043', 'stroke-width': 1.6 }, m))
+  marker('m-arrow', m => el('path', { d: 'M0,0 L10,5 L0,10 z', fill: 'context-stroke' }, m))
+  marker('m-circle', m => el('circle', { cx: 5, cy: 5, r: 4, fill: '#fff', stroke: 'context-stroke', 'stroke-width': 1.5 }, m))
+  marker('m-cross', m => el('path', { d: 'M1,1 L9,9 M9,1 L1,9', stroke: 'context-stroke', 'stroke-width': 1.6 }, m))
 }
 
 function render () {
@@ -766,9 +794,10 @@ function render () {
     const b = gb.get(g.id)
     const cls = 'group' + (S.sel.has(g.id) ? ' sel' : '') + (drag && drag.target === g.id ? ' target' : '')
     const e = el('g', { class: cls, 'data-id': g.id }, layerG)
-    el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e)
+    paint(el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e), g.style)
     el('rect', { class: 'band', x: b.x, y: b.y, width: b.w, height: 28, 'data-band': g.id }, e)
     const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
+    paintText(t, g.style)
     t.textContent = g.title
   }
   const boxes = new Map(sc.nodes.map(n => [n.id, n]))
@@ -782,6 +811,7 @@ function render () {
     const cls = 'edge' + (k.includes('=') ? ' thick' : '') + (k.includes('.') ? ' dotted' : '') + (S.selEdges.has(ed.i) ? ' sel' : '')
     const e = el('g', { class: cls, 'data-edge': ed.i }, layerE)
     const line = el('path', { class: 'line', d }, e)
+    paint(line, ed.style, true)
     const end = k[k.length - 1]
     if (end === '>') line.setAttribute('marker-end', 'url(#m-arrow)')
     else if (end === 'o') line.setAttribute('marker-end', 'url(#m-circle)')
@@ -792,7 +822,7 @@ function render () {
       const lg = el('g', { class: 'elabel', 'data-edge': ed.i }, e)
       const w = Math.max(24, ed.label.length * 7 + 12)
       el('rect', { x: mid[0] - w / 2, y: mid[1] - 10, width: w, height: 20, rx: 3, 'data-edge': ed.i }, lg)
-      textInto(lg, ed.label, mid[0], mid[1])
+      paintText(textInto(lg, ed.label, mid[0], mid[1]), ed.style)
     }
   }
   const layerN = el('g', {}, svg)
@@ -800,7 +830,8 @@ function render () {
     const cls = 'node' + (S.sel.has(n.id) ? ' sel' : '') + (S.hoverTarget === n.id ? ' hover-target' : '')
     const e = el('g', { class: cls, 'data-id': n.id }, layerN)
     shapeInto(e, n.shape, n.x, n.y, n.w, n.h)
-    textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2)
+    for (const b of e.querySelectorAll('.body')) paint(b, n.style)
+    paintText(textInto(e, n.label, n.x + n.w / 2, n.y + n.h / 2), n.style)
     if (S.sel.has(n.id)) el('rect', { class: 'outline', x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }, e)
   }
   const over = el('g', { id: 'overlay' }, svg)
@@ -862,12 +893,31 @@ function updateButtons () {
   $('delete').disabled = !flow || (S.sel.size === 0 && S.selEdges.size === 0)
   $('shape').disabled = !flow || selNodes().length === 0
   $('arrange').disabled = !flow || selNodes().length < 2
+  const anySel = !!flow && (S.sel.size > 0 || S.selEdges.size > 0)
+  for (const c of $('format').querySelectorAll('input, select, button')) c.disabled = !anySel
   $('undo').disabled = !S.undo.length
   $('redo').disabled = !S.redo.length
   $('tidy').disabled = !flow
   $('line').disabled = !flow
   const one = S.selEdges.size === 1 && S.scene && S.scene.edges[[...S.selEdges][0]]
   if (one) $('line').value = one.route
+}
+
+// Mermaid style properties onto SVG.
+function paint (node, st, line) {
+  if (!st) return
+  if (st.fill && !line) node.style.fill = st.fill
+  if (st.stroke) node.style.stroke = st.stroke
+  if (st['stroke-width']) node.style.strokeWidth = parseFloat(st['stroke-width'])
+  if (st['stroke-dasharray']) node.style.strokeDasharray = st['stroke-dasharray']
+}
+
+function paintText (t, st) {
+  if (!st || !t) return
+  if (st.color) t.style.fill = st.color
+  if (st['font-size']) t.style.fontSize = st['font-size']
+  if (st['font-weight']) t.style.fontWeight = st['font-weight']
+  if (st['font-style']) t.style.fontStyle = st['font-style']
 }
 
 // ── Selection and the mouse ──
@@ -1368,7 +1418,7 @@ async function paste () {
 }
 
 // For tests and for a page that hosts the editor: nothing is on its way.
-window.diagramState = () => ({ name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
+window.diagramState = () => ({ sel: [...S.sel], selEdges: [...S.selEdges], status: $('status').textContent, name: S.name, rev: S.rev, unsaved: S.source !== S.saved, saving: !!S.saving, conflict: !!S.conflict, drag: !!S.drag, editing: !!S.editing })
 window.diagramIdle = () => !S.saving && S.source === S.saved && !S.drag && !S.conflict
 
 window.addEventListener('beforeunload', e => {

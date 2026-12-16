@@ -37,6 +37,7 @@ private def editHelp : String :=
   "via {index, points:[{x,y}]} (bends a link passes through; [] removes them); " ++
   "ports {index, out?, in?} (sides T|R|B|L|auto a link leaves and enters by); " ++
   "reconnect {index, src, dst}; " ++
+  "style {ids?, edges?, props:{fill, stroke, stroke-width, stroke-dasharray, color, font-size, font-weight, font-style}} (Mermaid style/linkStyle lines; \"\" removes a property); " ++
   "delete {ids?:[...], edges?:[index]}; group {ids, title} (answers the new group id); " ++
   "ungroup {id}; moveTo {ids, group?} (no group: out of every group). " ++
   "An op may name what an earlier op of the same list made as \"$k\" (k: that op's number), e.g. add then connect {src:\"A\", dst:\"$0\"}. " ++

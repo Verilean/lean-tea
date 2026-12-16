@@ -237,17 +237,20 @@ def scene (src : String) : Json :=
     let g := d.graph
     let bs := g.boxes
     let gbs := g.groupBoxes bs
+    let (nodeStyles, linkStyles) := styles d g
+    let sj (ps : Array (String × String)) : Json := Json.mkObj (ps.toList.map fun (k, v) => (k, Json.str v))
     let nodes := (g.nodes.zip bs).map fun (n, b) =>
       Json.mkObj [("id", n.id), ("label", n.label), ("shape", n.shape.name),
         ("cls", jStr? n.cls), ("parent", jStr? n.parent),
-        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("placed", n.pos.isSome)]
+        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("placed", n.pos.isSome),
+        ("style", sj (nodeStyles.getD n.id #[]))]
     let groups := (g.groups.zip gbs).map fun (gr, (_, b)) =>
       Json.mkObj [("id", gr.id), ("title", gr.title), ("parent", jStr? gr.parent),
-        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h)]
+        ("x", b.x), ("y", b.y), ("w", b.w), ("h", b.h), ("style", sj (nodeStyles.getD gr.id #[]))]
     let edges := g.edges.mapIdx fun i e =>
       Json.mkObj [("i", i), ("src", e.src), ("dst", e.dst), ("kind", e.kind), ("label", jStr? e.label), ("route", e.route),
         ("via", Json.arr (e.via.map fun (x, y) => Json.mkObj [("x", x), ("y", y)])),
-        ("out", e.ports.1), ("in", e.ports.2)]
+        ("out", e.ports.1), ("in", e.ports.2), ("style", sj (linkStyles.getD i #[]))]
     Json.mkObj [("flowchart", true), ("dir", g.dir), ("grid", grid),
       ("nodes", Json.arr nodes), ("groups", Json.arr groups), ("edges", Json.arr edges)]
 

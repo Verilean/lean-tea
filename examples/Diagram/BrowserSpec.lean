@@ -278,6 +278,16 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "two more boxes" (after.toNat?.getD 0) ((before.toNat?.getD 0) + 2)
     expectEq "the pasted boxes are selected" (← js "String(document.querySelectorAll('.node.sel').length)") "2"
   ,
+  it "the fill of a selected box is a Mermaid style line, and is drawn" do
+    /- A and n1 were lined up on top of each other above; B is alone. -/
+    let (bx, by_) ← center (nodeSel "B")
+    clickAt bx by_
+    discard <| evaluate "(() => { const c = document.getElementById('f-fill'); c.value = '#ffcc00'; c.dispatchEvent(new Event('change')) })()"
+    try waitCode "style B fill:#ffcc00"
+    catch _ => throw s!"no style line; page {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    expectEq "drawn" (← js "getComputedStyle(document.querySelector('.node[data-id=\"B\"] .body')).fill") "rgb(255, 204, 0)"
+  ,
   it "a change saved elsewhere shows in the open page" do
     let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let src ← code

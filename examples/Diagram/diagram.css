@@ -116,3 +116,5 @@ body {
 .canvas .addbend { fill: #fff; stroke: var(--accent); stroke-width: 1.2; cursor: copy; opacity: 0.85; }
 .canvas .handle.glue { fill: #34a853; stroke: #34a853; }
 .canvas .guide { stroke: #e8336b; stroke-width: 1; stroke-dasharray: 4 3; }
+.format { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.format input[type=color] { width: 22px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: none; }
