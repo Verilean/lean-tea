@@ -361,7 +361,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "fill written on the elements" (contains svg "fill: rgb(255, 204, 0)")
   ,
   it "the history lists earlier revisions and restores one as a new change" do
-    let n ← js "fetch('/api/history?name=spec').then(r => r.json()).then(j => String(j.revisions.length))"
+    let n ← js "fetch('api/history?name=spec').then(r => r.json()).then(j => String(j.revisions.length))"
     expect "several revisions kept" ((n.toNat?.getD 0) ≥ 5) n
     discard <| evaluate "document.getElementById('history').click()"
     waitFor ".history-row button:not([disabled])"
@@ -409,10 +409,10 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
   ,
   it "a change saved elsewhere shows in the open page" do
-    let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
+    let rev ← js "fetch('api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let src ← code
     let newSrc := src ++ "  Z[From elsewhere]\n"
-    discard <| evaluate ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+    discard <| evaluate ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ name: 'spec', source: " ++ jsLit newSrc ++ ", baseRev: " ++ rev ++ " }) })" ++
       ".then(r => r.status)")
     try waitFor (nodeSel "Z") (timeoutMs := 30000)
@@ -421,7 +421,7 @@ def spec : Spec := group "Diagram editor in a browser" [
   ,
   it "an AI's edit over MCP shows in the open page, and touches only its lines" do
     settled
-    let rev ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
+    let rev ← js "fetch('api/get?name=spec').then(r => r.json()).then(j => String(j.rev))"
     let before ← code
     let call := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"diagram_edit\"," ++
       "\"arguments\":{\"name\":\"spec\",\"baseRev\":" ++ rev ++ ",\"ops\":[" ++
@@ -460,7 +460,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     waitCode "Z[From elsewhere]"
   ,
   it "a write from an old revision is refused" do
-    let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+    let st ← js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ name: 'spec', source: 'flowchart TB\\n  X\\n', baseRev: 1 }) }).then(r => String(r.status))")
     expectEq "status" st "409"
     expect "kept" (contains (← code) "Z[From elsewhere]")
@@ -469,7 +469,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     settled
     -- Hold every edit request 700 ms, then start one and type meanwhile.
     discard <| js ("(() => { const f = window.__fetch = window.fetch;" ++
-      " window.fetch = (u, o) => String(u).includes('/api/op')" ++
+      " window.fetch = (u, o) => String(u).includes('api/op')" ++
       " ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o);" ++
       " op({ type: 'label', id: 'Z', label: 'Late' }); return 'ok' })()")
     discard <| js ("(() => { const c = document.getElementById('code'); c.focus();" ++
@@ -479,14 +479,14 @@ def spec : Spec := group "Diagram editor in a browser" [
     discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
     expect "the typed line is kept" (contains (← code) "%% typed meanwhile") (← code)
     settled
-    let saved ← js "fetch('/api/get?name=spec').then(r => r.json()).then(j => j.source)"
+    let saved ← js "fetch('api/get?name=spec').then(r => r.json()).then(j => j.source)"
     expect "both are saved" (contains saved "Z[Late]" && contains saved "%% typed meanwhile") saved
   ,
   it "edits waiting in line are not made on a diagram opened after them, nor on the same one opened again" do
     settled
     let text := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
     for n in ["qold", "qnew"] do
-      let st ← js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      let st ← js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
         " body: JSON.stringify({ name: '" ++ n ++ "', source: " ++ jsLit text ++ ", baseRev: 0 }) }).then(r => String(r.status))")
       expectEq s!"saved {n}" st "200"
     let wait (n : String) : StepM Unit := do
@@ -498,7 +498,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     wait "qold"
     -- Two edits in line, each held 700 ms; then away and back again.
     discard <| js ("(async () => { const f = window.__fetch = window.fetch;" ++
-      " window.fetch = (u, o) => String(u).includes('/api/op')" ++
+      " window.fetch = (u, o) => String(u).includes('api/op')" ++
       " ? new Promise(r => setTimeout(r, 700)).then(() => f(u, o)) : f(u, o);" ++
       " op({ type: 'label', id: 'A', label: 'First' }); op({ type: 'label', id: 'B', label: 'Second' });" ++
       " await new Promise(r => setTimeout(r, 150)); location.hash = 'qnew';" ++
@@ -507,14 +507,14 @@ def spec : Spec := group "Diagram editor in a browser" [
     discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
     settled
     for n in ["qold", "qnew"] do
-      let got ← js ("fetch('/api/get?name=" ++ n ++ "').then(r => r.json()).then(j => j.source)")
+      let got ← js ("fetch('api/get?name=" ++ n ++ "').then(r => r.json()).then(j => j.source)")
       expectEq s!"{n} unchanged" got text
     expectEq "the page shows it unchanged" (← code) text
   ,
   it "a revision on its way back is not restored onto a diagram opened meanwhile" do
     settled
     let save (n src : String) (base : String) : StepM String :=
-      js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
         " body: JSON.stringify({ name: '" ++ n ++ "', source: " ++ jsLit src ++ ", baseRev: " ++ base ++ " }) })" ++
         ".then(r => r.json()).then(j => String(j.rev))")
     let r1 ← save "histold" "flowchart LR\n  A[Earlier]\n" "0"
@@ -533,12 +533,12 @@ def spec : Spec := group "Diagram editor in a browser" [
     discard <| js "(() => { window.fetch = window.__fetch; return 'ok' })()"
     settled
     expectEq "the page shows the other diagram" (← code) other
-    let got ← js "fetch('/api/get?name=histnew').then(r => r.json()).then(j => j.source)"
+    let got ← js "fetch('api/get?name=histnew').then(r => r.json()).then(j => j.source)"
     expectEq "the other diagram is unchanged" got other
   ,
   it "copying a box with an icon keeps the icon" do
     settled
-    discard <| js ("fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ name: 'outsel', source: " ++
       jsLit "flowchart LR\n  A@{ icon: \"infra:server\", form: square, label: \"API\" }\n  subgraph g [G]\n    C --> D\n  end\n" ++
       ", baseRev: 0 }) }).then(r => String(r.status))")
@@ -554,7 +554,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     let clip ← js ("(async () => { let got = ''; const w = navigator.clipboard.writeText;" ++
       " navigator.clipboard.writeText = async t => { got = t };" ++
       " try { S.sel = new Set(['A']); copySel() } finally { navigator.clipboard.writeText = w }" ++
-      " const r = await fetch('/api/scene', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: got }) });" ++
+      " const r = await fetch('api/scene', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: got }) });" ++
       " const n = (await r.json()).nodes.find(x => x.id === 'A');" ++
       " return JSON.stringify({ got, icon: n && n.icon, form: n && n.form, label: n && n.label }) })()")
     expect "the clipboard text keeps the icon, form and text"
@@ -583,9 +583,9 @@ def spec : Spec := group "Diagram editor in a browser" [
       " c.setSelectionRange(c.value.length, c.value.length); return 'ok' })()")
     typeText "  G[Gone]\n"
     settled
-    let rev ← js "fetch('/api/get?name=gone').then(r => r.json()).then(j => String(j.rev))"
+    let rev ← js "fetch('api/get?name=gone').then(r => r.json()).then(j => String(j.rev))"
     typeText "%% not saved\n"
-    let st ← js ("fetch('/api/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+    let st ← js ("fetch('api/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ name: 'gone', baseRev: " ++ rev ++ " }) }).then(r => String(r.status))")
     expectEq "removed" st "200"
     waitFor "#bar:not([hidden])" (timeoutMs := 10000)
@@ -595,7 +595,7 @@ def spec : Spec := group "Diagram editor in a browser" [
     let state ← js "JSON.stringify(window.diagramState())"
     expect "nothing unsaved" (contains state "\"unsaved\":false" && contains state "\"conflict\":false") state
     expectEq "text" (← code) ""
-    let got ← js "fetch('/api/get?name=gone').then(r => r.json()).then(j => String(j.rev || 0))"
+    let got ← js "fetch('api/get?name=gone').then(r => r.json()).then(j => String(j.rev || 0))"
     expectEq "still removed" got "0"
 ]
 

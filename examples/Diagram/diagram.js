@@ -314,7 +314,7 @@ function setZoom (z) {
 // ── Loading and saving ──
 
 async function refreshList () {
-  const r = await api('/api/list')
+  const r = await api('api/list')
   const pick = $('pick')
   const names = (r.json.diagrams || []).map(d => d.name)
   if (!names.includes(S.name)) names.push(S.name)
@@ -334,7 +334,7 @@ async function open (name) {
   S.name = name
   const me = ++S.opened
   history.replaceState(null, '', '#' + encodeURIComponent(name))
-  const r = await api('/api/get?name=' + encodeURIComponent(name))
+  const r = await api('api/get?name=' + encodeURIComponent(name))
   // Another diagram was opened while this one was on its way.
   if (S.opened !== me) return
   S.rev = r.json.rev || 0
@@ -381,7 +381,7 @@ async function save () {
   S.saving = text
   setStatus('Saving…')
   try {
-    const r = await api('/api/save', { name: S.name, source: text, baseRev: S.rev })
+    const r = await api('api/save', { name: S.name, source: text, baseRev: S.rev })
     if (r.status === 200) {
       S.rev = r.json.rev
       S.saved = text
@@ -451,7 +451,7 @@ async function watch () {
   while (me === S.watching) {
     let r
     try {
-      r = await api('/api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev, undefined, stop.signal)
+      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev, undefined, stop.signal)
     } catch (_) {
       if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
@@ -460,7 +460,7 @@ async function watch () {
     if (me !== S.watching) return
     const rev = r.json.rev
     if (rev === undefined || rev === S.rev || S.saving) continue
-    const g = await api('/api/get?name=' + encodeURIComponent(S.name))
+    const g = await api('api/get?name=' + encodeURIComponent(S.name))
     if (me !== S.watching || g.json.rev === S.rev) continue
     if (S.source === S.saved && !S.drag && !S.editing) {
       S.rev = g.json.rev; S.by = g.json.by
@@ -480,7 +480,7 @@ async function watch () {
 
 async function redrawFromText () {
   const text = S.source
-  const r = await api('/api/scene', { source: text })
+  const r = await api('api/scene', { source: text })
   if (text !== S.source) return
   S.scene = r.json
   render()
@@ -525,7 +525,7 @@ let queue = Promise.resolve()
 function op (o) {
   const opened = S.opened
   const p = queue.then(async () => {
-    const r = await onText('/api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o }, opened)
+    const r = await onText('api/op', src => Array.isArray(o) ? { source: src, ops: o } : { source: src, op: o }, opened)
     if (!r) return null
     if (r.status !== 200) { setStatus(r.json.error || 'Edit refused'); render(); return null }
     setSource(r.json.source, r.json.scene)
@@ -537,7 +537,7 @@ function op (o) {
 
 async function tidy () {
   const ids = selNodes()
-  const r = await onText('/api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true }, S.opened)
+  const r = await onText('api/layout', src => ids.length >= 2 ? { source: src, ids } : { source: src, fresh: true }, S.opened)
   if (!r) return
   if (r.status === 200) setSource(r.json.source, r.json.scene)
   else setStatus(r.json.error || 'Cannot lay out this diagram')
@@ -692,7 +692,7 @@ S.icons = {}
 
 async function loadIcons () {
   try {
-    const r = await api('/api/icons')
+    const r = await api('api/icons')
     for (const p of r.json.packs || []) {
       const res = await fetch(p.url)
       S.icons[p.prefix] = await res.json()
@@ -1457,7 +1457,7 @@ async function toggleHistory () {
   if (p.hidden) return
   $('history-close').onclick = () => { p.hidden = true }
   const name = S.name; const opened = S.opened
-  const r = await api('/api/history?name=' + encodeURIComponent(name))
+  const r = await api('api/history?name=' + encodeURIComponent(name))
   if (S.opened !== opened) return
   const list = $('history-list')
   list.innerHTML = ''
@@ -1470,7 +1470,7 @@ async function toggleHistory () {
       // A revision of the diagram the list was made for, restored only
       // while that diagram is still the one open.
       if (S.opened !== opened) return
-      const g = await api('/api/history?name=' + encodeURIComponent(name) + '&rev=' + h.rev)
+      const g = await api('api/history?name=' + encodeURIComponent(name) + '&rev=' + h.rev)
       if (S.opened !== opened) { setStatus('Not restored: another diagram was opened'); return }
       if (typeof g.json.source === 'string') { setSource(g.json.source, null); setStatus('Restored; saving as a new revision') }
     }
