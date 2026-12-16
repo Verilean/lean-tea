@@ -62,6 +62,9 @@ inductive Op where
       (0, 90, 180, 270), `flip` (`h`, `v`), `z` (drawn over lower ones),
       `shadow` (`on`); an empty value removes the property. -/
   | setLook (ids : Array String) (props : Array (String × String))
+  /-- An empty group drawn as a frame `w` × `h` at `x`, `y` (a region to
+      drop boxes into). -/
+  | addFrame (title : String) (x y : Int) (w h : Nat)
   /-- A line on its own (`%% @line`), made with a new id. -/
   | addLine (pts : Array (Int × Int)) (props : Array (String × String))
   /-- Move a line's points (when given) and set its properties; an empty
@@ -425,7 +428,7 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
     let mut d := d
     for (id, x, y) in moves do
       unless known g id do throw s!"no node {id}"
-      let size := (g.node? id).bind (·.size)
+      let size := ((g.node? id).bind (·.size)).orElse fun _ => (g.group? id).bind (·.size)
       d := setPos d id x y size
     return (d.render, none)
   | .resize id x y w h =>
@@ -630,8 +633,9 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
   | .setLook ids props =>
     let mut d := d
     for id in ids do
-      let some n := g.node? id | throw s!"no node {id}"
-      let mut ps := n.look
+      let some cur := ((g.node? id).map (·.look)).orElse (fun _ => (g.group? id).map (·.look))
+        | throw s!"no node {id}"
+      let mut ps := cur
       for (k, v) in props do
         ps := ps.filter (·.1 != k)
         unless v.isEmpty do ps := ps.push (k, v)
@@ -639,6 +643,10 @@ private def applyCore (src : String) (op : Op) : Except String (String × Option
       d := setMeta d (fun k => match k with | .look x _ => x == id | _ => false)
         (if ps.isEmpty then none else some (LineKind.look id ps))
     return (d.render, none)
+  | .addFrame title x y w h =>
+    let gid := fresh g "g"
+    let d := insertLines d (topStart d) (groupBlock (unitOf d) (topIndent d) gid title #[])
+    return ((setPos d gid x y (some (max w 80, max h 60))).render, some gid)
   | .addLine pts props =>
     if pts.size < 2 then throw "a line has two points or more"
     let id := fresh g "line"

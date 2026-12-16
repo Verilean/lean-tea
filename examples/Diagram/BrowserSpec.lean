@@ -856,6 +856,38 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "deleted" gone "yes"
     settled
   ,
+  it "a frame is added empty, sized by its corner, takes a box dropped into it, and has an icon by its title" do
+    settled
+    discard <| js "fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'regions', source: 'flowchart LR\\n  A[App]\\n%% @pos A 40 40\\n', baseRev: 0 }) }).then(r => String(r.status))"
+    openAt "regions" "App"
+    click "#frame"
+    waitCode "subgraph g1 [Region]"
+    settled
+    expect "placed and sized" (contains (← code) "%% @pos g1 ") (← code)
+    expectEq "selected" (← js "JSON.stringify(window.diagramState().sel)") "[\"g1\"]"
+    /- Bigger by its corner. -/
+    let w0 ← js "String(groupBoxes(new Set()).get('g1').w)"
+    let (cx, cy) ← center ".resize[data-resize=\"g1\"]"
+    dragFromTo cx cy (cx + 120) (cy + 60) 1
+    let grown ← js ("(async () => { for (let i = 0; i < 100; i++) { const t = document.getElementById('code').value.match(/@pos g1 (-?\\d+) (-?\\d+) (\\d+) (\\d+)/);" ++
+      " if (t && +t[3] > " ++ w0 ++ ") return 'yes'; await new Promise(r => setTimeout(r, 50)); } return document.getElementById('code').value })()")
+    expectEq "wider" grown "yes"
+    settled
+    /- A box dropped inside goes into it. -/
+    let (ax, ay) ← center (nodeSel "A")
+    let (fx, fy) ← onScreen "(b => [b.x + b.w / 2, b.y + b.h / 2])(groupBoxes(new Set()).get('g1'))"
+    dragFromTo ax ay fx fy 1
+    waitCode "subgraph g1 [Region]\n    A\n"
+    settled
+    /- An icon by the title: Shift+click in the library with the frame selected. -/
+    discard <| js "(() => { clearSel(); S.sel.add('g1'); render(); return 'ok' })()"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'server'; s.dispatchEvent(new Event('input')) })()"
+    discard <| evaluate "(() => { document.querySelector('.lib-item[data-value=\"infra:server\"]').dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })); return true })()"
+    waitCode "%% @look g1 icon:infra:server"
+    settled
+    expect "drawn by the title" ((← js "String(document.querySelectorAll('.group[data-id=\"g1\"] .title-icon path, .group[data-id=\"g1\"] .title-icon rect').length)").toNat?.getD 0 ≥ 1)
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = ''; s.dispatchEvent(new Event('input')) })()"
+  ,
   it "an image turns with its box; lines alone are exported; a half-drawn line stays with its diagram" do
     settled
     /- An image node turned a quarter: the picture is turned too. -/

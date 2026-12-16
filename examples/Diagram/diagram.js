@@ -237,6 +237,7 @@ function build () {
     '<button id="flip-v" title="Flip the selected boxes top to bottom">⇅</button>' +
     '<button id="front" title="Bring the selected boxes to the front">Front</button>' +
     '<button id="back" title="Send the selected boxes to the back">Back</button>' +
+    '<button id="frame" title="Add an empty frame (a region, a zone) to drop boxes into; drag its corner to size it">Frame</button>' +
     '<button id="group" title="Group (Ctrl+G)">Group</button>' +
     '<button id="ungroup" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>' +
     '<button id="delete" title="Delete (Del)">Delete</button>' +
@@ -376,6 +377,12 @@ function build () {
   $('front').addEventListener('click', () => layerSel(true))
   $('back').addEventListener('click', () => layerSel(false))
   $('tool-line').addEventListener('click', () => setTool(S.tool === 'line' ? null : 'line'))
+  $('frame').addEventListener('click', async () => {
+    const w = $('wrap')
+    const x = snapV((w.scrollLeft + w.clientWidth / 2) / S.zoom - 200); const y = snapV((w.scrollTop + w.clientHeight / 2) / S.zoom - 130)
+    const id = await op({ type: 'frame', title: 'Region', x, y, w: 400, h: 260 })
+    if (id) { clearSel(); S.sel.add(id); render() }
+  })
   $('arrange').addEventListener('change', e => {
     const v = e.target.value
     e.target.value = ''
@@ -1028,7 +1035,10 @@ function buildLibrary () {
     b.appendChild(cap)
     b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-' + it.kind, it.value) })
     b.addEventListener('click', e => {
-      if (e.shiftKey && selNodes().length) {
+      const groups = [...S.sel].filter(isGroup)
+      if (e.shiftKey && it.kind === 'icon' && groups.length && !selNodes().length) {
+        op({ type: 'look', ids: groups, props: { icon: it.value } })
+      } else if (e.shiftKey && selNodes().length) {
         const ops = selNodes().map(id => it.kind === 'shape' ? { type: 'shape', id, shape: it.value } : { type: 'icon', id, icon: it.value })
         op(ops)
       } else if (it.kind === 'shape') addAtView(it.value)
@@ -1086,12 +1096,18 @@ function groupBoxes (skip) {
   for (const g of sc.groups.slice().reverse()) {
     const kids = sc.nodes.filter(n => n.parent === g.id && !skip.has(n.id))
       .concat(sc.groups.filter(c => c.parent === g.id && !skip.has(c.id)).map(c => out.get(c.id)))
-    if (!kids.length) { out.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h }); continue }
+    const f = g.frame
+    if (!kids.length) { out.set(g.id, f ? { x: f.x, y: f.y, w: f.w, h: f.h } : { x: g.x, y: g.y, w: g.w, h: g.h }); continue }
     const x0 = Math.min(...kids.map(b => b.x)); const y0 = Math.min(...kids.map(b => b.y))
     const x1 = Math.max(...kids.map(b => b.x + b.w)); const y1 = Math.max(...kids.map(b => b.y + b.h))
     // A folded group is one box where its contents start.
-    if (g.folded) out.set(g.id, { x: x0 - 20, y: y0 - 40, w: Math.max(180, g.title.length * 8 + 60), h: 60 })
-    else out.set(g.id, { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 })
+    if (g.folded) { out.set(g.id, { x: x0 - 20, y: y0 - 40, w: Math.max(180, g.title.length * 8 + 60), h: 60 }); continue }
+    const b = { x: x0 - 20, y: y0 - 40, w: x1 - x0 + 40, h: y1 - y0 + 60 }
+    // A frame drawn by hand, grown to hold what is in it.
+    if (f) {
+      const l = Math.min(b.x, f.x); const t = Math.min(b.y, f.y)
+      out.set(g.id, { x: l, y: t, w: Math.max(b.x + b.w, f.x + f.w) - l, h: Math.max(b.y + b.h, f.y + f.h) - t })
+    } else out.set(g.id, b)
   }
   return out
 }
@@ -1481,7 +1497,9 @@ function render () {
     fade(e, g.style)
     paint(el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 }, e), g.style)
     el('rect', { class: 'band', x: b.x, y: b.y, width: b.w, height: 28, 'data-band': g.id }, e)
-    const t = el('text', { class: 'title', x: b.x + 10, y: b.y + 18 }, e)
+    const icon = g.look && g.look.icon
+    if (icon) iconInto(el('g', { class: 'title-icon' }, e), icon, b.x + 8, b.y + 5, 18)
+    const t = el('text', { class: 'title', x: b.x + (icon ? 32 : 10), y: b.y + 18 }, e)
     paintText(t, g.style)
     t.textContent = g.title
     if (g.folded) {
@@ -1609,6 +1627,12 @@ function render () {
   if (one.length === 1 && !S.drag) {
     const n = boxes.get(one[0])
     el('rect', { class: 'resize', x: n.x + n.w - 4, y: n.y + n.h - 4, width: 9, height: 9, 'data-resize': n.id }, over)
+  }
+  // A selected group is drawn bigger by its corner (a frame, `%% @pos`).
+  const oneGroup = S.sel.size === 1 && !S.drag ? [...S.sel].find(isGroup) : null
+  if (oneGroup && gb.get(oneGroup) && !sc.groups.find(g => g.id === oneGroup).folded) {
+    const b = gb.get(oneGroup)
+    el('rect', { class: 'resize', x: b.x + b.w - 4, y: b.y + b.h - 4, width: 9, height: 9, 'data-resize': oneGroup }, over)
   }
   if (S.hover && !S.drag) {
     const n = boxes.get(S.hover)
@@ -1899,6 +1923,7 @@ function updateButtons () {
   $('arrange').disabled = !flow || selNodes().length < 2
   for (const b of ['rotate', 'flip-h', 'flip-v', 'front', 'back']) $(b).disabled = !flow || selNodes().length === 0
   $('tool-line').disabled = !flow
+  $('frame').disabled = !flow
   const anySel = !!flow && (S.sel.size > 0 || S.selEdges.size > 0 || S.selLines.size > 0)
   for (const c of $('format').querySelectorAll('input, select, button')) c.disabled = !anySel
   $('undo').disabled = !S.undo.length
@@ -1989,6 +2014,8 @@ function onDown (e) {
   }
   if (t.dataset.resize) {
     const n = boxOf(t.dataset.resize)
+    // A group's box as drawn: grown around what it holds.
+    if (isGroup(n.id)) Object.assign(n, groupBoxes(new Set()).get(n.id))
     S.drag = { kind: 'resize', id: n.id, x0: p.x, y0: p.y, w0: n.w, h0: n.h }
   } else if (t.dataset.link) {
     const b = boxOf(t.dataset.link)
@@ -2061,7 +2088,9 @@ function startMove (p) {
   for (const n of S.scene.nodes) if (moving.has(n.id)) start.set(n.id, [n.x, n.y])
   const lines = new Map()
   for (const l of S.scene.lines || []) if (S.selLines.has(l.id)) lines.set(l.id, l.points.map(q => ({ x: q.x, y: q.y })))
-  S.drag = { kind: 'move', x0: p.x, y0: p.y, moving, start, lines, moved: false, target: undefined }
+  const frames = new Map()
+  for (const g of S.scene.groups) if (moving.has(g.id) && g.frame) frames.set(g.id, Object.assign({}, g.frame))
+  S.drag = { kind: 'move', x0: p.x, y0: p.y, moving, start, lines, frames, moved: false, target: undefined }
 }
 
 function onMove (e) {
@@ -2080,7 +2109,8 @@ function onMove (e) {
     d.moved = true
     // Snap the first box's corner to the grid; the rest keep their offsets.
     const firstLine = d.lines.size ? d.lines.values().next().value[0] : null
-    const [fx, fy] = d.start.values().next().value || (firstLine ? [firstLine.x, firstLine.y] : [0, 0])
+    const firstFrame = d.frames.size ? d.frames.values().next().value : null
+    const [fx, fy] = d.start.values().next().value || (firstLine ? [firstLine.x, firstLine.y] : firstFrame ? [firstFrame.x, firstFrame.y] : [0, 0])
     dx = snapV(fx + dx) - fx; dy = snapV(fy + dy) - fy
     // Smart guides: line up an edge or the centre of what moves with
     // another box, or space it as its neighbours are spaced.
@@ -2094,6 +2124,7 @@ function onMove (e) {
       if (s) { n.x = s[0] + dx; n.y = s[1] + dy }
     }
     for (const [id, pts] of d.lines) { const l = lineOf(id); if (l) l.points = pts.map(q => ({ x: q.x + dx, y: q.y + dy })) }
+    for (const [id, f] of d.frames) { const g = boxOf(id); if (g) g.frame = { x: f.x + dx, y: f.y + dy, w: f.w, h: f.h } }
     d.dx = dx; d.dy = dy
     d.target = groupAt(p, d.moving)
     render()
@@ -2146,6 +2177,7 @@ function onMove (e) {
     n.h = Math.max(20, snapV(d.h0 + p.y - d.y0))
     // Shift keeps the proportions.
     if (e.shiftKey) n.h = Math.max(20, Math.round(n.w * d.h0 / d.w0))
+    if (isGroup(n.id)) n.frame = { x: n.x, y: n.y, w: n.w, h: n.h }
     d.moved = true
     render()
   }
@@ -2160,6 +2192,7 @@ async function onUp (e) {
     if (!d.moved) { render(); return }
     const moves = []
     for (const n of S.scene.nodes) if (d.start.has(n.id)) moves.push({ id: n.id, x: n.x, y: n.y })
+    for (const id of d.frames.keys()) { const f = boxOf(id).frame; moves.push({ id, x: f.x, y: f.y }) }
     const top = [...S.sel]
     const parentOf = id => (boxOf(id) || {}).parent || null
     const target = d.target || null
