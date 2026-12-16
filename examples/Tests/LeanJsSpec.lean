@@ -434,7 +434,10 @@ def leanRunCases : List LeanRunCase := [
       "def sumLoop (i : Int, acc : Int) : Int :=\n"
    ++ "  if i == 0 then acc else sumLoop(i - 1, acc + i)\n"
    ++ "def main := sumLoop(10, 0)",
-    expected := "55" }
+    expected := "55" },
+  { label := "template-strict", source :=
+      "def n := 6\ndef main := if n === 6 && n !== 7 then `n is ${n * 7} {ok}` else `no`",
+    expected := "n is 42 {ok}" }
 ]
 
 def runLeanCase (c : LeanRunCase) : IO LSpec := do
@@ -629,6 +632,125 @@ def ergonomicSpecs : LSpec := group "ergonomics" [
       | .error _ => true)
 ]
 
+/-! ## JavaScript coverage
+
+Template literals, destructuring, spread, `try`/`catch`, strict
+equality, optional chains and computed / quoted object keys. Cases the
+Lean evaluator can follow are cross-checked against it too. -/
+
+def coverageNodeCases : List NodeCase := [
+  { label := "template-literal", source :=
+      r#"def name := "ada"
+def main := `hi ${name}, ${1 + 2} \`q\` \${no} $x`"#,
+    expected := "hi ada, 3 `q` ${no} $x" },
+  { label := "template-nested", source :=
+      r#"def main := `a${ `b${1}c` }d`"#,
+    expected := "ab1cd" },
+  { label := "destructure-let", source :=
+      r#"def main := let {a, b: c} := {a: 1, b: 2}; let [x, y] := [30, 400]; a + c + x + y"#,
+    expected := "433" },
+  { label := "destructure-params", source :=
+      r#"def f({x, y}, [p, _, q]) := x * 1000 + y * 100 + p * 10 + q
+def main := f({x: 1, y: 2}, [3, 9, 4]) + (fun ({k}) => k + 1)({k: 0})"#,
+    expected := "1235" },
+  { label := "destructure-defaults-rest", jsOnly := true, source :=
+      r#"def f({a = 5, n: {m}}, [h, ...t]) := a * 100 + m * 10 + h + t.length
+def main := f({n: {m: 2}}, [1, 7, 7, 7])"#,
+    expected := "524" },
+  { label := "destructure-in-do", jsOnly := true, source :=
+      r#"def main := do
+  let {w, h} := {w: 3, h: 4};
+  let mut n := 0;
+  for p in [[1, 2], [3, 4]] do (let [a, b] := p; n := n + a * b);
+  w * h + n"#,
+    expected := "26" },
+  { label := "spread-args-and-arrays", source :=
+      r#"def add3(a, b, c) := a + b + c
+def xs := [1, 2, 3]
+def main := add3(...xs) * 100 + [0, ...xs, ...[4, 5]].length"#,
+    expected := "606" },
+  { label := "spread-objects-computed-keys", source :=
+      r#"def base := {a: 1, b: 2}
+def k := "c"
+def o := {...base, [k]: 3, a: 10, "d-e": 4}
+def main := o.a * 1000 + o.b * 100 + o["c"] * 10 + o["d-e"]"#,
+    expected := "10234" },
+  { label := "spread-new", jsOnly := true, source :=
+      r#"def parts := [2020, 0, 2]
+def main := new Date(...parts).getDate()"#,
+    expected := "2" },
+  { label := "strict-equality", source :=
+      r#"def main := if 1 === 1 && "1" !== 1 && !(2 === 3) then 1 else 0"#,
+    expected := "1" },
+  { label := "strict-vs-loose", jsOnly := true, source :=
+      r#"def main := `${1 == "1"} ${1 === "1"} ${null !== undefined}`"#,
+    expected := "true false true" },
+  { label := "optional-chain-hops", jsOnly := true, source :=
+      r#"def f(o) := o?.a?.b
+def g(o) := o?.a.b
+def main := `${f(null)} ${f({a: null})} ${f({a: {b: 1}})} ${g({a: {b: 2}})} ${g(undefined)}`"#,
+    expected := "undefined undefined 1 2 undefined" },
+  { label := "try-catch-statement", jsOnly := true, source :=
+      r#"def parse(s) := do
+  let mut r := 0;
+  try r := JSON.parse(s) catch _ => r := 0 - 1;
+  r
+def main := parse("5") * 10 + parse("{")"#,
+    expected := "49" },
+  { label := "try-catch-finally", jsOnly := true, source :=
+      r#"def log := []
+def f(s) := do
+  try (let v := JSON.parse(s); v + 1) catch e => e.name finally log.push(s)
+def main := `${f("1")} ${f("x")} ${log.length}`"#,
+    expected := "2 SyntaxError 2" },
+  { label := "try-expression", jsOnly := true, source :=
+      r#"def main := (try JSON.parse("{") catch e => 7) + 1"#,
+    expected := "8" },
+  { label := "try-in-async", jsOnly := true, source :=
+      r#"async def get(p) := do
+  try (let v := await p; v) catch e => e.message
+async def main := do
+  let a := await get(Promise.resolve(1));
+  let b := await get(Promise.reject(new Error("no")));
+  `${a} ${b}`"#,
+    expected := "1 no" },
+  { label := "keyword-keys", jsOnly := true, source :=
+      r#"def o := {catch: 1, finally: 2, x: 3}
+def x := 4
+def main := o.catch + o.finally + {x}.x"#,
+    expected := "7" }
+]
+
+def coverageSpecs : LSpec := group "JavaScript coverage" [
+  it "a template literal emits a JS template"
+    (has (compiled "def n := 1\ndef s := `a${n}b`") "`a${n}b`"),
+  it "an unterminated template literal is a parse error"
+    (has (parseErr "def s := `abc") "error at line 1"),
+  it "a plain object literal stays a plain object (no spread syntax)"
+    (has (compiled "def o := {a: 1, \"b-c\": 2}") "{a:1,'b-c':2}"),
+  it "destructuring binds names the checks can see"
+    (compileErr "def f(o) := let {a, b: c} := o; a + c" == "<compiled>"),
+  it "a name the pattern doesn't bind is still unknown"
+    (has (compileErr "def f(o) := let {a} := o; b") "unknown identifier `b`"),
+  it "the catch binder is in scope in the handler only"
+    (compileErr "def f() := do\n  try g() catch e => e.message\ndef g() := 1" == "<compiled>" &&
+     has (compileErr "def f() := do\n  try g() catch e => 1;\n  e\ndef g() := 1") "unknown identifier `e`"),
+  it "`try` needs `catch` or `finally`"
+    (parseErr "def f() := do\n  try g();\n  1" != "<parsed>"),
+  it "a spread argument skips the arity check"
+    (compileErr "def f(a, b) := a + b\ndef xs := [1, 2]\ndef m := f(...xs)" == "<compiled>"),
+  it "spread outside a call, array or object is an error"
+    (has (compileErr "def xs := [1]\ndef m := 1 + ...xs") "`...`" ||
+     parseErr "def xs := [1]\ndef m := 1 + ...xs" != "<parsed>"),
+  it "`===` is not read as `==` followed by `=`"
+    (has (compiled "def m := 1 === 1") "(1===1)" && has (compiled "def m := 1 !== 2") "(1!==2)"),
+  (let bad := coverageNodeCases.filterMap fun c =>
+      match parseProgramString c.source with
+      | .ok p => (match LeanJs.Check.check p with | .ok _ => none | .error e => some s!"{c.label}: {e}")
+      | .error e => some s!"{c.label}: {e}"
+   it "every coverage program passes the checks" bad.isEmpty (String.intercalate "; " bad))
+]
+
 /-! ## Types through Lean (`LeanJs.Typed`) -/
 
 /-- A small typed rule set: records, an inductive with typed fields, a
@@ -659,7 +781,11 @@ def typedSpecs : IO LSpec := do
     it "an untyped parameter is refused"
       (has (← typedErr "def f(x) : Float := x") "parameter `x` needs a type"),
     it "null is refused, with the alternative"
-      (has (← typedErr "def f(x : Float) : Array Float := [x, null]") "`null` has no type")
+      (has (← typedErr "def f(x : Float) : Array Float := [x, null]") "`null` has no type"),
+    it "template literals and `===` elaborate"
+      ((← typedErr "def f(x : Float) : String := if x === 1 then `one {${x}}` else `other`") == "<typed>"),
+    it "spread is refused, as JavaScript only"
+      (has (← typedErr "def f(xs : Array Float) : Array Float := [...xs]") "JavaScript only")
   ]
 
 /-- Reversi's client, compiled while this file was built. -/
@@ -709,6 +835,13 @@ def main : IO UInt32 := do
   let ergCode ← lspecIO (group "ergonomics" ergLeaves)
 
   IO.println ""
+  IO.println "── LeanJs JavaScript coverage ────────────────────────────"
+  let mut covLeaves : List LSpec := [coverageSpecs]
+  for c in coverageNodeCases do
+    covLeaves := covLeaves ++ [(← runNodeCase c)]
+  let covCode ← lspecIO (group "coverage" covLeaves)
+
+  IO.println ""
   IO.println "── LeanJs types through Lean ─────────────────────────────"
   let typedCode ← lspecIO (← typedSpecs)
 
@@ -716,4 +849,4 @@ def main : IO UInt32 := do
   IO.println "── LeanJs compiled at build time ─────────────────────────"
   let embedCode ← lspecIO (← embedSpecs)
 
-  return pureCode + nodeCode + dualCode + leanCode + incCode + ergCode + typedCode + embedCode
+  return pureCode + nodeCode + dualCode + leanCode + incCode + ergCode + covCode + typedCode + embedCode
