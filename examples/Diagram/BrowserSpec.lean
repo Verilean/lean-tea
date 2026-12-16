@@ -623,6 +623,17 @@ def spec : Spec := group "Diagram editor in a browser" [
     let faded ← js ("(() => { const g = document.querySelector('.node[data-id=\"I\"]');" ++
       " return [getComputedStyle(g).opacity, !!g.querySelector('.icon path'), getComputedStyle(g.querySelector('text')).opacity].join(' ') })()")
     expectEq "the whole box at half, not the text twice" faded "0.5 true 1"
+    /- Faded by a class, back to 100% from the bar. -/
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'fadeclass', source: " ++ jsLit "flowchart LR\n  A[Alpha]:::faded\n  classDef faded opacity:0.25\n" ++
+      ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "fadeclass" "classDef faded"
+    let opacityOf := js "getComputedStyle(document.querySelector('.node[data-id=\"A\"]')).opacity"
+    expectEq "faded by the class" (← opacityOf) "0.25"
+    discard <| js "(() => { S.sel = new Set(['A']); S.selEdges.clear(); render(); return 'ok' })()"
+    discard <| evaluate "(() => { const c = document.getElementById('f-opacity'); c.value = '1'; c.dispatchEvent(new Event('change')) })()"
+    waitCode "style A opacity:1"; settled
+    expectEq "whole again" (← opacityOf) "1"
   ,
   it "copying a box with an icon keeps the icon" do
     settled

@@ -320,7 +320,8 @@ function build () {
   $('f-fill').addEventListener('change', e => fmt({ fill: e.target.value }))
   $('f-nofill').addEventListener('click', () => fmt({ fill: 'transparent' }))
   $('f-noline').addEventListener('click', () => fmt({ stroke: 'none' }))
-  $('f-opacity').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ opacity: v === '1' ? '' : v }) })
+  // 100% is written too, so it wins over a class that fades the box.
+  $('f-opacity').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ opacity: v }) })
   $('f-font').addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if (v) fmt({ 'font-family': v }) })
   // A toggle turns off when the first selected box, or else link, already has it.
   const firstStyle = () => {
