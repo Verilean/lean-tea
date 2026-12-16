@@ -1782,6 +1782,12 @@ function standaloneSvg (onlySel) {
   copy.setAttribute('xmlns', SVGNS)
   copy.setAttribute('viewBox', `${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`)
   copy.setAttribute('width', b.w + pad * 2); copy.setAttribute('height', b.h + pad * 2)
+  // The styles as drawn without selection or hover marks, which are not
+  // part of the picture: those classes are off while they are read.
+  const marks = ['sel', 'hover-target', 'target']
+  const marked = [...src.querySelectorAll(marks.map(c => '.' + c).join(', '))]
+    .map(e => [e, marks.filter(c => e.classList.contains(c))])
+  marked.forEach(([e, cs]) => e.classList.remove(...cs))
   const from = src.querySelectorAll('*'); const to = copy.querySelectorAll('*')
   for (let i = 0; i < from.length; i++) {
     if (to[i].tagName === 'marker' || to[i].closest('marker') || to[i].closest('pattern')) continue
@@ -1791,6 +1797,7 @@ function standaloneSvg (onlySel) {
       if (v) to[i].style.setProperty(p, v)
     }
   }
+  marked.forEach(([e, cs]) => e.classList.add(...cs))
   copy.querySelectorAll('#overlay, .bg, path.hit, .band, .hitbox').forEach(e => e.remove())
   copy.querySelectorAll('marker path, marker circle').forEach(m => {
     if (m.getAttribute('fill') === 'context-stroke') m.setAttribute('fill', '#3c4043')
