@@ -110,3 +110,7 @@ built), **planned**.
 * The server refuses requests that change something unless they are
   `application/json`, answers only its own host names on loopback, and
   stores files owner-readable only.
+* With `LEANTEA_API_TOKEN` set, the server answers the page, its files
+  and its API only to requests carrying `Authorization: Bearer TOKEN`
+  (401 otherwise); the page never sees the token, the host that embeds
+  the editor adds it to each request it forwards.

@@ -1,6 +1,7 @@
 import LeanTea
 import Diagram.Layout
 import Diagram.Mcp
+import Diagram.Guard
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -444,11 +445,46 @@ def disk : IO LSpec := do
     it "the store read again agrees" (again == inMemory)
   ]
 
+/-- With a token, only requests carrying it (and `/mcp`) reach the
+    handler; the refusal says nothing of the token. -/
+def guard : IO LSpec := do
+  let reached ← IO.mkRef (0 : Nat)
+  let h : LeanTea.Net.Http.Request → IO LeanTea.Net.Http.Response := fun _ => do
+    reached.modify (· + 1); return LeanTea.Net.Http.Response.text 200 "ok"
+  let req (path : String) (auth : Option String) : LeanTea.Net.Http.Request :=
+    { method := "GET", path, query := "", body := .empty,
+      headers := match auth with | some a => #[("authorization", a)] | none => #[] }
+  let g := requireToken "s3cret-token" h
+  let st (r : LeanTea.Net.Http.Request) : IO (Nat × String) := do
+    let resp ← g r
+    return (resp.status, String.fromUTF8! resp.body)
+  let page ← st (req "/" none)
+  let script ← st (req "/diagram.js" none)
+  let api ← st (req "/api/list" none)
+  let wrong ← st (req "/api/list" (some "Bearer s3cret-tokex"))
+  let short ← st (req "/api/wait" (some "Bearer s3cret"))
+  let basic ← st (req "/api/list" (some "Basic s3cret-token"))
+  let before ← reached.get
+  let good ← st (req "/api/list" (some "Bearer s3cret-token"))
+  let lower ← st (req "/" (some "bearer s3cret-token"))
+  let mcp ← st (req "/mcp" none)
+  let refusals := [page, script, api, wrong, short, basic]
+  return group "A token for the page and its API" [
+    it "without it, or with a wrong one, the page, its files and the API are 401"
+      (refusals.all (·.1 == 401) && before == 0),
+    it "the refusal names neither the token nor what was sent"
+      (refusals.all fun (_, b) => (b.splitOn "s3cret").length == 1),
+    it "with it (any case of Bearer) they are answered"
+      (good.1 == 200 && lower.1 == 200),
+    it "/mcp checks its own token" (mcp.1 == 200)
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
   let m ← DiagramSpec.mcp
   let k ← DiagramSpec.disk
+  let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k])
+    DiagramSpec.architecture, m, k, t])
   if code != 0 then IO.Process.exit code.toUInt8
