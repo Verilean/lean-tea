@@ -286,7 +286,31 @@ is a login, several separated by commas, `*` for every signed-in user,
 or `-` for everyone without signing in (a guest area). A trailing
 `strip` passes the path on without the prefix and adds
 `X-Forwarded-Prefix`, for an app that cannot live below a path; a
-`Location: /…` it answers with gets the prefix back. One sign-in covers
+`Location: /…` it answers with gets the prefix back.
+
+A trailing `anyorigin`, allowed only on a `-` line, is for an upstream
+that serves pages without an origin of their own, such as apps in a
+sandboxed iframe (their requests carry `Origin: null` and no cookies):
+
+```
+-                  /apps        unix:/run/app/apps.sock  anyorigin
+```
+
+On such a line a WebSocket upgrade or POST/PUT/PATCH/DELETE that fails
+the origin check is passed on instead of refused, with no
+`X-Forwarded-User` (nor `-Email`, `-Preferred-Username`) and no
+`Cookie` header, even when the browser sent a valid session: another
+page is making the request through the visitor's browser, so it must
+not act as the visitor. A request from the proxy's own origin is
+handled as on any `-` line. Client `X-Forwarded-*` headers are dropped
+as everywhere. `--allow-origin null` would do the same for every route
+and keep the identity, so it is not the way. The upstream must
+authorise these requests by something other than the proxy's identity,
+for example a secret key in the URL: whatever it does for a request
+without `X-Forwarded-User`, any web page can make a visitor's browser
+ask for. The parser refuses `anyorigin` on any other line.
+
+One sign-in covers
 every route, so several apps can share one host name and one OAuth app. A login or a path the map does not route gets
 403. Paths are matched after `canonicalPath?`, so `/x/../admin` is 400,
 not a way around `deny`, and they are passed on unchanged. With Google,

@@ -22,6 +22,10 @@ What reaches the upstream:
   `X-Forwarded-Preferred-Username` (the login) and `X-Forwarded-Host`,
   set by the proxy.
 
+On an `anyorigin` route (see `Route`), a WebSocket upgrade or
+state-changing request from another origin gets neither the identity
+headers nor any cookie.
+
 So the upstream may trust `X-Forwarded-User` as long as only the proxy
 can reach it (bind it to 127.0.0.1, or put it on a Unix socket only the
 proxy and its owner can open).
@@ -75,11 +79,13 @@ def cookiesFor (g : GateConfig) (header : String) : Option String :=
   if kept.isEmpty then none else some (String.intercalate "; " kept)
 
 /-- The headers sent upstream for `req`, made by `user` (`none` on a
-    public path without a session). -/
-def upstreamHeaders (g : GateConfig) (user : Option User) (req : Request)
+    public path without a session). With `cookies := false` no `Cookie`
+    header is passed at all (a request from another origin on an
+    `anyorigin` route: see `Route.anyOrigin`). -/
+def upstreamHeaders (g : GateConfig) (user : Option User) (req : Request) (cookies : Bool := true)
     : Array (String × String) :=
   let passed := req.headers.filter fun (k, _) => !dropsRequestHeader k
-  let cookie := (req.header? "cookie").bind (cookiesFor g)
+  let cookie := if cookies then (req.header? "cookie").bind (cookiesFor g) else none
   let who := match user with
     | some u => #[("X-Forwarded-User", u.login), ("X-Forwarded-Preferred-Username", u.login)] ++
       -- Only a checked address (see `UserInfo.email`); a client's own
@@ -168,12 +174,24 @@ def Target.hostHeader : Target → String
     public paths), or `-` for everyone, signed in or not: such a route
     never asks to sign in, and still gets `X-Forwarded-User` when there is
     a session. With `strip`, the upstream gets the path without the
-    prefix (`/manager/x` → `/x`) and the prefix in `X-Forwarded-Prefix`. -/
+    prefix (`/manager/x` → `/x`) and the prefix in `X-Forwarded-Prefix`.
+
+    With `anyOrigin` (`anyorigin` in a table; only on a `-` line), a
+    WebSocket upgrade or state-changing request whose `Origin` fails
+    `originOk` is not refused but passed on anonymously: no
+    `X-Forwarded-*` identity and no cookies at all, even when the browser
+    sent a valid session. Such a request is someone else's page acting
+    through the visitor's browser (or a sandboxed frame, whose origin is
+    `null`), so it must not act as the visitor. The upstream has to
+    authorise these requests by something the page itself holds, such as
+    a key in the URL. A request that passes the check is handled as on
+    any `-` line. -/
 structure Route where
   login      : String
   pathPrefix : String
   target     : Target
   strip      : Bool := false
+  anyOrigin  : Bool := false
   deriving Inhabited, Repr
 
 /-- Does the route's `login` field let `login` (`none`: no session) in? -/
@@ -189,8 +207,10 @@ def namedLogins (routes : List Route) : List String :=
   (routes.filter (·.target != .deny) |>.flatMap fun r => (r.login.splitOn ",").map (·.trimAscii.toString))
     |>.filter (fun l => !l.isEmpty && l != "*" && l != "-") |>.eraseDups
 
-/-- Parse a table: one route per line, `LOGIN PATH-PREFIX TARGET [strip]`
-    separated by spaces; `#` starts a comment. -/
+/-- Parse a table: one route per line,
+    `LOGIN PATH-PREFIX TARGET [strip] [anyorigin]` separated by spaces;
+    `#` starts a comment. `anyorigin` is refused on any line but a `-`
+    one that forwards (not `deny`). -/
 def parseRoutes (text : String) : Except String (List Route) := do
   let mut out := #[]
   let mut n := 0
@@ -202,15 +222,21 @@ def parseRoutes (text : String) : Except String (List Route) := do
     let (login, pre, tgt, opts) ← match ws with
       | [l, p, t] => pure (l, p, t, [])
       | l :: p :: t :: o => pure (l, p, t, o)
-      | _ => throw s!"line {n}: expected LOGIN PATH-PREFIX TARGET [strip]"
+      | _ => throw s!"line {n}: expected LOGIN PATH-PREFIX TARGET [strip] [anyorigin]"
     unless pre.startsWith "/" do throw s!"line {n}: the path prefix must start with /: {pre}"
     let some t := Target.parse? tgt
       | throw s!"line {n}: expected unix:/path, HOST:PORT or deny, got {tgt}"
     for o in opts do
-      unless o == "strip" do throw s!"line {n}: unknown option {o} (only strip)"
+      unless o == "strip" || o == "anyorigin" do
+        throw s!"line {n}: unknown option {o} (only strip, anyorigin)"
+    let anyOrigin := opts.contains "anyorigin"
+    if anyOrigin && login != "-" then
+      throw s!"line {n}: anyorigin is only allowed on a - (no sign-in) line"
+    if anyOrigin && t == .deny then
+      throw s!"line {n}: anyorigin on a deny line"
     if (login.splitOn ",").any (fun l => l.trimAscii.isEmpty) then
       throw s!"line {n}: empty login in {login}"
-    out := out.push { login, pathPrefix := pre, target := t, strip := opts.contains "strip" }
+    out := out.push { login, pathPrefix := pre, target := t, strip := opts.contains "strip", anyOrigin }
   return out.toList
 
 /-- A path prefix without its trailing slashes (`/mcp/` is `/mcp`), so
@@ -396,11 +422,11 @@ private def answer (client : LeanTea.Net.Transport) (r : Response) : IO Unit :=
     until either side closes. -/
 def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target) (req : Request)
     (client : LeanTea.Net.Transport) (leftover : ByteArray) (strip : Option String := none)
-    (alive : IO Bool := pure true) : IO Unit := do
+    (alive : IO Bool := pure true) (cookies : Bool := true) : IO Unit := do
   if req.body.size > cfg.maxBody then
     return ← answer client (Response.text 413 s!"request body over {cfg.maxBody} bytes\n")
   let upgrade := LeanTea.Net.WebSocketServer.isUpgrade req
-  let headers := upstreamHeaders g user req ++
+  let headers := upstreamHeaders g user req cookies ++
     ((strip.map fun p => #[("X-Forwarded-Prefix", normPrefix p)]).getD #[])
   -- Client headers were parsed line by line, but the identity comes from
   -- the provider: a line break in it would add headers of its choosing.
@@ -512,12 +538,19 @@ def takeover (cfg : Config) (g : GateConfig) (sessions : Sessions)
     if r.target == .deny then return respond (Response.text 403 "not allowed here\n")
     if r.login != "-" then
       if let .error ans := checked then return respond ans
-    if (LeanTea.Net.WebSocketServer.isUpgrade req || unsafeMethod req.method) && !originOk cfg g req then
+    let foreign := (LeanTea.Net.WebSocketServer.isUpgrade req || unsafeMethod req.method) &&
+      !originOk cfg g req
+    if foreign && !r.anyOrigin then
       return respond (Response.text 403 "cross-origin request refused\n")
+    -- On an `anyorigin` (`-`) route a request from another origin goes on
+    -- as nobody's: no identity and no cookies, whatever the browser sent.
+    -- The route is the same one `none` would pick: the routes that admit
+    -- no session are among those that admit a login.
+    let user := if foreign then none else user
     let strip := if r.strip && normPrefix r.pathPrefix != "/" then some r.pathPrefix else none
     -- A tunnel lives on only while the session that opened it does.
     let alive := sessionAlive g sessions req user
-    return some fun c leftover => relay cfg g user r.target req c leftover strip alive
+    return some fun c leftover => relay cfg g user r.target req c leftover strip alive (cookies := !foreign)
   | none, .error ans => return respond ans  -- signing in may open a route
   | none, .ok _ => return respond (Response.text 403 "not allowed here\n")
 
