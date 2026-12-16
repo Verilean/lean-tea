@@ -786,6 +786,8 @@ def spec : Spec := group "Diagram editor in a browser" [
     discard <| js "(() => { clearSel(); S.selLines.add('line1'); render(); return 'ok' })()"
     let part ← js "window.__exportSvg(true)"
     expect "the selection: the line" (part.startsWith "<svg" && contains part "fline") (part.take 120).toString
+    expect "without the selection's glow" (!contains part "drop-shadow") part
+    expect "and the page still shows it selected" ((← js "String(document.querySelector('.fline[data-line=\"line1\"]').classList.contains('sel'))") == "true")
     /- Two points down, then another diagram opened: nothing is drawn there. -/
     click "#tool-line"
     let (bx, by_) ← onScreen "[300, 300]"
