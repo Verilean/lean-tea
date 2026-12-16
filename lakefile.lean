@@ -94,6 +94,7 @@ lean_lib Examples where
   srcDir := "examples"
   roots := #[
     `Sheet.Formula, `Sheet.Chart, `Sheet.App, `Sheet.Store,
+    `Diagram.Flowchart, `Diagram.Edit, `Diagram.Layout, `Diagram.Store, `Diagram.Mcp,
     `Reversi.Game,
     `Breezehollow.Game,
     `Tools.GenSite, `Tools.StaticSite,
@@ -746,7 +747,7 @@ lean_exe pure_spec where
   root := `Tests.PureSpec
 
 /-- Mermaid flowcharts: reading and writing back, edits made on the
-    picture, and layout (`LeanTea.Diagram`). -/
+    picture, and layout (`Diagram`). -/
 lean_exe diagram_spec where
   srcDir := "examples"
   root := `Tests.DiagramSpec

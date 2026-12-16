@@ -1,7 +1,7 @@
 import LeanTea.Mcp
-import LeanTea.Diagram.Store
+import Diagram.Store
 
-/-! # LeanTea.Diagram.Mcp — the diagrams, for an AI over MCP
+/-! # Diagram.Mcp — the diagrams, for an AI over MCP
 
 The same store the editor page uses, as MCP tools, so an AI and the
 people in the page work on one diagram and each sees the other's change
@@ -23,7 +23,7 @@ diagram has moved on, it is refused with the revision there now, so the
 AI never writes over a change it has not read. Changes are recorded as
 made by `mcp`. -/
 
-namespace LeanTea.Diagram.McpTools
+namespace Diagram.McpTools
 
 open Lean (Json)
 open LeanTea.Mcp
@@ -121,4 +121,4 @@ def callTool (store : Store) (name : String) (args : Json) : IO Json := do
 def handler (store : Store) : Handler :=
   { initializeResult := defaultInitializeResult "diagram", toolsList, callTool := callTool store }
 
-end LeanTea.Diagram.McpTools
+end Diagram.McpTools
