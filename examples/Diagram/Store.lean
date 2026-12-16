@@ -3,6 +3,7 @@ import Std.Time
 import Lean.Data.Json
 import Diagram.Layout
 import LeanTea.Os.PrivateFile
+import LeanTea.Wake
 
 /-! # Diagram.Store — named diagrams with revisions, and ops as JSON
 
@@ -279,6 +280,9 @@ structure Store where
   dir : Option System.FilePath
   /-- The last revision handed out. -/
   clock : IO.Ref Nat
+  /-- Bumped on every save and remove; those waiting for a change sleep
+      on it. -/
+  changed : LeanTea.Wake
 
 private def ownerOnly : IO.FileRight :=
   { user := { read := true, write := true, execution := true } }
@@ -324,7 +328,7 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
               let revs := ((← IO.FS.readFile hf).splitOn "\n").toArray.filterMap fun l =>
                 (Json.parse l).toOption.bind revisionOf?
               h := h.insert name (revs.extract (revs.size - min revs.size historyLimit) revs.size)
-  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock }
+  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock, changed := ← LeanTea.Wake.new }
 
 /-- The revisions kept of `name`, oldest first. -/
 def Store.revisions (s : Store) (name : String) : IO (Array Revision) := do
@@ -390,6 +394,7 @@ def Store.save (s : Store) (name source : String) (baseRev : Nat) (by_ : String)
       catch e => return .refused s!"could not save: {e}"
     set (m.insert name { source, rev, by_ })
     s.remember name { rev, by_, at_ := ← nowMs, source }
+    s.changed.bump
     return .saved rev
 
 /-- Remove `name` if it is still at `baseRev`. -/
@@ -407,6 +412,7 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
           try IO.FS.removeFile (fileOf d name)
           catch e => return .refused s!"could not remove: {e}"
       set (m.erase name)
+      s.changed.bump
       return .saved 0
 
 /-- Wait (at most `ms`) until `name` is at a revision other than `rev`;
@@ -414,9 +420,13 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
+    /- What the wake was at before looking: a save after the look wakes
+       the wait below at once. -/
+    let seen ← s.changed.get
     let now := ((← s.get? name).map (·.rev)).getD 0
-    if now != rev || (← IO.monoMsNow) ≥ deadline then return now
-    IO.sleep 150
+    let t ← IO.monoMsNow
+    if now != rev || t ≥ deadline then return now
+    LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 
 end Diagram
