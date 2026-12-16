@@ -2519,6 +2519,26 @@ function nodeText (n) {
   return n.id + '@{ shape: ' + (n.shape === 'round' ? 'rounded' : n.shape) + ', label: ' + label + ' }'
 }
 
+// The look of a copied box that its copy takes: what the server
+// accepts of its style (its own and its class's) and of its look.
+const STYLE_CHOICES = { 'text-align': ['left', 'center', 'right'], 'vertical-align': ['top', 'middle', 'bottom'],
+  'text-decoration': ['underline', 'line-through', 'none'], 'font-style': ['italic', 'normal'], rx: ['0px', '4px', '8px', '16px'] }
+function clipStyle (st) {
+  const out = {}
+  for (const [k, v] of Object.entries(st || {})) {
+    const s = String(v)
+    if (!STYLE_KEYS.includes(k) && k !== 'rx') continue
+    if (!s || /[,;\n]/.test(s) || (STYLE_CHOICES[k] && !STYLE_CHOICES[k].includes(s))) continue
+    out[k] = s
+  }
+  return out
+}
+function clipLook (l) {
+  const out = {}
+  for (const k of ['turn', 'flip', 'z', 'shadow']) if (l && l[k]) out[k] = String(l[k])
+  return out
+}
+
 // Copy: the boxes and the links among them, as Mermaid text on the
 // clipboard (and kept here, for pasting with their places).
 function copySel () {
@@ -2527,7 +2547,7 @@ function copySel () {
   if (!ids.size) return
   const nodes = S.scene.nodes.filter(n => ids.has(n.id))
   const edges = S.scene.edges.filter(e => ids.has(e.src) && ids.has(e.dst))
-  S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, icon: n.icon, form: n.form, img: n.img, x: n.x, y: n.y, w: n.w, h: n.h })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
+  S.clip = { nodes: nodes.map(n => ({ id: n.id, label: n.label, shape: n.shape, icon: n.icon, form: n.form, img: n.img, x: n.x, y: n.y, w: n.w, h: n.h, style: clipStyle(n.style), look: clipLook(n.look) })), edges: edges.map(e => ({ src: e.src, dst: e.dst, kind: e.kind, label: e.label })) }
   try { localStorage.setItem('diagram-clip', JSON.stringify(S.clip)) } catch (_) {}
   const text = 'flowchart ' + (S.scene.dir || 'TB') + '\n' +
     nodes.map(n => '  ' + nodeText(n)).join('\n') + '\n' +
@@ -2553,6 +2573,11 @@ async function paste () {
   for (const n of clip.nodes) {
     ops.push({ type: 'resize', id: '$' + index.get(n.id), x: n.x + shift, y: n.y + shift, w: n.w, h: n.h })
   }
+  clip.nodes.forEach(n => {
+    const id = '$' + index.get(n.id)
+    if (n.style && Object.keys(n.style).length) ops.push({ type: 'style', ids: [id], edges: [], props: n.style })
+    if (n.look && Object.keys(n.look).length) ops.push({ type: 'look', ids: [id], props: n.look })
+  })
   for (const e of clip.edges) {
     ops.push({ type: 'connect', src: '$' + index.get(e.src), dst: '$' + index.get(e.dst), kind: e.kind, label: e.label || undefined })
   }
