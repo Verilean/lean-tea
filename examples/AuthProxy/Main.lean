@@ -21,7 +21,8 @@ tunnel to the upstream. `--upstream` is `HOST:PORT` or
 `unix:/path/to.sock`.
 
 **Routes per user and per path**: `--user-map FILE` instead of
-`--upstream`. One route per line, `LOGIN PATH-PREFIX UPSTREAM [strip]`:
+`--upstream`. One route per line,
+`LOGIN PATH-PREFIX UPSTREAM [strip] [anyorigin]`:
 
 * LOGIN: a signed-in login (with Google, the verified e-mail address),
   several separated by commas, `*` for every signed-in user, or `-` for
@@ -31,7 +32,18 @@ tunnel to the upstream. `--upstream` is `HOST:PORT` or
 * `strip`: pass the path on without the prefix (`/manager/x` → `/x`),
   with the prefix in `X-Forwarded-Prefix`, and put the prefix back on a
   `Location: /…` the upstream answers with. Without it the path is
-  passed on unchanged.
+  passed on unchanged;
+* `anyorigin` (only on a `-` line): a WebSocket upgrade or
+  POST/PUT/PATCH/DELETE from another origin (including `Origin: null`,
+  which a sandboxed iframe sends) is passed on instead of refused, but
+  as nobody's: no `X-Forwarded-User` (or `-Email`,
+  `-Preferred-Username`) and no `Cookie` at all, even when the browser
+  sent a valid session. Requests from the proxy's own origin are handled
+  as on any `-` line. The upstream must authorise these requests by
+  something other than the proxy's identity, such as a secret key in
+  the URL; anything it would do for a request without
+  `X-Forwarded-User`, any page on the web can now ask a visitor's
+  browser to do.
 
 The longest prefix wins (segment-wise; `deny` wins a tie). A signed-in
 login or a path the map does not route gets 403; without a session,
@@ -44,6 +56,7 @@ alice@example.com      /stream   unix:/run/app/alice/stream.sock
 alice,bob              /manager  127.0.0.1:8080  strip
 *                      /grafana  127.0.0.1:3000
 -                      /tavern   127.0.0.1:2346  strip
+-                      /apps     unix:/run/app/apps.sock  anyorigin
 *                      /mcp      deny
 ```
 
@@ -53,7 +66,8 @@ person out, it does not invite them), so name such a login in
 `--allowed-users` if it should still reach the `*` routes.
 WebSocket upgrades and POST/PUT/PATCH/DELETE must come from the proxy's
 own origin (`Host`, and `https://` with Secure cookies) or one given
-with `--allow-origin https://host[:port]` (repeatable).
+with `--allow-origin https://host[:port]` (repeatable); on an
+`anyorigin` line others pass too, without identity or cookies.
 
 **Secrets are read from files, never from arguments** (arguments are
 visible to every local user in `/proc/PID/cmdline`):

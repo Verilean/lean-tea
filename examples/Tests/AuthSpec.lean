@@ -656,6 +656,9 @@ def wsEcho (name : String) : WebSocketServer.Router := fun req => pure <|
     repeat
       let ok ← try conn.sendBinary chunk; pure true catch _ => pure false
       if !ok then break)
+  -- `/who`: one frame naming the user and the cookies the upgrade came with.
+  else if req.path == "/who" then some (.ok fun conn =>
+    conn.sendText s!"{name}:{(req.header? "x-forwarded-user").getD ""}|{(req.header? "cookie").getD ""}")
   else if req.path != "/stream" then none else some (.ok fun conn => do
     repeat
       match ← conn.recv with
@@ -863,7 +866,8 @@ def run : IO LSpec := do
     s!"*                  /health  unix:{bSock}\n" ++
     s!"alice@example.com,bob@example.com  /manager  unix:{bSock}  strip\n" ++
     s!"alice@example.com  /app     unix:{aSock}  strip\n" ++
-    s!"-                  /guest   unix:{bSock}  strip\n"
+    s!"-                  /guest   unix:{bSock}  strip\n" ++
+    s!"-                  /open    unix:{bSock}  strip anyorigin\n"
   let routes ← IO.ofExcept (parseRoutes table)
   let cfg ← GateGroup.idpConfig
   let g : GateConfig := {
@@ -914,6 +918,29 @@ def run : IO LSpec := do
   let health ← ask "/health"
   let post ← ask "/api/x" alice "Origin: https://evil.test\r\nContent-Length: 0\r\n" "POST"
   let postSame ← ask "/api/x" alice s!"Origin: http://127.0.0.1:{proxyPort}\r\nContent-Length: 0\r\n" "POST"
+  -- `anyorigin`: another origin (a sandboxed frame's `null`) passes, as nobody.
+  let openNull ← ask "/open/x" alice "Origin: null\r\nContent-Length: 0\r\n" "POST"
+  let openEvil ← ask "/open/x" alice "Origin: https://evil.test\r\nContent-Length: 0\r\n" "PUT"
+  let openSame ← ask "/open/x" alice s!"Origin: http://127.0.0.1:{proxyPort}\r\nContent-Length: 0\r\n" "POST"
+  let openAnon ← ask "/open/x" "" "Origin: null\r\nContent-Length: 0\r\n" "POST"
+  let guestNull ← ask "/guest/x" alice "Origin: null\r\nContent-Length: 0\r\n" "POST"
+  let guestNullAnon ← ask "/guest/x" "" "Origin: null\r\nContent-Length: 0\r\n" "POST"
+  let whoOver (origin : String) : IO String := do
+    let w ← dial
+    w.send (s!"GET /open/who HTTP/1.1\r\nHost: 127.0.0.1:{proxyPort}\r\nUpgrade: websocket\r\n" ++
+      "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" ++
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+      s!"Origin: {origin}\r\nCookie: session={alice}; theme=dark\r\n\r\n").toUTF8
+    let got ← readFor w 1500
+    w.close
+    -- The 101 head, then the upstream's one frame.
+    let headEnd := (LeanTea.Net.Http.baFindSeq got LeanTea.Net.Http.CRLFCRLF).getD got.size
+    let said := match WebSocketFrame.decode (got.extract (headEnd + 4) got.size) with
+      | .frame f _ => text f.payload
+      | _ => ""
+    return s!"{((text (got.extract 0 headEnd)).splitOn "\r\n").headD ""}|{said}"
+  let whoNull ← whoOver "null"
+  let whoSame ← whoOver s!"http://127.0.0.1:{proxyPort}"
   -- Streaming: the first part arrives before the upstream sends the second.
   let t ← dial
   let t0 ← IO.monoMsNow
@@ -1031,6 +1058,26 @@ def run : IO LSpec := do
       (bodyOf health == "bob|/health||localhost|") health,
     it "a cross-origin POST is 403, a same-origin one passes"
       (statusOf post == "403" && statusOf postSame == "200") s!"{post} / {postSame}",
+    it "anyorigin: a POST/PUT from another origin reaches the upstream with no user and no cookies, session or not"
+      (bodyOf openNull == "bob|/x||localhost||prefix=/open" &&
+        bodyOf openEvil == "bob|/x||localhost||prefix=/open" &&
+        bodyOf openAnon == "bob|/x||localhost||prefix=/open")
+      s!"{openNull} / {openEvil} / {openAnon}",
+    it "anyorigin: a same-origin POST with a session still names the user"
+      (bodyOf openSame == "bob|/x|alice@example.com|localhost|theme=dark|prefix=/open") openSame,
+    it "a null-origin POST on a `-` route without anyorigin is still 403"
+      (statusOf guestNull == "403" && statusOf guestNullAnon == "403") s!"{guestNull} / {guestNullAnon}",
+    it "anyorigin: a null-origin WebSocket upgrade is a tunnel with no user and no cookies"
+      (whoNull == "HTTP/1.1 101 Switching Protocols|bob:|" &&
+        whoSame == "HTTP/1.1 101 Switching Protocols|bob:alice@example.com|theme=dark")
+      s!"{whoNull} / {whoSame}",
+    it "anyorigin is refused on a sign-in line, a `*` line and a deny line"
+      ((match parseRoutes "alice /a unix:/s anyorigin" with | .error e => hasSubstr e "only allowed" | .ok _ => false) &&
+        (match parseRoutes "* /a unix:/s anyorigin" with | .error e => hasSubstr e "only allowed" | .ok _ => false) &&
+        (match parseRoutes "- /a deny anyorigin" with | .error e => hasSubstr e "deny" | .ok _ => false) &&
+        (match parseRoutes "- /a unix:/s strip anyorigin\n- /b unix:/s" with
+          | .ok [a, b] => a.anyOrigin && a.strip && !b.anyOrigin
+          | _ => false)),
     it s!"a response is relayed as it arrives (first part {firstMs} ms, all {allMs} ms)"
       (firstMs < 450 && allMs ≥ 550 && hasSubstr slowText "first\n" && hasSubstr slowText "second\n") slowText,
     it "an open tunnel's session check: true while signed in as that user, false after sign-out"
