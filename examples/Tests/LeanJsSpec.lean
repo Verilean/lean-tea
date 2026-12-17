@@ -832,6 +832,15 @@ def main := t("1.0" == 1) + t("1e0" == 1) + t("0x1" == 1) + t(" 10 " == 10) + t(
    ++ "  + t(-9007199254740992 == \"-9007199254740992\") + t(\"\u00851\" == 1)",
     expected := "TTFTFTF" },
   /- What Eval refuses: node rounds these to doubles. -/
+  { label := "loose-eq-underflow-in-js", jsOnly := true, source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1e-324" == 0) + t(0 != "1e-400") + t("-1e-401" == 0) + t("5e-324" == 0)
+  + t("4e-324" == 0) + t(0 == "2e-324")"#,
+    expected := "TFTFFT" },
+  { label := "loose-eq-small-exact", source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1e-5" == 0) + t(0 != "1e-5") + t("-1e-300" == 0) + t(0 == "1e-300") + t("1.5e-10" != 0)"#,
+    expected := "FTFFT" },
   { label := "loose-eq-rounded-in-js", jsOnly := true, source :=
       r#"def t(b) := if b then "T" else "F"
 def main := t("0x20000000000001" == 9007199254740992) + t("1e23" == 99999999999999991611392)
@@ -881,7 +890,10 @@ def coverageSpecs : LSpec := group "JavaScript coverage" [
   it "loose == beyond 2^53 or with a long fraction is an Eval error"
     (["\"0x20000000000001\" == 9007199254740992", "\"1e23\" == 99999999999999991611392",
       "9007199254740992 != \"0x20000000000001\"", "\"1.0000000000000001\" == 1",
-      "1 != \"1.0000000000000001\"", "\"1\" == 9007199254740993"].all fun e =>
+      "1 != \"1.0000000000000001\"", "\"1\" == 9007199254740993",
+      "\"1e-324\" == 0", "0 != \"1e-400\"", "\"-1e-401\" == 0", "0 == \"-1e-324\"",
+      "\"5e-324\" == 0", "0 != \"5e-324\"", "\"4e-324\" == 0", "\"2.4703282292062328e-324\" == 0",
+      "\"1e-301\" == 0"].all fun e =>
       match parseProgramString s!"def main := {e}" with
       | .ok p => (match runProgram p with | .error _ => true | .ok _ => false)
       | .error _ => false),

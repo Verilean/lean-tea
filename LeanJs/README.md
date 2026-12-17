@@ -198,9 +198,11 @@ follows JavaScript: `"1.0" == 1` and `"0x1" == 1` are true (the string
 goes through ToNumber), `===` between a string and a number is false.
 It trims the same whitespace JavaScript does (including no-break space
 and the byte-order mark). Where its exact integers and JavaScript's
-doubles could disagree — a value beyond ±2^53 on either side, or a
-fraction with more significant digits than a double keeps — it is an
-error there rather than a guess.
+doubles could disagree — a value beyond ±2^53 on either side, a
+fraction with more significant digits than a double keeps, or a value
+below 10^-300 in magnitude (`"1e-324"` is 0 in JavaScript; subnormals
+such as `"5e-324"` are refused too) — it is an error there rather than
+a guess.
 
 ### `let`
 

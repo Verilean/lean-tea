@@ -125,8 +125,10 @@ def maxExact : Int := 9007199254740992
     only) can follow it: `some (some n)` is the integer `n`, `some none`
     a value no integer equals (NaN, ±Infinity, or a non-integer like
     `1.5`), `none` a string it can't decide exactly — its value is
-    beyond ±2^53, or it is a non-integer with more significant digits
-    than a double keeps (`"1.0000000000000001"` is 1 in JavaScript).
+    beyond ±2^53, it is a non-integer with more significant digits
+    than a double keeps (`"1.0000000000000001"` is 1 in JavaScript), or
+    it is below 10^-300 in magnitude (`"1e-324"` is 0 in JavaScript;
+    subnormals like `"5e-324"` are refused too).
     Covers the whitespace JavaScript trims, the empty string (0), signed
     decimals with a fraction and an exponent, `0x` / `0o` / `0b`, and
     Infinity. -/
@@ -175,7 +177,9 @@ def jsToInt (s : String) : Option (Option Int) := Id.run do
   let e : Int := ex - frac.length + trailing
   -- past ±2^53 either way; don't build huge powers
   if e > 20 then return none
-  if e < -400 then return (if sig.length > 15 then none else some none)
+  -- tiny values: a double rounds them toward (or to) ±0, so refuse
+  -- anything whose leading digit is below 10^-300
+  if e + sig.length - 1 < -300 then return none
   let m : Int := Int.ofNat ((digitsIn 10 sig).getD 0)
   let m := if neg then -m else m
   if e ≥ 0 then return exact (m * 10 ^ e.toNat)
