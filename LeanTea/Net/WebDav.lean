@@ -86,7 +86,7 @@ private def hexNibble (c : Char) : Option Nat :=
 private partial def urlDecode (s : String) : String := Id.run do
   let mut out := ""
   let mut rest := s.toList
-  while h : !rest.isEmpty do
+  while _h : !rest.isEmpty do
     match rest with
     | '+' :: tl => out := out.push ' '; rest := tl
     | '%' :: h1 :: h2 :: tl =>

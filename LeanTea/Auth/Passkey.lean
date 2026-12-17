@@ -128,7 +128,7 @@ shell-out path to convert COSE EC2 → PEM. -/
 /-- Skim the attestation object for the credId (raw) and the credPubKey
     (PEM-converted by `openssl`). Hands back a `StoredCredential`
     ready to insert into the user's credentials table. -/
-def extractCredential (attestationObj : ByteArray) (rpId : String)
+def extractCredential (attestationObj : ByteArray) (_rpId : String)
     : IO (Except String StoredCredential) := do
   -- This is a stub for the COSE → PEM conversion. Production:
   --   * Decode CBOR top-level map to find `authData`.

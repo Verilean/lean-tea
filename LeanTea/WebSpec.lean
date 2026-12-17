@@ -318,7 +318,7 @@ structure Counts where
 
 private partial def go (d : Driver) (depth : Nat) (s : Spec)
     : StateT Counts IO Unit := do
-  let indent := String.mk (List.replicate (depth * 2) ' ')
+  let indent := String.ofList (List.replicate (depth * 2) ' ')
   match s with
   | .it name step => do
     let res ← step d

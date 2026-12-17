@@ -30,7 +30,7 @@ private def takeUntil (s : String) (pred : Char → Bool) : String × String := 
     if pred c then break
     acc := acc.push c
     rest := rest.tail
-  return (acc, String.mk rest)
+  return (acc, String.ofList rest)
 
 /-- Match a literal prefix. Returns `some rest` on success, `none`
     otherwise. -/
@@ -49,13 +49,13 @@ private def matchPair (s opn cls : String) : Option (String × String) := do
     match acc with
     | some _ => acc
     | none   =>
-      let rest := String.mk (cs.drop i)
+      let rest := String.ofList (cs.drop i)
       if rest.startsWith cls then some i else none
   match pos? with
   | none     => none
   | some pos =>
-    let content := String.mk (cs.take pos)
-    let after   := (String.mk (cs.drop pos)).drop cls.length
+    let content := String.ofList (cs.take pos)
+    let after   := (String.ofList (cs.drop pos)).drop cls.length
     some (content, after.toString)
 
 /-! ## Top-level walk
@@ -106,7 +106,7 @@ partial def textRun (s : String) : List Inline :=
     | c :: rs =>
       /- A trailing backslash followed by end-of-line becomes a <br>. -/
       if c == '\\' && rs.isEmpty then ("", "<br/>")
-      else (c.toString, String.mk rs)
+      else (c.toString, String.ofList rs)
   if tail == "<br/>" then [.br]
   else
     let (more, rest) := takeUntil tail (fun c =>

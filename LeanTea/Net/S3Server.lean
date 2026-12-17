@@ -91,7 +91,7 @@ def xmlEscape (s : String) : String :=
 def validBucket (b : String) : Bool :=
   3 ≤ b.length && b.length ≤ 63 &&
   b.all (fun c => c.isLower || c.isDigit || c == '-' || c == '.') &&
-  (b.get 0).isAlphanum && (b.back).isAlphanum
+  (String.Pos.Raw.get b 0).isAlphanum && (b.back).isAlphanum
 
 /-- Days since 1970-01-01 → (year, month, day), proleptic Gregorian. -/
 def civilFromDays (z : Int) : Int × Nat × Nat :=

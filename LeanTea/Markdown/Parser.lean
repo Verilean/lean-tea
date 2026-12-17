@@ -34,7 +34,7 @@ private def headingLevel (line : String) : Option (Nat × String) :=
   else
     let rest := cs.drop n
     match rest with
-    | ' ' :: body => some (n, (String.mk body).trimAscii.toString)
+    | ' ' :: body => some (n, (String.ofList body).trimAscii.toString)
     | _           => none
 
 private def isHRule (line : String) : Bool :=
@@ -64,8 +64,8 @@ private def isOrdered (line : String) : Option String :=
   if digits.isEmpty then none else
     let after := cs.drop digits.length
     match after with
-    | '.' :: ' ' :: rest => some (String.mk rest)
-    | ')' :: ' ' :: rest => some (String.mk rest)
+    | '.' :: ' ' :: rest => some (String.ofList rest)
+    | ')' :: ' ' :: rest => some (String.ofList rest)
     | _ => none
 
 private def isBlockquote (line : String) : Option String :=

@@ -92,7 +92,7 @@ def Router.allowOrigins (origins : List String) (r : Router) : Router := fun req
   match req.header? "origin" with
   | some o => if origins.contains o then r req
               else pure (some (.error (Response.text 403 "websocket: origin not allowed\n")))
-  | none => r req
+  | _none => r req
 
 /-- Like `allowOrigins`, with "the page's own origin" as the list: the
     `Origin` host must equal the request's `Host`.
@@ -108,7 +108,7 @@ def Router.sameOrigin (r : Router) (requireHttps : Bool := false) : Router := fu
     if schemeOk && originAuthority o == ((req.header? "host").getD "").toLower &&
         !(originAuthority o).isEmpty then r req
     else pure (some (.error (Response.text 403 "websocket: cross-origin upgrade refused\n")))
-  | none => r req
+  | _none => r req
 
 namespace Conn
 
