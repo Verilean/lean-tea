@@ -786,6 +786,37 @@ def main := `${slug("A b/C")} ${parts("x/y").length} ${half(8)} ${/^\d+$/.test("
       r#"def strip({id, ...props}) := JSON.stringify(props)
 def main := let {a, "b-c": bc, ...others} := {a: 1, "b-c": 2, c: 3, d: 4}; `${a}${bc} ${JSON.stringify(others)} ${strip({id: 1, x: 2})}`"#,
     expected := "12 {\"c\":3,\"d\":4} {\"x\":2}" },
+  /- Review follow-ups: equality never concatenates, values print the
+     same in Eval and node, destructuring reads once and keeps reading
+     the outer value when a binder reuses its name. -/
+  { label := "strict-eq-str-int-value", source := r#"def main := "1" === 1"#, expected := "false" },
+  { label := "strict-neq-str-int-value", source := r#"def main := "1" !== 1"#, expected := "true" },
+  { label := "loose-eq-str-int-value", source := r#"def main := "1" == 1"#, expected := "true" },
+  { label := "loose-neq-str-int-value", source := r#"def main := 1 != "2""#, expected := "true" },
+  { label := "strict-eq-type", source :=
+      r#"def main := `${typeof ("1" === 1)} ${typeof (1 !== "1")} ${typeof ("1" == 1)}`"#,
+    expected := "boolean boolean boolean" },
+  { label := "template-array", source := r#"def main := `v=${[1, 2]}`"#, expected := "v=1,2" },
+  { label := "template-nested-array", source := r#"def main := `${[[1, 2], [3]]}|${[]}`"#, expected := "1,2,3|" },
+  { label := "template-object-bool", source := r#"def main := `${{a: 1}} ${true}`"#,
+    expected := "[object Object] true" },
+  { label := "concat-array-bool", source := r#"def main := "a" + [1, [2, 3]] + true"#, expected := "a1,2,3true" },
+  { label := "destructure-reuses-source-name", source :=
+      r#"def f(o) := let {a: o, b} := o; b
+def g(o) := let {a: {x: o}, b} := o; b * 10 + o
+def h(xs) := let [xs, y] := xs; y
+def main := f({a: {b: 99}, b: 2}) * 1000 + g({a: {x: 1}, b: 3}) * 10 + h([5, 6])"#,
+    expected := "2316" },
+  { label := "destructure-reads-once", jsOnly := true, source :=
+      r#"extern js "() => { const o = { n: 0 }; const def = (k, v) => Object.defineProperty(o, k, { get() { o.n += 1; return v; }, enumerable: true }); def('a', 7); def('p', { q: undefined }); def('xs', [undefined, 4]); return o; }" counted
+def main := do
+  let o := counted();
+  let {a = 0} := o;
+  let {p: {q = 5}} := o;
+  let {xs: [u = 1, w = 2]} := o;
+  let {a: a2, ...others} := o;
+  `${a} ${q} ${u} ${w} ${a2} ${Object.keys(others)} ${o.n}`"#,
+    expected := "7 5 1 4 7 n,p,xs 6" },
   { label := "keyword-keys", jsOnly := true, source :=
       r#"def o := {catch: 1, finally: 2, x: 3}
 def x := 4

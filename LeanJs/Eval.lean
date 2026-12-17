@@ -92,12 +92,42 @@ private def truthy : Value → Bool
   | .null   => false
   | _       => true
 
+/-- JavaScript's ToString, as template interpolation and string `+`
+    apply it: arrays join their elements with `,` (null elements are
+    empty), objects are `[object Object]`. Functions and foreign values
+    are refused rather than guessed. -/
+partial def jsString : Value → Except String String
+  | .int n  => .ok (toString n)
+  | .str s  => .ok s
+  | .bool b => .ok (if b then "true" else "false")
+  | .null   => .ok "null"
+  | .arr xs => do
+    let parts ← xs.mapM fun
+      | .null => .ok ""
+      | v => jsString v
+    .ok (String.intercalate "," parts)
+  | .dict _ | .ctor _ _ => .ok "[object Object]"
+  | .closure .. | .ctorFn .. => .error "a function converted to a string"
+  | .foreign raw => .error s!"foreign value `{raw}` converted to a string"
+
+/-- JavaScript's loose `==` between a string and a number: the string
+    is read as a number (blank is 0). -/
+private def looseStrInt (s : String) (n : Int) : Bool :=
+  let t := s.trimAscii.toString
+  if t.isEmpty then n == 0 else t.toInt? == some n
+
 private def doBinop (op : String) : Value → Value → Except String Value
   -- short-circuit logicals — match JS semantics (return the operand)
   | a, b =>
     match op with
     | "&&" => .ok (if truthy a then b else a)
     | "||" => .ok (if truthy a then a else b)
+    -- string `+` converts the other side with ToString
+    | "+" =>
+      match a, b with
+      | .int x, .int y => .ok (.int (x + y))
+      | .str _, _ | _, .str _ => do .ok (.str ((← jsString a) ++ (← jsString b)))
+      | _, _ => .error "binop + on mismatched types"
     | _ =>
       match a, b with
       | .int x, .int y =>
@@ -122,8 +152,15 @@ private def doBinop (op : String) : Value → Value → Except String Value
         | "==" | "==="  => .ok (.bool (x == y))
         | "!=" | "!=="  => .ok (.bool (x != y))
         | _             => .error s!"strings: only + or ==/!="
-      | .str x, .int y => .ok (.str (x ++ toString y))
-      | .int x, .str y => .ok (.str (toString x ++ y))
+      -- different types: never concatenated; strict equality is false,
+      -- loose equality reads the string as a number
+      | .str x, .int y | .int y, .str x =>
+        match op with
+        | "==" => .ok (.bool (looseStrInt x y))
+        | "!=" => .ok (.bool !(looseStrInt x y))
+        | "===" => .ok (.bool false)
+        | "!==" => .ok (.bool true)
+        | _ => .error s!"binop {op} on a string and a number"
       | .bool x, .bool y =>
         match op with
         | "==" | "===" => .ok (.bool (x == y))
@@ -266,7 +303,7 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
   | .tmplE parts xs => do
     let mut out := parts.headD ""
     for (x, p) in xs.zip parts.tail do
-      out := out ++ render (← eval globals env x) ++ p
+      out := out ++ (← jsString (← eval globals env x)) ++ p
     .ok (.str out)
   | .spreadE _ => .error "`...` outside a call, array or object"
   | .tryE _ _ _ => .error "try: JS-only construct"

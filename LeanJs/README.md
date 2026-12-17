@@ -223,12 +223,15 @@ def f({x, y}, [h, ...t]) := …  -- in parameters, also `fun ({x}) => …`
 
 Destructuring is sugar: the parser turns it into ordinary `let`s
 (`const a = obj.a; …` in a `do` block), so `Check`, `Eval` and `Typed`
-see plain code and the names it binds are in scope as usual. A value
-that isn't a variable is evaluated once, into a hidden `__dN` (a
-parameter pattern becomes a hidden `__pN` parameter). A default
-applies when the field is `undefined`, as in JavaScript. `let mut`
-takes a plain name only. An object rest lowers to
-`Object.fromEntries(Object.entries(obj).filter(…))` over the named keys.
+see plain code and the names it binds are in scope as usual. The
+value is evaluated once, into a hidden `__dN` (a parameter pattern
+becomes a hidden `__pN` parameter); a plain variable is read directly
+unless the pattern rebinds its name (`let {a: o} := o`). Each property
+or element is read once, as in JavaScript: one with a default or a
+nested pattern goes into a hidden name first, so a getter runs once.
+A default applies when the value is `undefined`. `let mut` takes a
+plain name only. An object rest lowers to `Object.fromEntries` over
+`Object.keys(obj)` minus the named keys, so those are not read again.
 
 ### `do` blocks — statements, loops, mutation
 
