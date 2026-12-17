@@ -103,6 +103,7 @@ built), **planned**.
 | 7.6 | Revision history (the last 100, kept on disk with `--data`), each restorable as a new change. | done |
 | 7.7 | Who made each change: `page` or `mcp`, or `page:NAME` / `mcp:NAME` when the host that embeds the editor names the person or the AI with `X-Diagram-Author`; shown in the history, the status line and the conflict bar. | done |
 | 7.8 | Proposals: with `LEANTEA_MCP_MODE=propose`, an AI's writes are held instead of saved; the page shows a bar, the proposed picture on Show, and Accept (a save from the revision it was made on, refused if the diagram moved meanwhile) or Reject. Removing a diagram is left to a person. | done |
+| 7.9 | What became of each proposal is kept: accepted (as which revision), rejected or dropped (past 20 waiting), who proposed it, who decided and when, the latest 50 a diagram. A host reads it from `/api/proposals` after `/api/wait?props=` returns (`props` only goes up), and an AI from `diagram_get` and `diagram_proposals`, so it does not propose again what is waiting or was rejected. With `--data`, proposals and decisions are kept in `.proposals/NAME.json` across restarts. | done |
 
 ## 8. Output
 
