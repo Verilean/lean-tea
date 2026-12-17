@@ -78,8 +78,19 @@ package «lean-tea» where
   -- OpenSSL for the TLS client — only when LEANTEA_TLS=1 (else empty).
   moreLinkArgs := tlsLinkArgs
 
+/-- The page assets `LeanTea.Web` embeds with `include_str`; a change to
+    one builds the library again (Lake does not see those reads). -/
+input_file leantea_runtime_js where
+  path := "LeanTea/assets/runtime.js"
+  text := true
+
+input_file leantea_styles_css where
+  path := "LeanTea/assets/styles.css"
+  text := true
+
 lean_lib LeanTea where
   roots := #[`LeanTea, `LeanTea.Tui]
+  needs := #[leantea_runtime_js, leantea_styles_css]
 
 /-- A small Fay-style Lean-subset → JavaScript compiler. Used by the
     LSpec tests under `examples/Tests/` that exec the emitted JS via
@@ -752,10 +763,27 @@ lean_exe diagram_spec where
   srcDir := "examples"
   root := `Tests.DiagramSpec
 
+/-- The files `Diagram.Serve` embeds with `include_str`. Lake does not
+    see those reads, so the editor needs them: a change to one of them
+    builds the page again. -/
+input_file diagram_js where
+  path := "examples/Diagram/diagram.js"
+  text := true
+
+input_file diagram_css where
+  path := "examples/Diagram/diagram.css"
+  text := true
+
+input_dir diagram_icons where
+  path := "examples/Diagram/icons"
+  filter := .extension "json"
+  text := true
+
 /-- The diagram editor: Mermaid text and picture edited together. -/
 lean_exe diagram_serve where
   srcDir := "examples"
   root := `Diagram.Serve
+  needs := #[diagram_js, diagram_css, diagram_icons]
 
 /-- The diagram editor in a real browser over CDP; needs `diagram_serve`
     and a Chrome with remote debugging. -/
@@ -1027,9 +1055,19 @@ lean_exe ui_report where
     Replaces the older Canvas example as the framework's worked
     full-stack app. Cell formulas are real `LeanJs` expressions
     evaluated by `LeanJs.Eval`. -/
+/-- The files `Sheet.Serve` embeds with `include_str`. -/
+input_file sheet_js where
+  path := "examples/Sheet/sheet.js"
+  text := true
+
+input_file sheet_css where
+  path := "examples/Sheet/sheet.css"
+  text := true
+
 lean_exe sheet_serve where
   srcDir := "examples"
   root := `Sheet.Serve
+  needs := #[sheet_js, sheet_css]
 
 lean_exe gpu_serve where
   srcDir := "examples"
