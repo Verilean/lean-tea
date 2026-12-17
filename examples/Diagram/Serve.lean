@@ -112,10 +112,14 @@ author, as for a save; `limit` for one dropped) and when. With
   that keeps an audit finds a decision on a name that was never saved
   (a new diagram proposed, then rejected), which `diagrams` does not
   list. A name not in it has no proposal waiting and no decision kept.
-* `decidedTotal` (also in `/api/proposals`) counts every decision ever
-  made on a name; only the latest 50 are kept in `decided`, so a host
-  that has recorded fewer than `decidedTotal - decided` older ones knows
-  it missed some.
+* `decidedTotal` (also in `/api/proposals`) counts the decisions made
+  on a name; only the latest 50 are kept in `decided`, so a host that has
+  recorded fewer than `decidedTotal - decided` older ones knows it missed
+  some. It is every decision ever made when `decidedTotalExact` is true.
+  It is false for a name whose proposals were saved, 50 decisions full,
+  by a server that did not count them yet: older ones may have gone
+  uncounted, so `decidedTotal` is then the fewest there were, and it
+  stays false for that name.
 * `props` (per name) and `allProps` never go back. With `--data` that
   holds across restarts too: the stamps on disk count toward where the
   clock starts, so a stamp read before a restart is below every stamp
@@ -221,7 +225,7 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
       ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)])),
       ("proposalNames", Json.arr ((← store.proposalNames).map fun (n, ps) =>
         Json.mkObj [("name", n), ("pending", ps.pending.size), ("decided", ps.decided.size),
-          ("decidedTotal", ps.decidedTotal), ("props", ps.stamp)]))])
+          ("decidedTotal", ps.decidedTotal), ("decidedTotalExact", ps.totalExact), ("props", ps.stamp)]))])
   | "GET", "/api/get" =>
     let name := param "name"
     match ← store.get? name with
@@ -250,7 +254,8 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
     return Response.json 200 (Json.mkObj [("props", ps.stamp),
       ("proposals", Json.arr (ps.pending.map fun p => Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_),
         ("at", p.at_), ("source", p.source), ("scene", scene p.source)])),
-      ("decided", Json.arr (ps.decided.map decisionJson)), ("decidedTotal", ps.decidedTotal)])
+      ("decided", Json.arr (ps.decided.map decisionJson)), ("decidedTotal", ps.decidedTotal),
+        ("decidedTotalExact", ps.totalExact)])
   | "POST", "/api/proposal/accept" =>
     match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
     | .accepted rev => return Response.json 200 (Json.mkObj [("rev", rev)])

@@ -948,14 +948,50 @@ def forgetting : IO LSpec := do
   let ps ← st.proposalsOf "many"
   let names ← st.proposalNames
   let again ← (← Store.open (some dir)).proposalsOf "many"
+  /- Files as a server wrote them before decisions were counted: no
+     `forgotten` or `totalExact`. One with 50 decisions (full: older ones
+     may be gone), one with 3 (none can be). -/
+  let strip (name : String) (keep : Nat) : IO Unit := do
+    let f := dir / ".proposals" / (name ++ ".json")
+    let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile f))
+    let ds := match j.getObjVal? "decided" with | .ok (.arr xs) => xs | _ => #[]
+    let old := Lean.Json.mkObj [("stamp", (j.getObjValD "stamp")), ("pending", Lean.Json.arr #[]),
+      ("decided", Lean.Json.arr (ds.extract (ds.size - min ds.size keep) ds.size))]
+    IO.FS.writeFile f old.compress
+  for i in [0:3] do
+    match ← st.propose "few" s!"flowchart TB\n  F{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "few" id "page:ann"
+    | .error _ => pure ()
+  strip "many" 50
+  strip "few" 3
+  let st2 ← Store.open (some dir)
+  let oldMany ← st2.proposalsOf "many"
+  let oldFew ← st2.proposalsOf "few"
+  /- One more decision on each, then read again. -/
+  for n in ["many", "few"] do
+    match ← st2.propose n "flowchart TB\n  Z\n" 0 "mcp:bot" with
+    | .ok id => discard <| st2.reject n id "page:ann"
+    | .error _ => pure ()
+  let st3 ← Store.open (some dir)
+  let lateMany ← st3.proposalsOf "many"
+  let lateFew ← st3.proposalsOf "few"
   return group "Decisions past those kept" [
     it "the latest 50 are kept, and all 52 are counted"
-      (ps.decided.size == 50 && ps.decidedTotal == 52 && (ps.decided[0]?.map (·.id)) == some 3)
+      (ps.decided.size == 50 && ps.decidedTotal == 52 && (ps.decided[0]?.map (·.id)) == some 3 && ps.totalExact)
       s!"{ps.decided.size} kept, {ps.decidedTotal} in all",
     it "the proposal names tell the count too"
       ((names.find? (·.1 == "many")).map (·.2.decidedTotal) == some 52) "",
     it "and so does the store read again"
-      (again.decided.size == 50 && again.decidedTotal == 52) s!"{again.decidedTotal}"
+      (again.decided.size == 50 && again.decidedTotal == 52 && again.totalExact) s!"{again.decidedTotal}",
+    it "an older file with 50 decisions full gives the fewest there were, not exact"
+      (oldMany.decidedTotal == 50 && !oldMany.totalExact) s!"{oldMany.decidedTotal} {oldMany.totalExact}",
+    it "an older file with fewer than 50 is exact"
+      (oldFew.decidedTotal == 3 && oldFew.totalExact) s!"{oldFew.decidedTotal} {oldFew.totalExact}",
+    it "after one more decision and a restart, the count goes on and stays not exact"
+      (lateMany.decidedTotal == 51 && lateMany.decided.size == 50 && !lateMany.totalExact)
+      s!"{lateMany.decidedTotal} {lateMany.totalExact}",
+    it "and the exact one stays exact"
+      (lateFew.decidedTotal == 4 && lateFew.totalExact) s!"{lateFew.decidedTotal} {lateFew.totalExact}"
   ]
 
 end DiagramSpec

@@ -333,6 +333,11 @@ structure Proposals where
   /-- How many decisions went past `decisionLimit` and are no longer
       kept: with `decided`, how many were ever made. -/
   forgotten : Nat := 0
+  /-- Whether `forgotten` is exact. A file written before it was counted
+      holds no count, and one whose 50 decisions were full may have lost
+      older ones uncounted: read from such a file it is false, and stays
+      so (the count is then the fewest decisions there were). -/
+  totalExact : Bool := true
   deriving Inhabited
 
 /-- How many decisions were ever made on these proposals, those no
@@ -414,14 +419,21 @@ private def decisionOf? (j : Json) : Option Decision := do
 
 private def proposalsJson (ps : Proposals) : Json :=
   Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalFileJson)),
-    ("decided", Json.arr (ps.decided.map decisionJson)), ("forgotten", ps.forgotten)]
+    ("decided", Json.arr (ps.decided.map decisionJson)), ("forgotten", ps.forgotten),
+    ("totalExact", ps.totalExact)]
 
 private def proposalsOf? (j : Json) : Option Proposals := do
   let arr (k : String) : Array Json := match j.getObjVal? k with
     | .ok (.arr xs) => xs
     | _ => #[]
   return { stamp := (natOf? j "stamp").getD 0, pending := (arr "pending").filterMap proposalOf?,
-           decided := (arr "decided").filterMap decisionOf?, forgotten := (natOf? j "forgotten").getD 0 }
+           decided := (arr "decided").filterMap decisionOf?, forgotten := (natOf? j "forgotten").getD 0,
+           totalExact := match j.getObjVal? "totalExact", natOf? j "forgotten" with
+             | .ok (.bool b), _ => b
+             | _, some _ => true
+             /- Written before decisions were counted: exact only if none
+                can have gone, that is fewer than the limit were kept. -/
+             | _, none => (arr "decided").size < decisionLimit }
 
 private def revisionOf? (j : Json) : Option Revision := do
   let .ok (.num rv) := j.getObjVal? "rev" | none
