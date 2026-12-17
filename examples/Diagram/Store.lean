@@ -330,7 +330,14 @@ structure Proposals where
   pending : Array Proposal := #[]
   decided : Array Decision := #[]
   stamp : Nat := 0
+  /-- How many decisions went past `decisionLimit` and are no longer
+      kept: with `decided`, how many were ever made. -/
+  forgotten : Nat := 0
   deriving Inhabited
+
+/-- How many decisions were ever made on these proposals, those no
+    longer kept counted. -/
+def Proposals.decidedTotal (ps : Proposals) : Nat := ps.forgotten + ps.decided.size
 
 /-- How many revisions of each diagram the history keeps. -/
 def historyLimit : Nat := 100
@@ -407,14 +414,14 @@ private def decisionOf? (j : Json) : Option Decision := do
 
 private def proposalsJson (ps : Proposals) : Json :=
   Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalFileJson)),
-    ("decided", Json.arr (ps.decided.map decisionJson))]
+    ("decided", Json.arr (ps.decided.map decisionJson)), ("forgotten", ps.forgotten)]
 
 private def proposalsOf? (j : Json) : Option Proposals := do
   let arr (k : String) : Array Json := match j.getObjVal? k with
     | .ok (.arr xs) => xs
     | _ => #[]
   return { stamp := (natOf? j "stamp").getD 0, pending := (arr "pending").filterMap proposalOf?,
-           decided := (arr "decided").filterMap decisionOf? }
+           decided := (arr "decided").filterMap decisionOf?, forgotten := (natOf? j "forgotten").getD 0 }
 
 private def revisionOf? (j : Json) : Option Revision := do
   let .ok (.num rv) := j.getObjVal? "rev" | none
@@ -671,11 +678,9 @@ def Store.pendingCounts (s : Store) : IO (Array (String × Nat)) := do
     an audit of decisions reads it, so a decision on a name that was
     never saved (a new diagram an AI proposed, then rejected) is found
     too, though no diagram lists it. -/
-def Store.proposalNames (s : Store) : IO (Array (String × Nat × Nat × Nat)) := do
+def Store.proposalNames (s : Store) : IO (Array (String × Proposals)) := do
   let m ← s.pending.atomically get
-  return (m.toArray.filterMap fun (n, ps) =>
-    if ps.pending.isEmpty && ps.decided.isEmpty then none
-    else some (n, ps.pending.size, ps.decided.size, ps.stamp)).qsort (·.1 < ·.1)
+  return (m.toArray.filter fun (_, ps) => !(ps.pending.isEmpty && ps.decided.isEmpty)).qsort (·.1 < ·.1)
 
 /-- The diagrams, and the names that only have proposals (revision 0),
     with how many proposals wait on each. -/
@@ -705,8 +710,9 @@ private def Store.changeProposals (s : Store) (name : String)
     match f cur with
     | none => return .ok none
     | some (ps, a) =>
-      let ps := { ps with stamp := ← s.nextRev,
-                          decided := ps.decided.extract (ps.decided.size - min ps.decided.size decisionLimit) ps.decided.size }
+      let over := ps.decided.size - min ps.decided.size decisionLimit
+      let ps := { ps with stamp := ← s.nextRev, forgotten := ps.forgotten + over,
+                          decided := ps.decided.extract over ps.decided.size }
       if let some d := s.dir then
         try
           let pd := d / ".proposals"

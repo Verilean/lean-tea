@@ -778,8 +778,9 @@ def elsewhere : IO LSpec := do
         all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0)),
     it "a rejected new name is not a diagram, but its decision is found among the proposal names"
       ((match rej with | .ok true => true | _ => false) && !(listedAll.any (·.1 == "gone")) &&
-        (names.map fun (n, p, d, _) => (n, p, d)) == #[("gone", 0, 1), ("newdiag", 0, 1)])
-      s!"{names.map fun (n, p, d, st) => s!"{n}:{p}:{d}:{st}"}"
+        (names.map fun (n, ps) => (n, ps.pending.size, ps.decided.size, ps.decidedTotal)) ==
+          #[("gone", 0, 1, 1), ("newdiag", 0, 1, 1)])
+      s!"{names.map fun (n, ps) => s!"{n}:{ps.pending.size}:{ps.decided.size}:{ps.stamp}"}"
   ]
 
 /-- Proposals across a restart, which gives every diagram a new
@@ -935,6 +936,28 @@ def guard : IO LSpec := do
     it "/mcp checks its own token" (mcp.1 == 200)
   ]
 
+/-- Past the 50 decisions kept, the older ones go, but how many were
+    ever made is still told, here and after a restart. -/
+def forgetting : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  for i in [0:52] do
+    match ← st.propose "many" s!"flowchart TB\n  N{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "many" id "page:ann"
+    | .error _ => pure ()
+  let ps ← st.proposalsOf "many"
+  let names ← st.proposalNames
+  let again ← (← Store.open (some dir)).proposalsOf "many"
+  return group "Decisions past those kept" [
+    it "the latest 50 are kept, and all 52 are counted"
+      (ps.decided.size == 50 && ps.decidedTotal == 52 && (ps.decided[0]?.map (·.id)) == some 3)
+      s!"{ps.decided.size} kept, {ps.decidedTotal} in all",
+    it "the proposal names tell the count too"
+      ((names.find? (·.1 == "many")).map (·.2.decidedTotal) == some 52) "",
+    it "and so does the store read again"
+      (again.decided.size == 50 && again.decidedTotal == 52) s!"{again.decidedTotal}"
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
@@ -946,7 +969,8 @@ def main : IO Unit := do
   let dc ← DiagramSpec.deciding
   let ew ← DiagramSpec.elsewhere
   let rs ← DiagramSpec.restarting
+  let fg ← DiagramSpec.forgetting
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, fg, t])
   if code != 0 then IO.Process.exit code.toUInt8
