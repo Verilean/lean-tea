@@ -358,7 +358,11 @@ Beyond the Elm-style model, two side-channels are common:
   restart: shapes, preferences, audit logs.
 - **Static assets** — CSS, JS, images. Either bake them into the binary
   via `include_str` (the framework's `runtime.js` is served this way)
-  or serve from disk via a small whitelist of paths.
+  or serve from disk via a small whitelist of paths. Lake does not see
+  what `include_str` reads, so declare each embedded file as an
+  `input_file` and list it in the target's `needs` (see `lakefile.lean`
+  for `LeanTea`, `sheet_serve` and `diagram_serve`); otherwise an edit
+  to the file leaves the old copy in the binary.
 
 Both are *intentionally explicit*. No automatic asset pipeline, no
 opaque middleware stack. If a request needs a special header, the
