@@ -87,7 +87,9 @@ const S = {
   drag: null, hover: null, editing: null,
   // Changes an AI proposed (kept by the server until accepted or
   // rejected), the stamp they were read at, and the one being looked at.
-  proposals: [], props: 0, preview: null
+  proposals: [], props: 0, preview: null,
+  // Proposals on every name, the open one's too: name → how many wait.
+  pendingBy: {}, allProps: 0
 }
 
 const $ = id => document.getElementById(id)
@@ -286,6 +288,12 @@ function build () {
   pbar.innerHTML = '<span id="prop-text"></span>' +
     '<button id="prop-show">Show</button><button id="prop-accept">Accept</button><button id="prop-reject">Reject</button>'
   app.appendChild(pbar)
+  // Proposals waiting on other diagrams, new ones an AI proposed among
+  // them; each opens that diagram, where its bar takes it.
+  const obar = document.createElement('div')
+  obar.className = 'bar proposal'; obar.id = 'others-bar'; obar.hidden = true
+  obar.innerHTML = '<span>Proposals on other diagrams:</span><span id="others-list"></span>'
+  app.appendChild(obar)
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
@@ -478,15 +486,40 @@ function setZoom (z) {
 
 // ── Loading and saving ──
 
+// The diagrams, and names that only have proposals so far (a new
+// diagram an AI proposed, rev 0), with how many wait on each.
 async function refreshList () {
   const r = await api('api/list')
   const pick = $('pick')
-  const names = (r.json.diagrams || []).map(d => d.name)
+  const list = r.json.diagrams || []
+  S.pendingBy = {}
+  for (const d of list) if (d.pending) S.pendingBy[d.name] = d.pending
+  if (r.json.allProps !== undefined) S.allProps = r.json.allProps
+  const names = list.map(d => d.name)
   if (!names.includes(S.name)) names.push(S.name)
   names.sort()
   pick.innerHTML = ''
-  for (const n of names) pick.add(new Option(n, n))
+  for (const n of names) {
+    const c = S.pendingBy[n]
+    const d = list.find(x => x.name === n)
+    pick.add(new Option(n + (c ? ' (' + c + ' proposed' + (d && !d.rev ? ', new' : '') + ')' : ''), n))
+  }
   pick.value = S.name
+  showOthers()
+}
+
+function showOthers () {
+  const others = Object.keys(S.pendingBy).filter(n => n !== S.name).sort()
+  $('others-bar').hidden = !others.length
+  const box = $('others-list')
+  box.innerHTML = ''
+  for (const n of others) {
+    const b = document.createElement('button')
+    b.className = 'prop-other'; b.dataset.name = n
+    b.textContent = n + ' (' + S.pendingBy[n] + ')'
+    b.addEventListener('click', () => open(n))
+    box.appendChild(b)
+  }
 }
 
 async function open (name) {
@@ -524,6 +557,12 @@ async function open (name) {
   await loadProposals()
   watch()
   setStatus(S.rev ? 'Saved' : 'New')
+}
+
+// Nothing typed here that is not saved: a new diagram nobody has
+// touched yet counts as such too.
+function unedited () {
+  return S.source === S.saved || (S.rev === 0 && S.saved === '' && S.source === 'flowchart TB\n')
 }
 
 // ── Proposals ──
@@ -593,7 +632,7 @@ async function acceptProposal () {
     const g = await api('api/get?name=' + encodeURIComponent(name))
     if (!here()) return
     // Typed meanwhile: that stays, and the bar offers the saved one.
-    if (S.source !== S.saved) { showConflict({ rev: g.json.rev, source: g.json.source, by: g.json.by }); return }
+    if (!unedited()) { showConflict({ rev: g.json.rev, source: g.json.source, by: g.json.by }); return }
     S.rev = g.json.rev; S.by = g.json.by
     S.undo.push(S.source)
     S.source = S.saved = g.json.source || ''
@@ -710,7 +749,7 @@ async function watch () {
   while (me === S.watching) {
     let r
     try {
-      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props, undefined, stop.signal)
+      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props + '&all=' + S.allProps, undefined, stop.signal)
     } catch (_) {
       if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
@@ -718,12 +757,14 @@ async function watch () {
     }
     if (me !== S.watching) return
     if (r.json.props !== undefined && r.json.props !== S.props) await loadProposals()
+    if (r.json.allProps !== undefined && r.json.allProps !== S.allProps) await refreshList()
+    if (me !== S.watching) return
     const rev = r.json.rev
     if (rev === undefined || rev === S.rev || S.saving) continue
     if (S.preview) endPreview()
     const g = await api('api/get?name=' + encodeURIComponent(S.name))
     if (me !== S.watching || g.json.rev === S.rev) continue
-    if (S.source === S.saved && !S.drag && !S.editing) {
+    if (unedited() && !S.drag && !S.editing) {
       S.rev = g.json.rev; S.by = g.json.by
       S.undo.push(S.source)
       S.source = S.saved = g.json.source || ''

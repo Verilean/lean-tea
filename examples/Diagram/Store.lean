@@ -4,6 +4,7 @@ import Lean.Data.Json
 import Diagram.Layout
 import LeanTea.Os.PrivateFile
 import LeanTea.Wake
+import LeanTea.Crypto.Sha256
 
 /-! # Diagram.Store — named diagrams with revisions, and ops as JSON
 
@@ -291,6 +292,11 @@ structure Proposal where
   source : String
   by_ : String
   at_ : Nat
+  /-- The SHA-256 (hex) of the text it was made from, "" for a new
+      diagram: after a restart, which gives every diagram a new
+      revision, a proposal whose diagram still has that text is made
+      from the new revision. -/
+  baseHash : String := ""
   deriving Inhabited
 
 /-- How many proposals each diagram holds; the oldest goes past it. -/
@@ -359,6 +365,10 @@ private def proposalsFile (dir : System.FilePath) (name : String) : System.FileP
 def proposalJson (p : Proposal) : Json :=
   Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_), ("at", p.at_), ("source", p.source)]
 
+private def proposalFileJson (p : Proposal) : Json :=
+  Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_), ("at", p.at_), ("source", p.source),
+    ("baseHash", p.baseHash)]
+
 def decisionJson (d : Decision) : Json :=
   Json.mkObj ([("id", (d.id : Json)), ("baseRev", d.baseRev), ("by", d.by_), ("at", d.at_), ("outcome", d.outcome),
     ("decidedBy", d.decidedBy), ("decidedAt", d.decidedAt)] ++ (if d.outcome == "accepted" then [("rev", (d.rev : Json))] else []))
@@ -375,7 +385,7 @@ private def strOf? (j : Json) (k : String) : Option String :=
 
 private def proposalOf? (j : Json) : Option Proposal := do
   return { id := ← natOf? j "id", baseRev := ← natOf? j "baseRev", by_ := ← strOf? j "by",
-           at_ := ← natOf? j "at", source := ← strOf? j "source" }
+           at_ := ← natOf? j "at", source := ← strOf? j "source", baseHash := (strOf? j "baseHash").getD "" }
 
 private def decisionOf? (j : Json) : Option Decision := do
   return { id := ← natOf? j "id", baseRev := ← natOf? j "baseRev", by_ := ← strOf? j "by", at_ := ← natOf? j "at",
@@ -383,7 +393,7 @@ private def decisionOf? (j : Json) : Option Decision := do
            decidedAt := ← natOf? j "decidedAt", rev := (natOf? j "rev").getD 0 }
 
 private def proposalsJson (ps : Proposals) : Json :=
-  Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalJson)),
+  Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalFileJson)),
     ("decided", Json.arr (ps.decided.map decisionJson))]
 
 private def proposalsOf? (j : Json) : Option Proposals := do
@@ -459,6 +469,46 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
   let start := max (← nowMs) (kept + 1)
   for (name, src) in found do
     m := m.insert name { source := src, rev := start, by_ := "file" }
+  /- Every diagram has a new revision now. A proposal whose diagram still
+     has the text it was made from is made from that new revision; one
+     whose diagram changed (on disk too, while stopped) stays as it was,
+     and can only be rejected. A proposal for a new diagram stays one
+     while the name is still free. A proposal the diagram already holds
+     (accepted, then stopped before the decision was written) is moved to
+     the decisions as accepted, so it is not taken twice. -/
+  if let some d := dir then
+    for (name, ps) in props.toList do
+      let cur := m.get? name
+      let curHash := (cur.map fun e => LeanTea.Crypto.Sha256.hashHex e.source).getD ""
+      let mut pending := #[]
+      let mut decided := ps.decided
+      for p in ps.pending do
+        match cur with
+        | some e =>
+          if p.baseRev != 0 && p.baseHash == curHash && !p.baseHash.isEmpty then
+            pending := pending.push { p with baseRev := e.rev }
+          else if e.source == p.source && p.baseHash != curHash then
+            let revs := h.getD name #[]
+            let tag := p.by_ ++ " (accepted by "
+            let byRev := revs.reverse.find? fun r => r.source == p.source && r.by_.startsWith tag
+            let who := (byRev.map fun r => ((r.by_.drop tag.length).toString.dropEnd 1).toString).getD "unknown"
+            let when_ := (byRev.map (·.at_)).getD 0
+            let dc : Decision := { id := p.id, baseRev := p.baseRev, by_ := p.by_, at_ := p.at_,
+                                   outcome := "accepted", decidedBy := who, decidedAt := when_, rev := e.rev }
+            decided := decided.push dc
+          else pending := pending.push p
+        | none => pending := pending.push p
+      if decided.size != ps.decided.size then
+        /- What was recovered is written back, with a stamp past every
+           earlier one; if that fails, it is left as it was on disk. -/
+        let ps' : Proposals := { pending, decided, stamp := start }
+        try
+          let tmp : System.FilePath := (proposalsFile d name).toString ++ ".tmp"
+          LeanTea.Os.writePrivateFile tmp (proposalsJson ps').compress.toUTF8
+          IO.FS.rename tmp (proposalsFile d name)
+          props := props.insert name ps'
+        catch e => IO.eprintln s!"diagram: could not keep the proposals of {name}: {e}"
+      else props := props.insert name { ps with pending }
   let clock ← IO.mkRef start
   let changed ← LeanTea.Wake.new
   let pending ← Std.Mutex.new props
@@ -569,19 +619,44 @@ def Store.decisions (s : Store) (name : String) : IO (Array Decision) := do
 def Store.proposalStamp (s : Store) (name : String) : IO Nat := do
   return (← s.proposalsOf name).stamp
 
+/-- A number that goes up whenever the proposals on any diagram change,
+    one not saved yet included (the largest of their stamps). -/
+def Store.allProposalStamp (s : Store) : IO Nat := do
+  return (← s.pending.atomically get).fold (fun a _ ps => max a ps.stamp) 0
+
+/-- The names with proposals waiting, and how many: a name not saved
+    yet (a new diagram an AI proposed) among them. -/
+def Store.pendingCounts (s : Store) : IO (Array (String × Nat)) := do
+  let m ← s.pending.atomically get
+  return (m.toArray.filterMap fun (n, ps) => if ps.pending.isEmpty then none else some (n, ps.pending.size)).qsort (·.1 < ·.1)
+
+/-- The diagrams, and the names that only have proposals (revision 0),
+    with how many proposals wait on each. -/
+def Store.listAll (s : Store) : IO (Array (String × Nat × Nat)) := do
+  let saved ← s.list
+  let counts ← s.pendingCounts
+  let count (n : String) := ((counts.find? (·.1 == n)).map (·.2)).getD 0
+  let only : Array (String × Nat × Nat) :=
+    (counts.filter fun (n, _) => !saved.any (·.1 == n)).map fun (n, c) => (n, 0, c)
+  let withCounts : Array (String × Nat × Nat) := saved.map fun (n, r) => (n, r, count n)
+  return (withCounts ++ only).qsort (·.1 < ·.1)
+
 /-- Change the proposals of `name` with `f`, which answers what to give
     back, or `none` to leave them as they were. A change gets a new
-    stamp, is written to disk and wakes those waiting. -/
+    stamp and, with a directory, is written to disk first: only once
+    the file holds it is it made here and those waiting woken, so what a
+    page or an AI was told is never lost on a restart, and the stamp
+    never goes back. When the file cannot be written, nothing changes
+    and the error says why. -/
 private def Store.changeProposals (s : Store) (name : String)
-    (f : Proposals → Option (Proposals × α)) : IO (Option α) := do
+    (f : Proposals → Option (Proposals × α)) : IO (Except String (Option α)) := do
   let r ← s.pending.atomically do
     let m ← get
     match f (m.getD name {}) with
-    | none => return none
+    | none => return .ok none
     | some (ps, a) =>
       let ps := { ps with stamp := ← s.nextRev,
                           decided := ps.decided.extract (ps.decided.size - min ps.decided.size decisionLimit) ps.decided.size }
-      set (m.insert name ps)
       if let some d := s.dir then
         try
           let pd := d / ".proposals"
@@ -591,9 +666,10 @@ private def Store.changeProposals (s : Store) (name : String)
           let tmp : System.FilePath := (proposalsFile d name).toString ++ ".tmp"
           LeanTea.Os.writePrivateFile tmp (proposalsJson ps).compress.toUTF8
           IO.FS.rename tmp (proposalsFile d name)
-        catch e => IO.eprintln s!"diagram: could not keep the proposals of {name}: {e}"
-      return some a
-  if r.isSome then s.changed.bump
+        catch e => return .error s!"could not keep the proposals of {name}: {e}"
+      set (m.insert name ps)
+      return .ok (some a)
+  if let .ok (some _) := r then s.changed.bump
   return r
 
 private def decide (p : Proposal) (outcome decidedBy : String) (at_ : Nat) (rev : Nat := 0) : Decision :=
@@ -601,53 +677,76 @@ private def decide (p : Proposal) (outcome decidedBy : String) (at_ : Nat) (rev 
 
 /-- Propose `source` for `name`, made from `baseRev`, instead of saving
     it: refused as a save would be (a stale revision, a bad name, too
-    big); the proposal's id otherwise. Past `proposalLimit`, the oldest
-    is dropped. -/
+    big) or when it cannot be kept; the proposal's id otherwise. Past
+    `proposalLimit`, the oldest is dropped. -/
 def Store.propose (s : Store) (name source : String) (baseRev : Nat) (by_ : String) : IO (Except SaveResult Nat) := do
   unless validName name do return .error (.refused "a name is letters, digits, '-', '_' and '.', at most 64")
   if source.utf8ByteSize > maxSource then return .error (.refused s!"a diagram is at most {maxSource} bytes")
-  match ← s.get? name with
-  | some e => if e.rev != baseRev then return .error (.conflict (some e))
-  | none => if baseRev != 0 then return .error (.conflict none)
+  let baseHash ← match ← s.get? name with
+    | some e =>
+      if e.rev != baseRev then return .error (.conflict (some e))
+      pure (LeanTea.Crypto.Sha256.hashHex e.source)
+    | none =>
+      if baseRev != 0 then return .error (.conflict none)
+      pure ""
   let id ← s.lastProposal.modifyGet fun n => (n + 1, n + 1)
   let now ← nowMs
-  let p : Proposal := { id, baseRev, source, by_, at_ := now }
-  discard <| s.changeProposals name fun ps =>
+  let p : Proposal := { id, baseRev, source, by_, at_ := now, baseHash }
+  match ← s.changeProposals name fun ps =>
     let all := ps.pending.push p
     let over := all.size - min all.size proposalLimit
     some ({ ps with pending := all.extract over all.size,
-                    decided := ps.decided ++ (all.extract 0 over).map (decide · "dropped" "limit" now) }, ())
-  return .ok id
+                    decided := ps.decided ++ (all.extract 0 over).map (decide · "dropped" "limit" now) }, ()) with
+  | .ok _ => return .ok id
+  | .error e => return .error (.refused e)
+
+/-- What became of an accept. -/
+inductive AcceptResult where
+  /-- Saved as `rev`, and recorded as accepted. -/
+  | accepted (rev : Nat)
+  /-- Not saved: the diagram moved on, or it was refused (no such
+      proposal, the save refused). -/
+  | notSaved (r : SaveResult)
+  /-- Saved as `rev`, but the decision could not be written: it is
+      still listed as waiting, made from a revision the diagram has
+      left, so it can only be rejected now; opened again, the store
+      finds the diagram holds it and records it as accepted. -/
+  | unrecorded (rev : Nat) (why : String)
 
 /-- Accept a proposal: saved as made from the revision it was proposed
     on, so a change made meanwhile is not written over (then it stays,
-    to be rejected). Kept as made by its proposer, accepted by `by_`. -/
-def Store.accept (s : Store) (name : String) (id : Nat) (by_ : String) : IO SaveResult := do
-  let some p := (← s.proposals name).find? (·.id == id) | return .refused s!"no proposal {id}"
+    to be rejected). Kept as made by its proposer, accepted by `by_`.
+    The diagram is saved first, then the decision; see `AcceptResult`
+    for when the second fails. -/
+def Store.accept (s : Store) (name : String) (id : Nat) (by_ : String) : IO AcceptResult := do
+  let some p := (← s.proposals name).find? (·.id == id) | return .notSaved (.refused s!"no proposal {id}")
   let r ← s.save name p.source p.baseRev s!"{p.by_} (accepted by {by_})"
-  if let .saved rev := r then
-    let now ← nowMs
-    discard <| s.changeProposals name fun ps =>
+  let .saved rev := r | return .notSaved r
+  let now ← nowMs
+  match ← s.changeProposals name fun ps =>
       if ps.pending.any (·.id == id) then
         some ({ ps with pending := ps.pending.filter (·.id != id),
                         decided := ps.decided.push (decide p "accepted" by_ now rev) }, ())
-      else none
-  return r
+      else none with
+  | .ok _ => return .accepted rev
+  | .error e => return .unrecorded rev e
 
-/-- Reject a proposal, as `by_`; false when there is no such one. -/
-def Store.reject (s : Store) (name : String) (id : Nat) (by_ : String) : IO Bool := do
+/-- Reject a proposal, as `by_`: false when there is no such one, an
+    error when the decision cannot be kept (then it is still waiting). -/
+def Store.reject (s : Store) (name : String) (id : Nat) (by_ : String) : IO (Except String Bool) := do
   let now ← nowMs
   let r ← s.changeProposals name fun ps =>
     match ps.pending.find? (·.id == id) with
     | some p => some ({ ps with pending := ps.pending.filter (·.id != id),
                                 decided := ps.decided.push (decide p "rejected" by_ now) }, ())
     | none => none
-  return r.isSome
+  return r.map (·.isSome)
 
-/-- Wait (at most `ms`) until `name` is at a revision other than `rev`;
-    the revision then, 0 when there is no such diagram. -/
+/-- Wait (at most `ms`) until `name` is at a revision other than `rev`,
+    or its proposals move on from `stamp`, or those of any diagram from
+    `all`; the revision then, 0 when there is no such diagram. -/
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
-    (stamp : Option Nat := none) : IO Nat := do
+    (stamp : Option Nat := none) (all : Option Nat := none) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
     /- What the wake was at before looking: a save after the look wakes
@@ -657,8 +756,11 @@ def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
     let moved : Bool ← match stamp with
       | some st => do let now ← s.proposalStamp name; pure (now != st)
       | none => pure false
+    let movedAll : Bool ← match all with
+      | some st => do let now ← s.allProposalStamp; pure (now != st)
+      | none => pure false
     let t ← IO.monoMsNow
-    if now != rev || moved || t ≥ deadline then return now
+    if now != rev || moved || movedAll || t ≥ deadline then return now
     LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 

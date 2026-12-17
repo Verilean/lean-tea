@@ -766,6 +766,76 @@ def spec : Spec := group "Diagram editor in a browser" [
     navigate "/#spec"
     pause 600
   ,
+  it "a new diagram an AI proposes is found from another diagram's page, shown, accepted; another rejected" do
+    settled
+    let some base ← liftM (m := IO) (IO.getEnv "PROPOSE_BASE_URL")
+      | throw "set PROPOSE_BASE_URL to a diagram_serve run with LEANTEA_MCP_MODE=propose"
+    let mainSrc := "flowchart LR\n  M[Main]\n"
+    /- main as the page starts from it (it may be there already). -/
+    let saveMain : IO Unit := do
+      try
+        discard <| LeanTea.Net.HttpClient.postJsonText (base ++ "/api/save")
+          (Lean.Json.mkObj [("name", "main"), ("source", mainSrc), ("baseRev", (0 : Nat))]).compress
+      catch _ => pure ()
+    liftM (m := IO) saveMain
+    navigate (base ++ "/#main")
+    pause 800
+    settled
+    let before ← code
+    let mcpSet (name src : String) : StepM String := do
+      let call := (Lean.Json.mkObj [("jsonrpc", "2.0"), ("id", (1 : Nat)), ("method", "tools/call"),
+        ("params", Lean.Json.mkObj [("name", "diagram_set"), ("arguments", Lean.Json.mkObj
+          [("name", name), ("source", src), ("baseRev", (0 : Nat))])])]).compress
+      liftM (m := IO) (LeanTea.Net.HttpClient.postJsonText (base ++ "/mcp") call)
+    let newSrc := "flowchart LR\n  N[Proposed new]\n"
+    let o1 ← mcpSet "newdiag" newSrc
+    expect "held as a proposal" (contains o1 "proposed") o1
+    let o2 ← mcpSet "newdiag-2" "flowchart LR\n  X[Not wanted]\n"
+    expect "the second is held too" (contains o2 "proposed") o2
+    let otherButton (name : String) : StepM String := js ("(async () => { for (let i = 0; i < 100; i++) {" ++
+      " const b = document.querySelector('#others-bar:not([hidden]) .prop-other[data-name=\"" ++ name ++ "\"]');" ++
+      " if (b) return b.textContent; await new Promise(r => setTimeout(r, 50)); } return 'not shown' })()")
+    let b1 ← otherButton "newdiag"
+    expect "the page on main shows the proposal under a new name" (contains b1 "newdiag (1)") b1
+    let b2 ← otherButton "newdiag-2"
+    expect "and the other one" (contains b2 "newdiag-2 (1)") b2
+    expect "the picker lists it as proposed and new" (contains (← js "Array.from(document.getElementById('pick').options).map(o => o.text).join('|')") "newdiag (1 proposed, new)")
+      (← js "Array.from(document.getElementById('pick').options).map(o => o.text).join('|')")
+    expectEq "main is as it was" (← code) before
+    click ".prop-other[data-name=\"newdiag\"]"
+    let bar ← js ("(async () => { for (let i = 0; i < 100; i++) { if (S.name === 'newdiag' && !document.getElementById('proposal-bar').hidden)" ++
+      " return document.getElementById('prop-text').textContent; await new Promise(r => setTimeout(r, 50)); } return 'no bar' })()")
+    expect "opened, its proposal is in the bar" (contains bar "proposed by mcp") bar
+    click "#prop-show"
+    expect "shown" (contains (← code) "Proposed new") (← code)
+    click "#prop-accept"
+    waitCode "N[Proposed new]"
+    let saved ← js ("(async () => { for (let i = 0; i < 100; i++) { if (S.rev > 0) return String(S.rev); await new Promise(r => setTimeout(r, 50)); } return '0' })()")
+    expect "accepted: the diagram is made" (saved != "0") saved
+    let other ← otherButton "newdiag-2"
+    expect "the other proposal is still listed" (contains other "newdiag-2") other
+    click ".prop-other[data-name=\"newdiag-2\"]"
+    let bar2 ← js ("(async () => { for (let i = 0; i < 100; i++) { if (S.name === 'newdiag-2' && !document.getElementById('proposal-bar').hidden)" ++
+      " return 'up'; await new Promise(r => setTimeout(r, 50)); } return 'no bar' })()")
+    expectEq "its bar" bar2 "up"
+    click "#prop-reject"
+    let gone ← js ("(async () => { for (let i = 0; i < 100; i++) { if (document.getElementById('proposal-bar').hidden && document.getElementById('others-bar').hidden) return 'gone';" ++
+      " await new Promise(r => setTimeout(r, 50)); } return 'still there' })()")
+    expectEq "rejected: nothing left to decide" gone "gone"
+    /- From the server: newdiag is made with the proposed text, newdiag-2
+       is not, and main is unchanged. -/
+    let got (name : String) : StepM String := liftM (m := IO) do
+      let some u := LeanTea.Net.HttpClient.parseUrl (base ++ "/api/get?name=" ++ name) | throw (IO.userError "bad url")
+      return (← LeanTea.Net.HttpClient.request "GET" u).bodyText
+    let g1 ← got "newdiag"
+    expect "newdiag holds the proposed text" (contains g1 "N[Proposed new]") g1
+    let g2 ← got "newdiag-2"
+    expect "newdiag-2 was not made" (contains g2 "\"rev\":0" || contains g2 "\"rev\": 0") g2
+    let gm ← got "main"
+    expect "main is unchanged" (!contains gm "Proposed" && !contains gm "Not wanted") gm
+    navigate "/#spec"
+    pause 600
+  ,
   it "the host chooses the theme with ?theme=, over what this browser chose" do
     settled
     discard <| js "(() => { localStorage.setItem('diagram-theme', 'light'); return 'ok' })()"

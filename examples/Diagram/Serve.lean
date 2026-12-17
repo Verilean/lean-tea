@@ -75,12 +75,32 @@ author, as for a save; `limit` for one dropped) and when. With
   at, source, scene}], decided: [{id, baseRev, by, at, outcome,
   decidedBy, decidedAt, rev?}]}` (`rev`, the revision saved, for one
   accepted)
-* `POST /api/proposal/accept {name, id}` → `{rev}`, or 409 as a save
-* `POST /api/proposal/reject {name, id}`
+* `POST /api/proposal/accept {name, id}` → `{rev}`, or 409 as a save.
+  The diagram is saved first, then the decision; when the decision
+  cannot be written, 500 `{rev, error}`: the diagram is saved, the
+  proposal still waits (made from a revision the diagram has left, so
+  it can only be rejected), and when the store is opened again it finds
+  the diagram holds it and records it as accepted.
+* `POST /api/proposal/reject {name, id}`; 500 when the decision cannot
+  be written (then nothing changed). A proposal is likewise refused
+  when it cannot be written. With `--data`, a change to proposals is
+  written to disk before it is made, so a decision a page was told of
+  is never lost, and `props` never goes back, across a restart.
+* After a restart (every diagram gets a new revision), a proposal whose
+  diagram still has the text it was made from (by its SHA-256) is made
+  from the new revision and can be accepted; one whose diagram changed
+  meanwhile, here or on disk, can only be rejected.
 * `GET  /api/wait?name=N&rev=R&props=P` also returns when the proposals
   move on from `P` (the `props` a previous answer gave). `props` goes up
   on every change to the proposals of `N` and never comes back, so a
   host that waits on it and then reads `decided` sees each decision.
+  With `&all=A`, it also returns when the proposals of any name move on
+  from `A` (the `allProps` an answer gave).
+* `GET  /api/list` → `{allProps, diagrams: [{name, rev, pending}]}`:
+  the diagrams, and names an AI proposed a new diagram under, which are
+  not saved yet (`rev` 0), with how many proposals wait on each. The
+  page lists them all, so a person finds a proposal made under a name
+  nobody has open; accepting it there makes the diagram.
 
 ## MCP
 
@@ -177,9 +197,9 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
     return Response.json 200 (Json.mkObj [("packs", Json.arr (packs.toArray.map fun (p, _) =>
       Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]))])
   | "GET", "/api/list" =>
-    let ds ← store.list
-    return Response.json 200 (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r) =>
-      Json.mkObj [("name", n), ("rev", r)]))])
+    let ds ← store.listAll
+    return Response.json 200 (Json.mkObj [("allProps", ← store.allProposalStamp),
+      ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)]))])
   | "GET", "/api/get" =>
     let name := param "name"
     match ← store.get? name with
@@ -199,7 +219,9 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
   | "GET", "/api/wait" =>
     let name := param "name"
     let rev ← store.waitChange name ((param "rev").toNat?.getD 0) (stamp := (param "props").toNat?)
-    return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name)])
+      (all := (param "all").toNat?)
+    return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name),
+      ("allProps", ← store.allProposalStamp)])
   | "GET", "/api/proposals" =>
     let name := param "name"
     let ps ← store.proposalsOf name
@@ -209,12 +231,18 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
       ("decided", Json.arr (ps.decided.map decisionJson))])
   | "POST", "/api/proposal/accept" =>
     match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
-    | .saved rev => return Response.json 200 (Json.mkObj [("rev", rev)])
-    | .conflict now => return Response.json 409 (conflictJson now)
-    | .refused why => return Response.jsonError 400 why
+    | .accepted rev => return Response.json 200 (Json.mkObj [("rev", rev)])
+    | .notSaved (.conflict now) => return Response.json 409 (conflictJson now)
+    | .notSaved (.refused why) => return Response.jsonError 400 why
+    | .notSaved (.saved rev) => return Response.json 200 (Json.mkObj [("rev", rev)])
+    | .unrecorded rev why =>
+      return Response.json 500 (Json.mkObj [("rev", rev),
+        ("error", s!"saved as revision {rev}, but the decision was not kept: {why}")])
   | "POST", "/api/proposal/reject" =>
-    if ← store.reject (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) then return Response.json 200 (Json.mkObj [("rejected", true)])
-    else return Response.jsonError 404 "no such proposal"
+    match ← store.reject (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
+    | .ok true => return Response.json 200 (Json.mkObj [("rejected", true)])
+    | .ok false => return Response.jsonError 404 "no such proposal"
+    | .error why => return Response.jsonError 500 why
   | "POST", "/api/save" =>
     let source := jStr body "source"
     return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev")

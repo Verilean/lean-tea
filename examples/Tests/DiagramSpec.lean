@@ -600,6 +600,11 @@ def waiting : IO LSpec := do
       (got2 == r1 && took2 ≥ 400 && took2 < 2000) s!"{took2} ms"
   ]
 
+/-- A reject that answered yes. -/
+def isTrue : Except String Bool → Bool
+  | .ok b => b
+  | .error _ => false
+
 /-- With proposals on, an AI's writes wait for a person: nothing changes
     until one is accepted (a save from the revision it was made on) or
     rejected; a wait on the proposals wakes when one comes. -/
@@ -630,7 +635,7 @@ def proposing : IO LSpec := do
   let _ ← st.save "p" "flowchart TB\n  A[Alpha] --> B\n  C\n" r1 "page"
   let pid2 := (((← st.proposals "p")[0]?).map (·.id)).getD 0
   let stale ← st.accept "p" pid2 "page"
-  let rejected ← st.reject "p" pid2 "page:ann"
+  let rejected := isTrue (← st.reject "p" pid2 "page:ann")
   let left ← st.proposals "p"
   let (_, eRemove) := mcpText (← call "diagram_remove" [("name", "p"), ("baseRev", (r1 : Lean.Json))])
   let (_, eNew) := mcpText (← call "diagram_set" [("name", "q"), ("source", src), ("baseRev", 0)])
@@ -639,11 +644,11 @@ def proposing : IO LSpec := do
     it "an AI's edit is held, not saved" (!e1 && (t1.splitOn "proposed").length > 1 && unchanged && held.size == 1) t1,
     it "a wait on the proposals wakes when one comes" (woke == r0 && took < 1000) s!"{took} ms",
     it "accepted, it is saved from its revision, as made by the AI and accepted by the page"
-      ((match accepted with | .saved _ => true | _ => false) &&
+      ((match accepted with | .accepted _ => true | _ => false) &&
         (now.map (·.source)) == some "flowchart TB\n  A[Alpha] --> B\n" &&
         (now.map (·.by_)) == some "mcp (accepted by page)" && afterAccept.isEmpty),
     it "made from a revision the diagram moved on from, it is not taken; it can be rejected"
-      ((match stale with | .conflict _ => true | _ => false) && rejected && left.isEmpty),
+      ((match stale with | .notSaved (.conflict _) => true | _ => false) && rejected && left.isEmpty),
     it "removing is left to a person" eRemove,
     it "a new diagram is proposed too, not made" (!eNew && noQ)
   ]
@@ -666,8 +671,8 @@ def deciding : IO LSpec := do
   let p2 ← prop 2
   let p3 ← prop 3
   let s123 ← st.proposalStamp "d"
-  let rj1 ← st.reject "d" p1 "page:ann"
-  let rj2 ← st.reject "d" p2 "page:ann"
+  let rj1 := isTrue (← st.reject "d" p1 "page:ann")
+  let rj2 := isTrue (← st.reject "d" p2 "page:ann")
   let p4 ← prop 4
   let s34 ← st.proposalStamp "d"
   let ids34 := (← st.proposals "d").map (·.id)
@@ -676,8 +681,8 @@ def deciding : IO LSpec := do
   let _ ← st.waitChange "d" r0 3000 (stamp := some s123)
   let took := (← IO.monoMsNow) - t0
   let acc ← st.accept "d" p3 "page:bob"
-  let rev3 := match acc with | .saved r => r | _ => 0
-  let noSuch ← st.reject "d" 999 "page:ann"
+  let rev3 := match acc with | .accepted r => r | _ => 0
+  let noSuch := isTrue (← st.reject "d" 999 "page:ann")
   let decided ← st.decisions "d"
   let outcome (id : Nat) := (decided.find? (·.id == id)).map fun d => (d.outcome, d.decidedBy, d.by_, d.rev)
   /- Past the limit, the oldest goes and is kept as dropped. -/
@@ -729,6 +734,126 @@ def deciding : IO LSpec := do
     it "diagram_list counts the waiting ones (the limit, after one more)" (!e3 && has list s!"\"proposals\":{proposalLimit}") list
   ]
 
+/-- A new diagram an AI proposes is not saved, yet it is listed (at
+    revision 0, with its proposal), a wait on every diagram's proposals
+    wakes for it, and accepting it makes the diagram. -/
+def elsewhere : IO LSpec := do
+  let st ← Store.open none
+  let r0 := match ← st.save "main" "flowchart TB\n  M\n" 0 "page" with | .saved r => r | _ => 0
+  let all0 ← st.allProposalStamp
+  /- A page on main waits on every diagram's proposals. -/
+  let w ← IO.asTask (st.waitChange "main" r0 5000 (stamp := some (← st.proposalStamp "main")) (all := some all0))
+  IO.sleep 100
+  let t0 ← IO.monoMsNow
+  let (out, e1) := mcpText (← McpTools.callTool st "mcp:bot" true "diagram_set"
+    (Lean.Json.mkObj [("name", "newdiag"), ("source", "flowchart TB\n  N[New]\n"), ("baseRev", (0 : Nat))]))
+  let woke ← IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
+  let all1 ← st.allProposalStamp
+  let notMade := (← st.get? "newdiag").isNone
+  let listed ← st.listAll
+  let (list, _) := mcpText (← McpTools.callTool st "mcp:bot" true "diagram_list" (Lean.Json.mkObj []))
+  let pid := (((← st.proposals "newdiag")[0]?).map (·.id)).getD 0
+  let acc ← st.accept "newdiag" pid "page:ann"
+  let made ← st.get? "newdiag"
+  let all2 ← st.allProposalStamp
+  let after ← st.listAll
+  let has (t part : String) := ((t.replace " " "").replace "\n" "" |>.splitOn part).length > 1
+  return group "Proposals under a name not saved yet" [
+    it "a new diagram is held, not made" (!e1 && notMade) out,
+    it "a wait on every diagram's proposals, from another diagram, wakes for it"
+      (woke == r0 && took < 1000 && all1 > all0) s!"{took} ms",
+    it "listed at revision 0 with its proposal, beside the saved ones"
+      (listed == #[("main", r0, 0), ("newdiag", 0, 1)]) s!"{listed.map fun (n, r, c) => s!"{n}:{r}:{c}"}",
+    it "diagram_list lists it too" (has list "\"name\":\"newdiag\"" && has list "\"rev\":0") list,
+    it "accepted, the diagram is made with the proposed text, and listed as saved"
+      ((match acc with | .accepted _ => true | _ => false) && (made.map (·.source)) == some "flowchart TB\n  N[New]\n" &&
+        all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0))
+  ]
+
+/-- Proposals across a restart, which gives every diagram a new
+    revision: one whose diagram still has the text it was made from can
+    be accepted; one whose diagram changed (here or on disk) can only be
+    rejected; one for a new diagram still can, while the name is free.
+    A change to proposals that cannot be written is refused and leaves
+    everything as it was; an accept whose decision cannot be written is
+    saved, said so, and recorded as accepted when opened again. -/
+def restarting : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-reopen-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let save (n src : String) (base : Nat) : IO Nat := do
+    match ← st.save n src base "page" with | .saved r => return r | _ => return 0
+  let ra ← save "a" "flowchart TB\n  A\n" 0
+  let rb ← save "b" "flowchart TB\n  B\n" 0
+  let rc ← save "c" "flowchart TB\n  C\n" 0
+  let prop (n src : String) (base : Nat) : IO Nat := do
+    match ← st.propose n src base "mcp:bot" with | .ok id => return id | .error _ => return 0
+  let pa ← prop "a" "flowchart TB\n  A2\n" ra
+  let pb ← prop "b" "flowchart TB\n  B2\n" rb
+  let pc ← prop "c" "flowchart TB\n  C2\n" rc
+  let pn ← prop "n" "flowchart TB\n  N\n" 0
+  /- b is edited after the proposal; c's file is changed while stopped. -/
+  discard <| save "b" "flowchart TB\n  B edited\n" rb
+  let st2 ← Store.open (some dir)
+  IO.FS.writeFile (dir / "c.mmd") "flowchart TB\n  C on disk\n"
+  let st3 ← Store.open (some dir)
+  discard <| pure st2
+  let accA ← st3.accept "a" pa "page:ann"
+  let accB ← st3.accept "b" pb "page:ann"
+  let accC ← st3.accept "c" pc "page:ann"
+  let accN ← st3.accept "n" pn "page:ann"
+  let ok (r : AcceptResult) := match r with | .accepted _ => true | _ => false
+  let conflict (r : AcceptResult) := match r with | .notSaved (.conflict _) => true | _ => false
+  let aNow := ((← st3.get? "a").map (·.source)) == some "flowchart TB\n  A2\n"
+  let nNow := ((← st3.get? "n").map (·.source)) == some "flowchart TB\n  N\n"
+  /- The file cannot be written: its temporary path is a directory. -/
+  let rd := match ← st3.save "d" "flowchart TB\n  D\n" 0 "page" with | .saved r => r | _ => 0
+  let prop3 (src : String) : IO Nat := do
+    match ← st3.propose "d" src rd "mcp:bot" with | .ok id => return id | .error _ => return 0
+  let pd1 ← prop3 "flowchart TB\n  D1\n"
+  let pd2 ← prop3 "flowchart TB\n  D2\n"
+  let stamp0 ← st3.proposalStamp "d"
+  let pend0 := (← st3.proposals "d").map (·.id)
+  let blocker := dir / ".proposals" / "d.json.tmp"
+  IO.FS.createDirAll (blocker / "x")
+  let proposeFail ← match ← st3.propose "d" "flowchart TB\n  D3\n" rd "mcp:bot" with
+    | .error (.refused why) => pure (decide ((why.splitOn "could not keep").length > 1))
+    | _ => pure false
+  let rejectFail := match ← st3.reject "d" pd1 "page:ann" with | .error _ => true | _ => false
+  let afterFails := (← st3.proposals "d").map (·.id)
+  let stampSame := (← st3.proposalStamp "d") == stamp0
+  let (mcpOut, mcpErr) := mcpText (← McpTools.callTool st3 "mcp:bot" true "diagram_set"
+    (Lean.Json.mkObj [("name", "d"), ("source", "flowchart TB\n  D4\n"), ("baseRev", (rd : Lean.Json))]))
+  let accD ← st3.accept "d" pd2 "page:ann"
+  let unrecorded := match accD with | .unrecorded _ _ => true | _ => false
+  let dSaved := ((← st3.get? "d").map (·.source)) == some "flowchart TB\n  D2\n"
+  let stillListed := (← st3.proposals "d").any (·.id == pd2)
+  IO.FS.removeDirAll blocker
+  /- Opened again: the decision a page was told of is there (none was
+     lost), the stamp has not gone back, and the accepted one is
+     recorded as accepted, not offered again. -/
+  let st4 ← Store.open (some dir)
+  let pend4 := (← st4.proposals "d").map (·.id)
+  let dec4 := (← st4.decisions "d").find? (·.id == pd2)
+  let stamp4 ← st4.proposalStamp "d"
+  let again ← st4.accept "d" pd2 "page:ann"
+  IO.FS.removeDirAll dir
+  return group "Proposals across a restart, and when they cannot be kept" [
+    it "a proposal whose diagram is unchanged can be accepted after a restart" (ok accA && aNow),
+    it "one whose diagram was edited after it cannot" (conflict accB),
+    it "one whose diagram's file changed while stopped cannot" (conflict accC),
+    it "one for a new diagram still can, the name being free" (ok accN && nNow),
+    it "when the proposals cannot be written, a proposal and a reject are refused and nothing changes"
+      (proposeFail && rejectFail && afterFails == pend0 && afterFails == #[pd1, pd2] && stampSame),
+    it "over MCP, the refusal is an error" (mcpErr && (mcpOut.splitOn "could not keep").length > 1) mcpOut,
+    it "an accept whose decision cannot be written is saved and says so; the proposal stays, out of date"
+      (unrecorded && dSaved && stillListed),
+    it "opened again, it is recorded as accepted, not offered again; the stamp has not gone back"
+      (pend4 == #[pd1] && (dec4.map (·.outcome)) == some "accepted" && (dec4.map (·.decidedBy)) == some "page:ann" &&
+        stamp4 ≥ stamp0 && (match again with | .notSaved _ => true | _ => false))
+      s!"{pend4} {stamp4} {stamp0}"
+  ]
+
 /-- With a token, only requests carrying it (and `/mcp`) reach the
     handler; the refusal says nothing of the token. -/
 def guard : IO LSpec := do
@@ -772,7 +897,9 @@ def main : IO Unit := do
   let wt ← DiagramSpec.waiting
   let pr ← DiagramSpec.proposing
   let dc ← DiagramSpec.deciding
+  let ew ← DiagramSpec.elsewhere
+  let rs ← DiagramSpec.restarting
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, dc, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, t])
   if code != 0 then IO.Process.exit code.toUInt8

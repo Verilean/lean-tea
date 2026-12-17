@@ -57,7 +57,7 @@ private def editHelp : String :=
   "Ids and link numbers are those diagram_get gives; a link's number can change after an edit."
 
 def toolsList : Json := Json.mkObj [("tools", Json.arr #[
-  toolDef "diagram_list" "The diagrams, by name, with their revisions and how many proposals wait on each." #[] #[],
+  toolDef "diagram_list" "The diagrams, by name, with their revisions and how many proposals wait on each; a name with proposals but no diagram yet (a new one proposed) has revision 0." #[] #[],
   toolDef "diagram_get"
     "A diagram's Mermaid text, its revision (baseRev for a change), and its picture: boxes (id, label, shape, group, x, y, w, h, placed by hand or not), groups, and links (number, src, dst, kind, label, route). Also the proposals waiting on it (id, baseRev, by, at) and what became of the latest others (decided: id, by, outcome accepted|rejected|dropped, decidedBy, decidedAt, rev when accepted)."
     #[strArg "name" "Diagram name"] #["name"],
@@ -116,11 +116,9 @@ def callTool (store : Store) (by_ : String) (propose : Bool) (name : String) (ar
   let base := argNat args "baseRev"
   match name with
   | "diagram_list" =>
-    let ds ← store.list
-    let mut out := #[]
-    for (n, r) in ds do
-      out := out.push (Json.mkObj [("name", n), ("rev", r), ("proposals", (← store.proposals n).size)])
-    return jsonContent (Json.mkObj [("diagrams", Json.arr out)])
+    let ds ← store.listAll
+    return jsonContent (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r, c) =>
+      Json.mkObj [("name", n), ("rev", r), ("proposals", c)]))])
   | "diagram_get" =>
     match ← store.get? (str "name") with
     | some e =>
