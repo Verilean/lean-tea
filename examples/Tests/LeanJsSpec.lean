@@ -786,6 +786,72 @@ def main := `${slug("A b/C")} ${parts("x/y").length} ${half(8)} ${/^\d+$/.test("
       r#"def strip({id, ...props}) := JSON.stringify(props)
 def main := let {a, "b-c": bc, ...others} := {a: 1, "b-c": 2, c: 3, d: 4}; `${a}${bc} ${JSON.stringify(others)} ${strip({id: 1, x: 2})}`"#,
     expected := "12 {\"c\":3,\"d\":4} {\"x\":2}" },
+  /- Review follow-ups: equality never concatenates, values print the
+     same in Eval and node, destructuring reads once and keeps reading
+     the outer value when a binder reuses its name. -/
+  { label := "strict-eq-str-int-value", source := r#"def main := "1" === 1"#, expected := "false" },
+  { label := "strict-neq-str-int-value", source := r#"def main := "1" !== 1"#, expected := "true" },
+  { label := "loose-eq-str-int-value", source := r#"def main := "1" == 1"#, expected := "true" },
+  { label := "loose-neq-str-int-value", source := r#"def main := 1 != "2""#, expected := "true" },
+  { label := "strict-eq-type", source :=
+      r#"def main := `${typeof ("1" === 1)} ${typeof (1 !== "1")} ${typeof ("1" == 1)}`"#,
+    expected := "boolean boolean boolean" },
+  { label := "template-array", source := r#"def main := `v=${[1, 2]}`"#, expected := "v=1,2" },
+  { label := "template-nested-array", source := r#"def main := `${[[1, 2], [3]]}|${[]}`"#, expected := "1,2,3|" },
+  { label := "template-object-bool", source := r#"def main := `${{a: 1}} ${true}`"#,
+    expected := "[object Object] true" },
+  { label := "concat-array-bool", source := r#"def main := "a" + [1, [2, 3]] + true"#, expected := "a1,2,3true" },
+  { label := "destructure-reuses-source-name", source :=
+      r#"def f(o) := let {a: o, b} := o; b
+def g(o) := let {a: {x: o}, b} := o; b * 10 + o
+def h(xs) := let [xs, y] := xs; y
+def main := f({a: {b: 99}, b: 2}) * 1000 + g({a: {x: 1}, b: 3}) * 10 + h([5, 6])"#,
+    expected := "2316" },
+  { label := "destructure-reads-once", jsOnly := true, source :=
+      r#"extern js "() => { const o = { n: 0 }; const def = (k, v) => Object.defineProperty(o, k, { get() { o.n += 1; return v; }, enumerable: true }); def('a', 7); def('p', { q: undefined }); def('xs', [undefined, 4]); return o; }" counted
+def main := do
+  let o := counted();
+  let {a = 0} := o;
+  let {p: {q = 5}} := o;
+  let {xs: [u = 1, w = 2]} := o;
+  let {a: a2, ...others} := o;
+  `${a} ${q} ${u} ${w} ${a2} ${Object.keys(others)} ${o.n}`"#,
+    expected := "7 5 1 4 7 n,p,xs 6" },
+  /- Loose `==` reads the string with JavaScript's ToNumber, both ways. -/
+  { label := "loose-eq-tonumber", source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1.0" == 1) + t("1e0" == 1) + t("0x1" == 1) + t(" 10 " == 10) + t("" == 0)
+  + t(1 == "1.0") + t(1 == "1e0") + t(1 == "0x1") + t(16 == "0x10") + t(2 == "0b10")
+  + t("1.5" == 1) + t("abc" == 0) + t("-0x1" == -1) + t("Infinity" == 1) + t("12e-1" == 1)
+  + t("1.0" != 1) + t(1 != "0x1") + t("1.5" != 1) + t("3e2" == 300) + t("-.5e1" == -5)"#,
+    expected := "TTTTTTTTTTFFFFFFFTTT" },
+  { label := "loose-eq-js-whitespace-and-2^53", source :=
+      "def t(b) := if b then \"T\" else \"F\"\n"
+   ++ "def main := t(\"\u00A01\u00A0\" == 1) + t(1 == \"\uFEFF1\") + t(\"\u20281\u3000\" != 1)\n"
+   ++ "  + t(\"9007199254740992\" == 9007199254740992) + t(9007199254740992 != \"0x20000000000000\")\n"
+   ++ "  + t(-9007199254740992 == \"-9007199254740992\") + t(\"\u00851\" == 1)",
+    expected := "TTFTFTF" },
+  /- What Eval refuses: node rounds these to doubles. -/
+  { label := "loose-eq-underflow-in-js", jsOnly := true, source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1e-324" == 0) + t(0 != "1e-400") + t("-1e-401" == 0) + t("5e-324" == 0)
+  + t("4e-324" == 0) + t(0 == "2e-324")"#,
+    expected := "TFTFFT" },
+  { label := "loose-eq-small-exact", source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1e-5" == 0) + t(0 != "1e-5") + t("-1e-300" == 0) + t(0 == "1e-300") + t("1.5e-10" != 0)"#,
+    expected := "FTFFT" },
+  { label := "loose-eq-rounded-in-js", jsOnly := true, source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("0x20000000000001" == 9007199254740992) + t("1e23" == 99999999999999991611392)
+  + t("1.0000000000000001" == 1) + t(1 != "1.0000000000000001")"#,
+    expected := "TTTF" },
+  { label := "destructure-rest-hidden-names", jsOnly := true, source :=
+      r#"def f(o) := let {a, ...rest} := o; rest.b
+def g({a, ...rest}) := a + rest.b
+def h(o) := let {p: {x, ...inner}, ...outer} := o; x + inner.y + outer.z
+def main := f({a: 1, b: 2}) * 100 + g({a: 3, b: 4}) * 10 + h({p: {x: 1, y: 2}, z: 3})"#,
+    expected := "276" },
   { label := "keyword-keys", jsOnly := true, source :=
       r#"def o := {catch: 1, finally: 2, x: 3}
 def x := 4
@@ -816,6 +882,25 @@ def coverageSpecs : LSpec := group "JavaScript coverage" [
      parseErr "def xs := [1]\ndef m := 1 + ...xs" != "<parsed>"),
   it "`===` is not read as `==` followed by `=`"
     (has (compiled "def m := 1 === 1") "(1===1)" && has (compiled "def m := 1 !== 2") "(1!==2)"),
+  it "names starting with `__` are reserved (no capture of hidden names)"
+    (has (parseErr "def f(__k) := let {a, ...rest} := __k; rest.b") "reserved for the compiler" &&
+     has (parseErr "def f(o) := let __m := o; __m") "reserved for the compiler" &&
+     has (parseErr "def f(o) := let {a: __d1} := o; 1") "reserved for the compiler" &&
+     parseErr "def f(win) := win.__state" == "<parsed>"),
+  it "loose == beyond 2^53 or with a long fraction is an Eval error"
+    (["\"0x20000000000001\" == 9007199254740992", "\"1e23\" == 99999999999999991611392",
+      "9007199254740992 != \"0x20000000000001\"", "\"1.0000000000000001\" == 1",
+      "1 != \"1.0000000000000001\"", "\"1\" == 9007199254740993",
+      "\"1e-324\" == 0", "0 != \"1e-400\"", "\"-1e-401\" == 0", "0 == \"-1e-324\"",
+      "\"5e-324\" == 0", "0 != \"5e-324\"", "\"4e-324\" == 0", "\"2.4703282292062328e-324\" == 0",
+      "\"1e-301\" == 0"].all fun e =>
+      match parseProgramString s!"def main := {e}" with
+      | .ok p => (match runProgram p with | .error _ => true | .ok _ => false)
+      | .error _ => false),
+  it "a string Eval can't convert exactly is an error, not a guess"
+    (match parseProgramString "def main := \"1.00000000000000000001\" == 1" with
+     | .ok p => (match runProgram p with | .error e => has e "exactly" | .ok _ => false)
+     | .error _ => false),
   it "`return` as a value is an error"
     (has (compileErr "def g(v) := v\ndef f(x) := g(return x)") "are statements"),
   it "`break` outside a loop is an error"

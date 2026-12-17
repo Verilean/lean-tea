@@ -92,12 +92,124 @@ private def truthy : Value → Bool
   | .null   => false
   | _       => true
 
+/-- JavaScript's ToString, as template interpolation and string `+`
+    apply it: arrays join their elements with `,` (null elements are
+    empty), objects are `[object Object]`. Functions and foreign values
+    are refused rather than guessed. -/
+partial def jsString : Value → Except String String
+  | .int n  => .ok (toString n)
+  | .str s  => .ok s
+  | .bool b => .ok (if b then "true" else "false")
+  | .null   => .ok "null"
+  | .arr xs => do
+    let parts ← xs.mapM fun
+      | .null => .ok ""
+      | v => jsString v
+    .ok (String.intercalate "," parts)
+  | .dict _ | .ctor _ _ => .ok "[object Object]"
+  | .closure .. | .ctorFn .. => .error "a function converted to a string"
+  | .foreign raw => .error s!"foreign value `{raw}` converted to a string"
+
+/-- JavaScript's StrWhiteSpaceChar: what ToNumber trims. -/
+def isJsSpace (c : Char) : Bool :=
+  let n := c.toNat
+  n == 0x09 || n == 0x0A || n == 0x0B || n == 0x0C || n == 0x0D || n == 0x20 ||
+  n == 0xA0 || n == 0x1680 || (0x2000 ≤ n && n ≤ 0x200A) || n == 0x2028 || n == 0x2029 ||
+  n == 0x202F || n == 0x205F || n == 0x3000 || n == 0xFEFF
+
+/-- 2^53: up to here every integer is a double, so an `Eval` integer and
+    a JavaScript number agree. -/
+def maxExact : Int := 9007199254740992
+
+/-- JavaScript's ToNumber on a string, as far as `Eval` (exact integers
+    only) can follow it: `some (some n)` is the integer `n`, `some none`
+    a value no integer equals (NaN, ±Infinity, or a non-integer like
+    `1.5`), `none` a string it can't decide exactly — its value is
+    beyond ±2^53, it is a non-integer with more significant digits
+    than a double keeps (`"1.0000000000000001"` is 1 in JavaScript), or
+    it is below 10^-300 in magnitude (`"1e-324"` is 0 in JavaScript;
+    subnormals like `"5e-324"` are refused too).
+    Covers the whitespace JavaScript trims, the empty string (0), signed
+    decimals with a fraction and an exponent, `0x` / `0o` / `0b`, and
+    Infinity. -/
+def jsToInt (s : String) : Option (Option Int) := Id.run do
+  let cs := ((s.toList.dropWhile isJsSpace).reverse.dropWhile isJsSpace).reverse
+  if cs.isEmpty then return some (some 0)
+  let t := String.ofList cs
+  if t == "Infinity" || t == "+Infinity" || t == "-Infinity" then return some none
+  let exact (v : Int) : Option (Option Int) := if v.natAbs > maxExact.natAbs then none else some (some v)
+  let digitsIn (base : Nat) (cs : List Char) : Option Nat :=
+    if cs.isEmpty then none else
+    cs.foldlM (fun acc c =>
+      let d := if c.isDigit then c.toNat - '0'.toNat
+        else if 'a' ≤ c.toLower ∧ c.toLower ≤ 'f' then c.toLower.toNat - 'a'.toNat + 10 else 99
+      if d < base then some (acc * base + d) else none) 0
+  -- 0x / 0o / 0b: no sign, no fraction
+  match cs with
+  | '0' :: k :: rest =>
+    let base := match k with | 'x' | 'X' => 16 | 'o' | 'O' => 8 | 'b' | 'B' => 2 | _ => 0
+    if base != 0 then
+      match digitsIn base rest with
+      | some v => return exact (Int.ofNat v)
+      | none => return some none
+  | _ => pure ()
+  let (neg, cs) : Bool × List Char := match cs with
+    | '-' :: r => (true, r) | '+' :: r => (false, r) | r => (false, r)
+  let (mant, cs) := (cs.takeWhile (·.isDigit), cs.dropWhile (·.isDigit))
+  let (frac, cs) : List Char × List Char := match cs with
+    | '.' :: r => (r.takeWhile (·.isDigit), r.dropWhile (·.isDigit))
+    | r => ([], r)
+  if mant.isEmpty && frac.isEmpty then return some none
+  let expo : Option Int := match cs with
+    | [] => some 0
+    | e :: r =>
+      if e != 'e' && e != 'E' then none else
+      let (eneg, r) : Bool × List Char := match r with
+        | '-' :: q => (true, q) | '+' :: q => (false, q) | q => (false, q)
+      (digitsIn 10 r).map fun v => if eneg then -(Int.ofNat v) else Int.ofNat v
+  let some ex := expo | return some none
+  -- value = sig × 10^e, with sig's leading and trailing zeros dropped
+  let all := mant ++ frac
+  let sig := all.dropWhile (· == '0')
+  if sig.isEmpty then return some (some 0)
+  let trailing := (sig.reverse.takeWhile (· == '0')).length
+  let sig := sig.take (sig.length - trailing)
+  let e : Int := ex - frac.length + trailing
+  -- past ±2^53 either way; don't build huge powers
+  if e > 20 then return none
+  -- tiny values: a double rounds them toward (or to) ±0, so refuse
+  -- anything whose leading digit is below 10^-300
+  if e + sig.length - 1 < -300 then return none
+  let m : Int := Int.ofNat ((digitsIn 10 sig).getD 0)
+  let m := if neg then -m else m
+  if e ≥ 0 then return exact (m * 10 ^ e.toNat)
+  -- e < 0 with no trailing zeros in sig: not an integer
+  if sig.length > 15 then return none
+  return some none
+
+/-- JavaScript's loose `==` between a string and a number: the string
+    goes through ToNumber. Where `Eval`'s exact integers and JavaScript's
+    doubles could disagree (beyond ±2^53, or a long fraction), it is an
+    error, not a guess. -/
+private def looseStrInt (s : String) (n : Int) : Except String Bool :=
+  if n.natAbs > maxExact.natAbs then
+    .error s!"`== {n}`: beyond ±2^53, JavaScript compares a rounded number"
+  else match jsToInt s with
+  | some v => .ok (v == some n)
+  | none => .error s!"`\"{s}\" == {n}`: the string can't be converted to a number exactly"
+
 private def doBinop (op : String) : Value → Value → Except String Value
   -- short-circuit logicals — match JS semantics (return the operand)
   | a, b =>
     match op with
     | "&&" => .ok (if truthy a then b else a)
     | "||" => .ok (if truthy a then a else b)
+    -- string `+` converts the other side with ToString
+    | "+" =>
+      match a, b with
+      | .int x, .int y => .ok (.int (x + y))
+      | .str _, _ | _, .str _ => do .ok (.str ((← jsString a) ++ (← jsString b)))
+      | _, _ => .error "binop + on mismatched types"
     | _ =>
       match a, b with
       | .int x, .int y =>
@@ -122,8 +234,15 @@ private def doBinop (op : String) : Value → Value → Except String Value
         | "==" | "==="  => .ok (.bool (x == y))
         | "!=" | "!=="  => .ok (.bool (x != y))
         | _             => .error s!"strings: only + or ==/!="
-      | .str x, .int y => .ok (.str (x ++ toString y))
-      | .int x, .str y => .ok (.str (toString x ++ y))
+      -- different types: never concatenated; strict equality is false,
+      -- loose equality reads the string as a number
+      | .str x, .int y | .int y, .str x =>
+        match op with
+        | "==" => do .ok (.bool (← looseStrInt x y))
+        | "!=" => do .ok (.bool !(← looseStrInt x y))
+        | "===" => .ok (.bool false)
+        | "!==" => .ok (.bool true)
+        | _ => .error s!"binop {op} on a string and a number"
       | .bool x, .bool y =>
         match op with
         | "==" | "===" => .ok (.bool (x == y))
@@ -266,7 +385,7 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
   | .tmplE parts xs => do
     let mut out := parts.headD ""
     for (x, p) in xs.zip parts.tail do
-      out := out ++ render (← eval globals env x) ++ p
+      out := out ++ (← jsString (← eval globals env x)) ++ p
     .ok (.str out)
   | .spreadE _ => .error "`...` outside a call, array or object"
   | .tryE _ _ _ => .error "try: JS-only construct"

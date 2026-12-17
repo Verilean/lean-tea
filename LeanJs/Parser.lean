@@ -227,6 +227,11 @@ private def identCore : Parser String := attempt do
 private def ident : Parser String := attempt do
   let s ← identCore
   if reserved.contains s then fail s!"reserved word: {s}"
+  -- Names the compiler introduces (`__m` for a match, `__dN` / `__pN` /
+  -- `__k` for destructuring, `__rec`) all start with `__`; a program
+  -- can't spell one, so they never capture or shadow a user's name.
+  -- Fields (`win.__x`) and object keys aren't affected.
+  if s.startsWith "__" then fail s!"`{s}`: names starting with `__` are reserved for the compiler"
   whitespace
   return s
 
@@ -266,43 +271,73 @@ private def isIdentKey (k : String) : Bool :=
 private def fieldOf (e : Expr) (k : String) : Expr :=
   if isIdentKey k then .dotE e k else .idxE e (.str k)
 
-/-- `v`, or `d` when `v` is `undefined` (JavaScript's default rule). -/
+/-- `v`, or `d` when `v` is `undefined` (JavaScript's default rule).
+    `v` must be a variable: it is read twice. -/
 private def withDefault (v : Expr) : Option Expr → Expr
   | none => v
   | some d => .ifE (.binop "===" v (.var "undefined")) d v
 
-/-- The bindings a pattern makes from the value `src`, in order. -/
-partial def bindsOf (src : Expr) : BindPat → List (String × Expr)
+/-- Every name a pattern binds. -/
+partial def BindPat.binders : BindPat → List String
+  | .name n => [n]
+  | .obj fs rest => fs.flatMap (·.2.1.binders) ++ rest.toList
+  | .arr es rest => es.flatMap (fun | some (p, _) => p.binders | none => []) ++ rest.toList
+
+mutual
+
+/-- The bindings that unpack one part of a value, `acc` (a property or
+    element read). The read happens once: a part with a default or a
+    nested pattern is first bound to the hidden `tmp`, so a getter runs
+    exactly once, as in JavaScript. -/
+partial def bindPart (tmp : String) (acc : Expr) (p : BindPat) (d : Option Expr) : List (String × Expr) :=
+  match p, d with
+  | .name n, none => [(n, acc)]
+  | _, none => (tmp, acc) :: bindsOf tmp (.var tmp) p
+  | .name n, some _ => [(tmp, acc), (n, withDefault (.var tmp) d)]
+  | _, some _ =>
+    let v := tmp ++ "v"
+    [(tmp, acc), (v, withDefault (.var tmp) d)] ++ bindsOf v (.var v) p
+
+/-- The bindings a pattern makes from `src` (a variable), in order.
+    `tmp` prefixes the hidden names for intermediate parts. -/
+partial def bindsOf (tmp : String) (src : Expr) : BindPat → List (String × Expr)
   | .name n => [(n, src)]
   | .obj fs rest =>
-    fs.flatMap (fun (k, p, d) => bindsOf (withDefault (fieldOf src k) d) p)
+    fs.zipIdx.flatMap (fun ((k, p, d), i) => bindPart s!"{tmp}_{i}" (fieldOf src k) p d)
     ++ (match rest with
       | some r =>
-        -- the other fields: Object.fromEntries(Object.entries(src)
-        --   .filter((kv) => !["a", …].includes(kv[0])))
+        -- the other fields, without reading the named ones:
+        -- Object.fromEntries(Object.keys(src)
+        --   .filter((k) => !["a", …].includes(k)).map((k) => [k, src[k]]))
         let keys := Expr.arrE (fs.map fun (k, _, _) => .str k)
-        let keep := Expr.fnE ["__kv"] (.unopE "!" (.app (.dotE keys "includes") [.idxE (.var "__kv") (.num 0)]))
-        let entries := Expr.app (.dotE (.var "Object") "entries") [src]
-        [(r, .app (.dotE (.var "Object") "fromEntries") [.app (.dotE entries "filter") [keep]])]
+        let keep := Expr.fnE ["__k"] (.unopE "!" (.app (.dotE keys "includes") [.var "__k"]))
+        let pair := Expr.fnE ["__k"] (.arrE [.var "__k", .idxE src (.var "__k")])
+        let names := Expr.app (.dotE (.var "Object") "keys") [src]
+        let kept := Expr.app (.dotE (.app (.dotE names "filter") [keep]) "map") [pair]
+        [(r, .app (.dotE (.var "Object") "fromEntries") [kept])]
       | none => [])
   | .arr es rest =>
     let elems := es.zipIdx.flatMap fun
-      | (some (p, d), k) => bindsOf (withDefault (.idxE src (.num k)) d) p
+      | (some (p, d), k) => bindPart s!"{tmp}_{k}" (.idxE src (.num k)) p d
       | (none, _) => []
     elems ++ (match rest with
       | some r => [(r, .app (.dotE src "slice") [.num es.length])]
       | none => [])
 
-/-- `let pat := value; body` as plain `let`s. A value that isn't a
-    variable is bound once, to `tmp`, so it is evaluated only once. -/
+end
+
+/-- `let pat := value; body` as plain `let`s. The value is bound once,
+    to `tmp`, so it is evaluated only once — unless it is a variable no
+    binder of the pattern rebinds (`let {a: o} := o` must keep reading
+    the outer `o`). -/
 def desugarBind (tmp : String) (pat : BindPat) (value body : Expr) : Expr :=
   match pat with
   | .name n => .letE n value body
   | _ =>
     let (pre, src) := match value with
-      | .var _ => ([], value)
+      | .var v => if pat.binders.contains v then ([(tmp, value)], .var tmp) else ([], value)
       | _ => ([(tmp, value)], .var tmp)
-    (pre ++ bindsOf src pat).foldr (fun (n, v) b => .letE n v b) body
+    (pre ++ bindsOf tmp src pat).foldr (fun (n, v) b => .letE n v b) body
 
 /-! ## let / if / fun / app / arithmetic — mutually recursive -/
 

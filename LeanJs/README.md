@@ -193,7 +193,16 @@ the number literal (`-7`). In space application `f -x` still means
 `f - x`; write `f(-x)`.
 
 `==` / `!=` emit JS loose equality; `===` / `!==` emit strict
-equality. On the Lean side (`LeanEmit`, `Typed`) both are `BEq`.
+equality. On the Lean side (`LeanEmit`, `Typed`) both are `BEq`. `Eval`
+follows JavaScript: `"1.0" == 1` and `"0x1" == 1` are true (the string
+goes through ToNumber), `===` between a string and a number is false.
+It trims the same whitespace JavaScript does (including no-break space
+and the byte-order mark). Where its exact integers and JavaScript's
+doubles could disagree — a value beyond ±2^53 on either side, a
+fraction with more significant digits than a double keeps, or a value
+below 10^-300 in magnitude (`"1e-324"` is 0 in JavaScript; subnormals
+such as `"5e-324"` are refused too) — it is an error there rather than
+a guess.
 
 ### `let`
 
@@ -223,12 +232,21 @@ def f({x, y}, [h, ...t]) := …  -- in parameters, also `fun ({x}) => …`
 
 Destructuring is sugar: the parser turns it into ordinary `let`s
 (`const a = obj.a; …` in a `do` block), so `Check`, `Eval` and `Typed`
-see plain code and the names it binds are in scope as usual. A value
-that isn't a variable is evaluated once, into a hidden `__dN` (a
-parameter pattern becomes a hidden `__pN` parameter). A default
-applies when the field is `undefined`, as in JavaScript. `let mut`
-takes a plain name only. An object rest lowers to
-`Object.fromEntries(Object.entries(obj).filter(…))` over the named keys.
+see plain code and the names it binds are in scope as usual. The
+value is evaluated once, into a hidden `__dN` (a parameter pattern
+becomes a hidden `__pN` parameter); a plain variable is read directly
+unless the pattern rebinds its name (`let {a: o} := o`). Each property
+or element is read once, as in JavaScript: one with a default or a
+nested pattern goes into a hidden name first, so a getter runs once.
+A default applies when the value is `undefined`. `let mut` takes a
+plain name only. An object rest lowers to `Object.fromEntries` over
+`Object.keys(obj)` minus the named keys, so those are not read again.
+
+The hidden names the compiler introduces — `__dN`, `__pN` and `__k` for
+destructuring, `__m` for a `match`, `__rec` for a record constructor —
+all start with `__`, and a program may not name anything that way (a
+parse error says so), so they can never capture or shadow your names.
+Fields and object keys (`win.__state`, `{__tag: 1}`) are not affected.
 
 ### `do` blocks — statements, loops, mutation
 
