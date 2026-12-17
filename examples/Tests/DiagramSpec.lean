@@ -824,19 +824,48 @@ def restarting : IO LSpec := do
   let stampSame := (← st3.proposalStamp "d") == stamp0
   let (mcpOut, mcpErr) := mcpText (← McpTools.callTool st3 "mcp:bot" true "diagram_set"
     (Lean.Json.mkObj [("name", "d"), ("source", "flowchart TB\n  D4\n"), ("baseRev", (rd : Lean.Json))]))
+  let acceptBlocked := match ← st3.accept "d" pd2 "page:ann" with | .notSaved (.refused _) => true | _ => false
+  let dUntouched := ((← st3.get? "d").map (·.rev)) == some rd
+  IO.FS.removeDirAll blocker
+  /- The decision cannot be written after the save: the accept is
+     begun, the diagram saved, then the file is blocked. -/
+  st3.afterAcceptSave.set (IO.FS.createDirAll (blocker / "x"))
   let accD ← st3.accept "d" pd2 "page:ann"
-  let unrecorded := match accD with | .unrecorded _ _ => true | _ => false
+  st3.afterAcceptSave.set (pure ())
+  let savedRev := match accD with | .unrecorded r _ => r | _ => 0
   let dSaved := ((← st3.get? "d").map (·.source)) == some "flowchart TB\n  D2\n"
   let stillListed := (← st3.proposals "d").any (·.id == pd2)
   IO.FS.removeDirAll blocker
+  /- Two proposals with the same text: one accepted, the other is not. -/
+  let re := match ← st3.save "e" "flowchart TB\n  E\n" 0 "page" with | .saved r => r | _ => 0
+  let pe1 := match ← st3.propose "e" "flowchart TB\n  Same\n" re "mcp:bot" with | .ok i => i | _ => 0
+  let pe2 := match ← st3.propose "e" "flowchart TB\n  Same\n" re "mcp:bot" with | .ok i => i | _ => 0
+  let accE := match ← st3.accept "e" pe1 "page:bob" with | .accepted _ => true | _ => false
+  /- The same text saved by hand decides nothing. -/
+  let rf := match ← st3.save "f" "flowchart TB\n  F\n" 0 "page" with | .saved r => r | _ => 0
+  let pf := match ← st3.propose "f" "flowchart TB\n  F2\n" rf "mcp:bot" with | .ok i => i | _ => 0
+  discard <| st3.save "f" "flowchart TB\n  F2\n" rf "page"
+  /- An accept begun, then stopped before the save: written by hand. -/
+  let rg := match ← st3.save "g" "flowchart TB\n  G\n" 0 "page" with | .saved r => r | _ => 0
+  let pg := match ← st3.propose "g" "flowchart TB\n  G2\n" rg "mcp:bot" with | .ok i => i | _ => 0
+  let gf := dir / ".proposals" / "g.json"
+  IO.FS.writeFile gf ((← IO.FS.readFile gf).replace "\"pending\":[{" "\"pending\":[{\"accepting\":{\"at\":1,\"by\":\"page:zed\"},")
+  let begunOnDisk := ((← IO.FS.readFile gf).splitOn "accepting").length > 1
   /- Opened again: the decision a page was told of is there (none was
      lost), the stamp has not gone back, and the accepted one is
-     recorded as accepted, not offered again. -/
+     recorded as accepted with the revision saved, not offered again. -/
   let st4 ← Store.open (some dir)
   let pend4 := (← st4.proposals "d").map (·.id)
   let dec4 := (← st4.decisions "d").find? (·.id == pd2)
   let stamp4 ← st4.proposalStamp "d"
   let again ← st4.accept "d" pd2 "page:ann"
+  let inHistory := (← st4.revisions "d").any (·.rev == savedRev)
+  let pendE := (← st4.proposals "e").map (·.id)
+  let decE := (← st4.decisions "e").map (·.id)
+  let pendF := (← st4.proposals "f").map (·.id)
+  let decF := (← st4.decisions "f").size
+  let pendG := ← st4.proposals "g"
+  let decG := (← st4.decisions "g").size
   IO.FS.removeDirAll dir
   return group "Proposals across a restart, and when they cannot be kept" [
     it "a proposal whose diagram is unchanged can be accepted after a restart" (ok accA && aNow),
@@ -846,12 +875,19 @@ def restarting : IO LSpec := do
     it "when the proposals cannot be written, a proposal and a reject are refused and nothing changes"
       (proposeFail && rejectFail && afterFails == pend0 && afterFails == #[pd1, pd2] && stampSame),
     it "over MCP, the refusal is an error" (mcpErr && (mcpOut.splitOn "could not keep").length > 1) mcpOut,
-    it "an accept whose decision cannot be written is saved and says so; the proposal stays, out of date"
-      (unrecorded && dSaved && stillListed),
-    it "opened again, it is recorded as accepted, not offered again; the stamp has not gone back"
+    it "an accept that cannot be begun is refused; the diagram is not saved" (acceptBlocked && dUntouched),
+    it "an accept whose decision cannot be written after the save says so, with the revision; the proposal stays"
+      (savedRev > rd && dSaved && stillListed),
+    it "opened again, it is recorded as accepted by who accepted it, with the revision saved, which the history has"
       (pend4 == #[pd1] && (dec4.map (·.outcome)) == some "accepted" && (dec4.map (·.decidedBy)) == some "page:ann" &&
+        (dec4.map (·.rev)) == some savedRev && inHistory &&
         stamp4 ≥ stamp0 && (match again with | .notSaved _ => true | _ => false))
-      s!"{pend4} {stamp4} {stamp0}"
+      s!"{pend4} {stamp4} {stamp0} {(dec4.map (·.rev))} {savedRev}",
+    it "of two proposals with the same text, accepting one leaves the other waiting across a restart"
+      (accE && pendE == #[pe2] && decE == #[pe1]) s!"{pendE} {decE}",
+    it "the same text saved by hand decides nothing: the proposal still waits" (pendF == #[pf] && decF == 0),
+    it "an accept begun but never saved is no longer being accepted, and still waits"
+      (begunOnDisk && (pendG.map (·.id)) == #[pg] && pendG.all (·.accepting.isNone) && decG == 0)
   ]
 
 /-- With a token, only requests carrying it (and `/mcp`) reach the

@@ -76,11 +76,17 @@ author, as for a save; `limit` for one dropped) and when. With
   decidedBy, decidedAt, rev?}]}` (`rev`, the revision saved, for one
   accepted)
 * `POST /api/proposal/accept {name, id}` → `{rev}`, or 409 as a save.
-  The diagram is saved first, then the decision; when the decision
-  cannot be written, 500 `{rev, error}`: the diagram is saved, the
-  proposal still waits (made from a revision the diagram has left, so
-  it can only be rejected), and when the store is opened again it finds
-  the diagram holds it and records it as accepted.
+  In three steps, each written down before the next: the accept is
+  begun on the proposal (who, when; refused with nothing changed when
+  that cannot be written), the diagram is saved, the decision is
+  written. When the last fails, 500 `{rev, error}`: the diagram is
+  saved as `rev`; the next change to that diagram's proposals, or
+  opening the store again, finds that save in the history (the
+  proposal's text, saved after the accept began, as accepted by the one
+  who began it) and records the decision with that revision. Only an
+  accept begun is ever decided this way, never the same text saved
+  otherwise; one begun whose save is not found (stopped in between)
+  simply waits again.
 * `POST /api/proposal/reject {name, id}`; 500 when the decision cannot
   be written (then nothing changed). A proposal is likewise refused
   when it cannot be written. With `--data`, a change to proposals is
