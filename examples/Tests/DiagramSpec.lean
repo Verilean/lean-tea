@@ -630,7 +630,7 @@ def proposing : IO LSpec := do
   let _ ← st.save "p" "flowchart TB\n  A[Alpha] --> B\n  C\n" r1 "page"
   let pid2 := (((← st.proposals "p")[0]?).map (·.id)).getD 0
   let stale ← st.accept "p" pid2 "page"
-  let rejected ← st.reject "p" pid2
+  let rejected ← st.reject "p" pid2 "page:ann"
   let left ← st.proposals "p"
   let (_, eRemove) := mcpText (← call "diagram_remove" [("name", "p"), ("baseRev", (r1 : Lean.Json))])
   let (_, eNew) := mcpText (← call "diagram_set" [("name", "q"), ("source", src), ("baseRev", 0)])
@@ -646,6 +646,87 @@ def proposing : IO LSpec := do
       ((match stale with | .conflict _ => true | _ => false) && rejected && left.isEmpty),
     it "removing is left to a person" eRemove,
     it "a new diagram is proposed too, not made" (!eNew && noQ)
+  ]
+
+/-- What became of proposals is kept, with who decided; the stamp a
+    wait goes by goes up on every change (a sum of ids came back to the
+    same number when {1,2,3} became {3,4}); with a directory, all of it
+    is there after a restart, and new ids go on from the old ones. -/
+def deciding : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-props-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  let src := "flowchart TB\n  A\n"
+  let r0 := match ← st.save "d" src 0 "page" with | .saved r => r | _ => 0
+  let prop (n : Nat) : IO Nat := do
+    let cur := ((← st.get? "d").map (·.rev)).getD r0
+    match ← st.propose "d" s!"flowchart TB\n  A{n}\n" cur "mcp:bot" with
+    | .ok id => return id
+    | .error _ => return 0
+  let p1 ← prop 1
+  let p2 ← prop 2
+  let p3 ← prop 3
+  let s123 ← st.proposalStamp "d"
+  let rj1 ← st.reject "d" p1 "page:ann"
+  let rj2 ← st.reject "d" p2 "page:ann"
+  let p4 ← prop 4
+  let s34 ← st.proposalStamp "d"
+  let ids34 := (← st.proposals "d").map (·.id)
+  /- A wait from the stamp before {3,4}: it returns at once. -/
+  let t0 ← IO.monoMsNow
+  let _ ← st.waitChange "d" r0 3000 (stamp := some s123)
+  let took := (← IO.monoMsNow) - t0
+  let acc ← st.accept "d" p3 "page:bob"
+  let rev3 := match acc with | .saved r => r | _ => 0
+  let noSuch ← st.reject "d" 999 "page:ann"
+  let decided ← st.decisions "d"
+  let outcome (id : Nat) := (decided.find? (·.id == id)).map fun d => (d.outcome, d.decidedBy, d.by_, d.rev)
+  /- Past the limit, the oldest goes and is kept as dropped. -/
+  let mut extra := #[]
+  for i in [0:proposalLimit] do extra := extra.push (← prop (10 + i))
+  let afterLimit ← st.proposals "d"
+  let dropped := (← st.decisions "d").find? (·.id == p4)
+  let sBefore ← st.proposalStamp "d"
+  /- The file, and the store opened again. -/
+  let file := dir / ".proposals" / "d.json"
+  let onDisk ← file.pathExists
+  let st2 ← Store.open (some dir)
+  let pend2 := (← st2.proposals "d").map (·.id)
+  let dec2 := (← st2.decisions "d").map (·.id)
+  let s2 ← st2.proposalStamp "d"
+  let r2 := ((← st2.get? "d").map (·.rev)).getD 0
+  let pNext ← match ← st2.propose "d" "flowchart TB\n  N\n" r2 "mcp:bot" with
+    | .ok id => pure id
+    | .error _ => pure 0
+  let s3 ← st2.proposalStamp "d"
+  let maxOld := extra.foldl max p4
+  /- Over MCP: diagram_get gives the waiting ones and the decisions, and
+     diagram_proposals the waiting ones' text too. -/
+  let call (tool : String) := McpTools.callTool st2 "mcp:bot" true tool (Lean.Json.mkObj [("name", "d")])
+  let (got, e1) := mcpText (← call "diagram_get")
+  let (props, e2) := mcpText (← call "diagram_proposals")
+  let (list, e3) := mcpText (← McpTools.callTool st2 "mcp:bot" true "diagram_list" (Lean.Json.mkObj []))
+  let has (t part : String) := ((t.replace " " "").replace "\n" "" |>.splitOn part).length > 1
+  IO.FS.removeDirAll dir
+  return group "Decisions on proposals" [
+    it "the stamp goes up on every change, even when the ids sum the same"
+      (rj1 && rj2 && ids34 == #[p3, p4] && s34 > s123) s!"{s123} {s34}",
+    it "a wait from the stamp before returns at once" (took < 1000) s!"{took} ms",
+    it "rejected and accepted ones are kept with who proposed and who decided"
+      (outcome p1 == some ("rejected", "page:ann", "mcp:bot", 0) &&
+       outcome p2 == some ("rejected", "page:ann", "mcp:bot", 0) &&
+       outcome p3 == some ("accepted", "page:bob", "mcp:bot", rev3) && rev3 > 0 && !noSuch),
+    it "past the limit, the oldest is dropped and kept as dropped"
+      (afterLimit.size == proposalLimit && !(afterLimit.any (·.id == p4)) &&
+        (dropped.map (·.outcome)) == some "dropped" && (dropped.map (·.decidedBy)) == some "limit"),
+    it "kept on disk: opened again, the same proposals, decisions and stamp"
+      (onDisk && pend2 == afterLimit.map (·.id) && dec2 == (← st.decisions "d").map (·.id) && s2 == sBefore),
+    it "after a restart, new ids and stamps go on past the old ones" (pNext > maxOld && s3 > s2) s!"{pNext} {maxOld}",
+    it "diagram_get gives the waiting ones and the decisions, without their text"
+      (!e1 && has got "\"proposals\"" && has got "\"decided\"" && has got "\"outcome\":\"accepted\"" &&
+        has got "\"decidedBy\":\"page:bob\"" && !has got "A11") got,
+    it "diagram_proposals gives the waiting ones with their text, and the decisions"
+      (!e2 && has props "A11" && has props "\"outcome\":\"rejected\"") props,
+    it "diagram_list counts the waiting ones (the limit, after one more)" (!e3 && has list s!"\"proposals\":{proposalLimit}") list
   ]
 
 /-- With a token, only requests carrying it (and `/mcp`) reach the
@@ -690,7 +771,8 @@ def main : IO Unit := do
   let rv ← DiagramSpec.restart
   let wt ← DiagramSpec.waiting
   let pr ← DiagramSpec.proposing
+  let dc ← DiagramSpec.deciding
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, t])
   if code != 0 then IO.Process.exit code.toUInt8

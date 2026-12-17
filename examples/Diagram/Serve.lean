@@ -65,13 +65,22 @@ With `LEANTEA_MCP_MODE=propose`, an AI's writes over MCP
 instead of saved, and `diagram_remove` is refused. The page shows them;
 a person looks at the picture, then accepts (a save from the revision
 the proposal was made on, refused if the diagram moved meanwhile) or
-rejects it. Proposals are kept while the server runs, 20 a diagram.
+rejects it. A diagram holds 20 proposals (an older one is dropped) and
+keeps what became of the latest 50: who proposed each, its outcome
+(`accepted`, `rejected`, or `dropped`), who decided (the page's
+author, as for a save; `limit` for one dropped) and when. With
+`--data`, both are kept in `DIR/.proposals/NAME.json` across restarts.
 
-* `GET  /api/proposals?name=N` → `{props, proposals: [{id, baseRev, by, at, source, scene}]}`
+* `GET  /api/proposals?name=N` → `{props, proposals: [{id, baseRev, by,
+  at, source, scene}], decided: [{id, baseRev, by, at, outcome,
+  decidedBy, decidedAt, rev?}]}` (`rev`, the revision saved, for one
+  accepted)
 * `POST /api/proposal/accept {name, id}` → `{rev}`, or 409 as a save
 * `POST /api/proposal/reject {name, id}`
 * `GET  /api/wait?name=N&rev=R&props=P` also returns when the proposals
-  move on from `P` (the `props` a previous answer gave)
+  move on from `P` (the `props` a previous answer gave). `props` goes up
+  on every change to the proposals of `N` and never comes back, so a
+  host that waits on it and then reads `decided` sees each decision.
 
 ## MCP
 
@@ -193,17 +202,18 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
     return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name)])
   | "GET", "/api/proposals" =>
     let name := param "name"
-    let ps ← store.proposals name
-    return Response.json 200 (Json.mkObj [("props", ← store.proposalStamp name),
-      ("proposals", Json.arr (ps.map fun p => Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_),
-        ("at", p.at_), ("source", p.source), ("scene", scene p.source)]))])
+    let ps ← store.proposalsOf name
+    return Response.json 200 (Json.mkObj [("props", ps.stamp),
+      ("proposals", Json.arr (ps.pending.map fun p => Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_),
+        ("at", p.at_), ("source", p.source), ("scene", scene p.source)])),
+      ("decided", Json.arr (ps.decided.map decisionJson))])
   | "POST", "/api/proposal/accept" =>
     match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
     | .saved rev => return Response.json 200 (Json.mkObj [("rev", rev)])
     | .conflict now => return Response.json 409 (conflictJson now)
     | .refused why => return Response.jsonError 400 why
   | "POST", "/api/proposal/reject" =>
-    if ← store.reject (jStr body "name") (jNat body "id") then return Response.json 200 (Json.mkObj [("rejected", true)])
+    if ← store.reject (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) then return Response.json 200 (Json.mkObj [("rejected", true)])
     else return Response.jsonError 404 "no such proposal"
   | "POST", "/api/save" =>
     let source := jStr body "source"
