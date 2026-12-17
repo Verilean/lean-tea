@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanJs.Ast — abstract syntax for the Lean-subset we compile to JS
 
 ```text

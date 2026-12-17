@@ -1,7 +1,11 @@
-import LeanTea.Auth
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Hmac
-import Lean.Data.Json
+module
+
+public import LeanTea.Auth
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Hmac
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Cloud.S3 — AWS Signature V4 client for S3-compatible storage
 

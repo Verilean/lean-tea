@@ -1,6 +1,10 @@
-import LeanTea.Net.SafePath
-import LeanTea.Json.Helpers
-import Lean.Data.Json
+module
+
+public import LeanTea.Net.SafePath
+public import LeanTea.Json.Helpers
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Cloud.Gemini — Google Gemini API client
 

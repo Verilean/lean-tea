@@ -1,5 +1,9 @@
-import LeanJs.Ast
-import LeanJs.LeanEmit
+module
+
+public import LeanJs.Ast
+public import LeanJs.LeanEmit
+
+public section
 
 /-! # LeanJs.TypeCheck — type-check a `.leanjs` client by re-using Lean
 

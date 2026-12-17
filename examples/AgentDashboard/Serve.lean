@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # agent_dashboard_serve — visual control + telemetry for the Conductor
 

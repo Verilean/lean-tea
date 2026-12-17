@@ -1,6 +1,10 @@
-import LeanJs.Parser
-import LeanJs.Includes
-import LeanJs.Codegen
+module
+
+public import LeanJs.Parser
+public import LeanJs.Includes
+public import LeanJs.Codegen
+
+public section
 
 /-! # examples/Breezehollow/Game.lean — load + compile `World.leanjs`
 

@@ -1,6 +1,10 @@
-import LeanTea.Auth
-import LeanTea.Net.Http
-import LeanTea.Html
+module
+
+public import LeanTea.Auth
+public import LeanTea.Net.Http
+public import LeanTea.Html
+
+public section
 
 /-! # LeanTea.Form.Csrf — CSRF middleware via double-submit cookie
 

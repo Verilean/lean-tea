@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # Minimal JavaScript AST + renderer
 
 A small expression / statement AST so the browser-side glue can be

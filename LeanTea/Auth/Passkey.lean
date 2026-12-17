@@ -1,9 +1,13 @@
-import LeanTea.Auth
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
-import LeanTea.Crypto.Password
-import LeanTea.Crypto.Native
-import Lean.Data.Json
+module
+
+public import LeanTea.Auth
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+public import LeanTea.Crypto.Password
+public import LeanTea.Crypto.Native
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Auth.Passkey — WebAuthn / FIDO2 server logic
 

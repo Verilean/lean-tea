@@ -1,6 +1,10 @@
-import LeanTea.Cdp
-import LeanTea.Json.Helpers
-import Lean.Data.Json
+module
+
+public import LeanTea.Cdp
+public import LeanTea.Json.Helpers
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.WebSpec — typed deterministic E2E tests
 

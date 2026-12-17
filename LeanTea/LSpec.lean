@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.LSpec — a minimal LSpec-shaped test harness
 
 The Lean ecosystem has a real LSpec library (lecopivo/LSpec). We

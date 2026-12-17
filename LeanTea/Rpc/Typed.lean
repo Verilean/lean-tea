@@ -1,7 +1,11 @@
-import LeanTea.Net.Http
-import LeanTea.Js
-import Lean.Data.Json
-import Lean.Data.Json.FromToJson
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Js
+public import Lean.Data.Json
+public import Lean.Data.Json.FromToJson
+
+public section
 
 /-! # LeanTea.Rpc.Typed — end-to-end typed RPC (Servant, done properly)
 

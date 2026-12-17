@@ -1,4 +1,8 @@
-import LeanJs.Ast
+module
+
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.Eval — interpret `Ast.Program` directly in Lean
 

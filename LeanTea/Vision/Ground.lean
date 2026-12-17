@@ -1,5 +1,9 @@
-import LeanTea.Llm.Openai
-import LeanTea.Vision.Image
+module
+
+public import LeanTea.Llm.Openai
+public import LeanTea.Vision.Image
+
+public section
 
 /-! # LeanTea.Vision.Ground — ask a local VLM *where* and *whether*
 

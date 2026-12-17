@@ -1,7 +1,11 @@
-import Std.Async.TCP
-import Std.Async.Timer
-import Std.Sync.CancellationToken
-import LeanTea.Net.Sock
+module
+
+public import Std.Async.TCP
+public import Std.Async.Timer
+public import Std.Sync.CancellationToken
+public import LeanTea.Net.Sock
+
+public section
 
 /-! # LeanTea.Net.Transport — one connected byte stream, TCP or Unix
 

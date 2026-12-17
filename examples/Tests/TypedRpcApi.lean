@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import Lean.Data.Json.FromToJson
+module
+
+public import Lean.Data.Json
+public import Lean.Data.Json.FromToJson
+
+public section
 
 /-! # Tests.TypedRpcApi — the shared wire types for TypedRpcSpec
 

@@ -1,5 +1,9 @@
-import LeanTea.Html
-import LeanTea.Persist.Sqlite
+module
+
+public import LeanTea.Html
+public import LeanTea.Persist.Sqlite
+
+public section
 
 open LeanTea
 

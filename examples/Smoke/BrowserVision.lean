@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! End-to-end demo: drive a real Chromium with `LeanTea.Browser`,
 take a screenshot, feed it to a vision model via `LeanTea.Llm.Openai`,

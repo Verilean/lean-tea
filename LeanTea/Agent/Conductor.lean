@@ -1,6 +1,10 @@
-import LeanTea.Agent.Playbook
-import LeanTea.Llm.McpOrchestrator
-import Lean.Data.Json
+module
+
+public import LeanTea.Agent.Playbook
+public import LeanTea.Llm.McpOrchestrator
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Agent.Conductor — observe / pick / run / record loop
 
@@ -59,7 +63,7 @@ structure Observation where
 
     Keeping this pluggable means a dashboard can swap classifiers
     without restarting the conductor process. -/
-def Observer := Orchestrator → IO Observation
+@[expose] def Observer := Orchestrator → IO Observation
 
 /-! ## Run outcome -/
 
@@ -183,7 +187,7 @@ inductive EscalationDecision where
   | abort
   deriving Repr, Inhabited
 
-def Escalator := EscalationCtx → IO EscalationDecision
+@[expose] def Escalator := EscalationCtx → IO EscalationDecision
 
 /-- Default escalator: log to stderr + `LeanTea.Agent.Memory`
     escalations.jsonl, then `skipFor 2000` to try again later. Good

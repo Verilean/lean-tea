@@ -1,7 +1,11 @@
-import LeanTea
-import LeanJs.Parser
-import LeanJs.Codegen
-import Reversi.Game
+module
+
+public import LeanTea
+public import LeanJs.Parser
+public import LeanJs.Codegen
+public import Reversi.Game
+
+public section
 
 /-! # reversi_serve — Reversi SPA driven by `Game.leanjs` + `page.html`
 

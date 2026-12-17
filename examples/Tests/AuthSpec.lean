@@ -1,7 +1,11 @@
-import LeanTea
-import LeanTea.Auth.Idp
-import LeanTea.Auth.OAuth2
-import LeanTea.Auth.Saml
+module
+
+public import LeanTea
+public import LeanTea.Auth.Idp
+public import LeanTea.Auth.OAuth2
+public import LeanTea.Auth.Saml
+
+public section
 
 /-! # examples/Tests/AuthSpec.lean — round-trip tests against in-process IdPs
 

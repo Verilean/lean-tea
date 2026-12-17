@@ -1,3 +1,5 @@
+module
+
 /-! # LeanTea.WebGpu — boot a WebGPU canvas from one WGSL fragment
 
 A shadertoy-shaped helper. The framework provides:
@@ -18,7 +20,9 @@ The user provides:
 Usage from an app:
 
 ```lean
-import LeanTea
+public import LeanTea
+
+public section
 
 def shader : String := "
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {

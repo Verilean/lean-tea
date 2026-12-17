@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # llm_chat_cli — thinnest possible REPL on top of `McpOrchestrator`
 

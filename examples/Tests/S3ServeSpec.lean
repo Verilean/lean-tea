@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Cloud.S3
+module
+
+public import LeanTea
+public import LeanTea.Cloud.S3
+
+public section
 
 /-! # s3_serve_spec — `s3_serve` against the repo's own S3 client
 

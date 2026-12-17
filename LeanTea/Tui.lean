@@ -1,3 +1,5 @@
+module
+prelude
 import LeanTea.Tui.Core
 import LeanTea.Tui.Input
 import LeanTea.Tui.Combinator

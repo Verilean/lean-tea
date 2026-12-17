@@ -1,6 +1,10 @@
-import LeanTea
-import Sheet.App
-import Sheet.Store
+module
+
+public import LeanTea
+public import Sheet.App
+public import Sheet.Store
+
+public section
 
 /-! # sheet_serve — HTTP server for the spreadsheet.
 

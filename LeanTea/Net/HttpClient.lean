@@ -1,7 +1,11 @@
-import Std.Async.TCP
-import Std.Async.DNS
-import Std.Net
-import LeanTea.Net.Transport
+module
+
+public import Std.Async.TCP
+public import Std.Async.DNS
+public import Std.Net
+public import LeanTea.Net.Transport
+
+public section
 
 /-! # LeanTea.Net.HttpClient — minimal pure-Lean HTTP/1.1 client
 

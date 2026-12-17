@@ -1,4 +1,8 @@
-import LeanTea.Vision.Explore
+module
+
+public import LeanTea.Vision.Explore
+
+public section
 
 /-! # LeanTea.Vision.Plan — a broad test instruction as a list of sub-goals
 

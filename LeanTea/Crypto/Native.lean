@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Crypto.Native — `@[extern]` decls for `c/leantea_crypto.c`
 
 Mirrors the surface of the pure-Lean modules but routes through

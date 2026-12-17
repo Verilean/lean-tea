@@ -1,4 +1,8 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Agent.Memory — JSON-backed UI knowledge base + escalation log
 

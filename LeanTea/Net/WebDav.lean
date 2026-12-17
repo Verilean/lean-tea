@@ -1,5 +1,9 @@
-import LeanTea.Net.Http
-import LeanTea.Net.SafePath
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Net.SafePath
+
+public section
 
 /-! # LeanTea.Net.WebDav — RFC 4918 WebDAV server
 

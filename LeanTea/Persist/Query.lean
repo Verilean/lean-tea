@@ -1,4 +1,8 @@
-import LeanTea.Persist.Store
+module
+
+public import LeanTea.Persist.Store
+
+public section
 
 /-! # Typed query DSL for Repo
 

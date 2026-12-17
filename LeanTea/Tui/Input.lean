@@ -1,4 +1,8 @@
-import LeanTea.Tui.Core
+module
+
+public import LeanTea.Tui.Core
+
+public section
 
 /-! # LeanTea.Tui.Input — bytes from the terminal → `Event`s
 

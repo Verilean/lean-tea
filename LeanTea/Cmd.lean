@@ -1,3 +1,7 @@
+module
+
+public section
+
 namespace LeanTea
 
 /-- A `Cmd msg` is a (possibly empty) bundle of side effects, each of which

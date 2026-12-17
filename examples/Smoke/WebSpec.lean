@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.WebSpec
+module
+
+public import LeanTea
+public import LeanTea.WebSpec
+
+public section
 
 /-! # webspec_smoke — drive `counter_web` via the WebSpec runner
 

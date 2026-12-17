@@ -1,8 +1,12 @@
-import LeanTea.Llm.Openai
-import LeanTea.Llm.Policy
-import LeanTea.Net.HttpClient
-import LeanTea.Mcp
-import Lean.Data.Json
+module
+
+public import LeanTea.Llm.Openai
+public import LeanTea.Llm.Policy
+public import LeanTea.Net.HttpClient
+public import LeanTea.Mcp
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Llm.McpOrchestrator — chat-loop driver over N MCP servers
 

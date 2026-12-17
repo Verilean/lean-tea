@@ -1,9 +1,13 @@
-import LeanTea.Net.Http
-import LeanTea.Net.Server
-import LeanTea.Auth
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
-import Lean.Data.Json
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Net.Server
+public import LeanTea.Auth
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Auth.Idp — minimal in-process IdP for testing
 

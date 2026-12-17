@@ -1,6 +1,10 @@
-import LeanTea.Crypto.Pbkdf2
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
+module
+
+public import LeanTea.Crypto.Pbkdf2
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+
+public section
 
 /-! # LeanTea.Crypto.Password — hash + verify user passwords
 

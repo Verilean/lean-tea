@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # qa_studio — a chat window that turns plain-language checks into UI tests
 

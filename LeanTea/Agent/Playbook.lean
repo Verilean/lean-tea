@@ -1,5 +1,9 @@
-import LeanTea.Agent.Script
-import Lean.Data.Json
+module
+
+public import LeanTea.Agent.Script
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Agent.Playbook — named routine with precondition + reward
 

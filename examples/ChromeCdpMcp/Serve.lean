@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Net.WebSocket
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import LeanTea.Net.WebSocket
+public import Lean.Data.Json
+
+public section
 
 /-! # chrome_cdp_mcp_serve — MCP server driving a real Chrome via CDP
 

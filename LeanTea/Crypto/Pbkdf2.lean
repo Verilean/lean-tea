@@ -1,5 +1,9 @@
-import LeanTea.Crypto.Hmac
-import LeanTea.Crypto.Sha256
+module
+
+public import LeanTea.Crypto.Hmac
+public import LeanTea.Crypto.Sha256
+
+public section
 
 /-! # LeanTea.Crypto.Pbkdf2 — PBKDF2-HMAC-SHA256 (RFC 8018)
 

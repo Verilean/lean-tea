@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Cloud.S3
+module
+
+public import LeanTea
+public import LeanTea.Cloud.S3
+
+public section
 
 /-! # s3_smoke — round-trip the S3 client against a live endpoint
 

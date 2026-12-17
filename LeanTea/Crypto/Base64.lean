@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Crypto.Base64 — RFC 4648 base64 + base64url
 
 Two variants:

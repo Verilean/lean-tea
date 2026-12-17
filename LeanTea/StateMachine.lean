@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.StateMachine — type-level state-machine proofs
 
 Closes **"invalid state transitions"** (paying a draft order, shipping

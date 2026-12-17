@@ -1,4 +1,8 @@
-import LeanJs.Ast
+module
+
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.Typed — type-check pure LeanJs rules with Lean
 

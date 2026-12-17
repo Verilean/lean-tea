@@ -1,4 +1,8 @@
-import LeanTea.Markdown.Ast
+module
+
+public import LeanTea.Markdown.Ast
+
+public section
 
 /-! # LeanTea.Markdown.Inline — inline tokenizer
 

@@ -1,4 +1,8 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Browser — drive a real browser from Lean via Playwright
 

@@ -1,6 +1,10 @@
-import LeanTea.Net.Server
-import LeanTea.Net.FastServer
-import LeanTea.Net.ReactorServer
+module
+
+public import LeanTea.Net.Server
+public import LeanTea.Net.FastServer
+public import LeanTea.Net.ReactorServer
+
+public section
 
 /-! # LeanTea.Net.Backend — pick an HTTP backend at boot
 

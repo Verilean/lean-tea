@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.WebSpec
+module
+
+public import LeanTea
+public import LeanTea.WebSpec
+
+public section
 
 /-! # sheet_browser_spec — the Sheet page in a real browser
 

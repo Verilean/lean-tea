@@ -1,7 +1,11 @@
-import Lean.Data.Json
-import LeanTea.Net.Http
-import LeanTea.Net.HttpClient
-import LeanTea.Net.TlsClient
+module
+
+public import Lean.Data.Json
+public import LeanTea.Net.Http
+public import LeanTea.Net.HttpClient
+public import LeanTea.Net.TlsClient
+
+public section
 
 /-! # LeanTea.Llm.Openai — OpenAI-compatible client
 

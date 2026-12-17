@@ -1,4 +1,8 @@
-import LeanTea.Tui
+module
+
+public import LeanTea.Tui
+
+public section
 
 /-! # tui_mouse — mouse and resize in `LeanTea.Tui`
 

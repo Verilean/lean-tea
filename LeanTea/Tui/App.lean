@@ -1,7 +1,11 @@
-import LeanTea.Tui.Core
-import LeanTea.Tui.Combinator
-import LeanTea.Tui.Input
-import Std.Async.Signal
+module
+
+public import LeanTea.Tui.Core
+public import LeanTea.Tui.Combinator
+public import LeanTea.Tui.Input
+public import Std.Async.Signal
+
+public section
 
 /-! # LeanTea.Tui.App — the IO side: terminal setup, repaint, input loop
 

@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Auth.Idp
+module
+
+public import LeanTea
+public import LeanTea.Auth.Idp
+
+public section
 
 /-! # auth_idp_serve — standalone in-process IdP exe for AuthSpec
 

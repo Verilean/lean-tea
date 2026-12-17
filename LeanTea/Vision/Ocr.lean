@@ -1,4 +1,8 @@
-import LeanTea.Vision.Image
+module
+
+public import LeanTea.Vision.Image
+
+public section
 
 /-! # LeanTea.Vision.Ocr — text on a screenshot, from the OS
 

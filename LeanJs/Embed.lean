@@ -1,7 +1,11 @@
-import Lean
-import LeanJs.Parser
-import LeanJs.Includes
-import LeanJs.Codegen
+module
+
+public import Lean
+public import LeanJs.Parser
+public import LeanJs.Includes
+public import LeanJs.Codegen
+
+public section
 
 /-! # Compile a `.leanjs` file when the Lean code is built
 

@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Auth.Proxy
+module
+
+public import LeanTea
+public import LeanTea.Auth.Proxy
+
+public section
 
 /-! # auth_proxy — sign in with an OAuth 2.0 provider, then forward to a local service
 

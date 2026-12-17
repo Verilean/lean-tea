@@ -1,7 +1,11 @@
-import Std.Sync.Mutex
-import LeanTea.Net.Http
-import LeanTea.Net.Transport
-import LeanTea.Net.WebSocketFrame
+module
+
+public import Std.Sync.Mutex
+public import LeanTea.Net.Http
+public import LeanTea.Net.Transport
+public import LeanTea.Net.WebSocketFrame
+
+public section
 
 /-! # LeanTea.Net.WebSocketServer — RFC 6455 server side
 

@@ -1,5 +1,9 @@
-import LeanTea.Html
-import LeanTea.Markdown.Ast
+module
+
+public import LeanTea.Html
+public import LeanTea.Markdown.Ast
+
+public section
 
 /-! # LeanTea.Markdown.Render — Block → LeanTea.Html
 

@@ -1,6 +1,10 @@
-import Std.Internal.Parsec
-import Std.Internal.Parsec.String
-import LeanJs.Ast
+module
+
+public import Std.Internal.Parsec
+public import Std.Internal.Parsec.String
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.JsParser — JS-flavoured expression syntax → `Ast.Expr`
 

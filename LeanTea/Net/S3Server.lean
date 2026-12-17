@@ -1,9 +1,13 @@
-import LeanTea.Net.Http
-import LeanTea.Cloud.S3
-import LeanTea.Crypto.Hmac
-import LeanTea.Crypto.Password
-import Lean.Data.Json
-import Std.Time
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Cloud.S3
+public import LeanTea.Crypto.Hmac
+public import LeanTea.Crypto.Password
+public import Lean.Data.Json
+public import Std.Time
+
+public section
 
 /-! # LeanTea.Net.S3Server — a small S3-compatible object store
 

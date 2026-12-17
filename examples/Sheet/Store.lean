@@ -1,5 +1,9 @@
-import Sheet.App
-import LeanTea.Os.PrivateFile
+module
+
+public import Sheet.App
+public import LeanTea.Os.PrivateFile
+
+public section
 
 /-! # Sheet.Store — the sheet on disk, so it outlives the server.
 
