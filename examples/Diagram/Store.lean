@@ -4,6 +4,7 @@ import Lean.Data.Json
 import Diagram.Layout
 import LeanTea.Os.PrivateFile
 import LeanTea.Wake
+import LeanTea.Crypto.Sha256
 
 /-! # Diagram.Store — named diagrams with revisions, and ops as JSON
 
@@ -282,7 +283,8 @@ structure Revision where
   deriving Inhabited
 
 /-- A change an AI proposed instead of making it, waiting for a person
-    to accept or reject it. Kept while the server runs. -/
+    to accept or reject it. With a directory, kept in
+    `DIR/.proposals/NAME.json` across restarts. -/
 structure Proposal where
   id : Nat
   /-- The revision it was made from; accepting it is a save from there. -/
@@ -290,10 +292,45 @@ structure Proposal where
   source : String
   by_ : String
   at_ : Nat
+  /-- The SHA-256 (hex) of the text it was made from, "" for a new
+      diagram: after a restart, which gives every diagram a new
+      revision, a proposal whose diagram still has that text is made
+      from the new revision. -/
+  baseHash : String := ""
+  /-- Set, with who and when, while it is being accepted: written down
+      before the diagram is saved, so that a decision that could not be
+      written after the save is found again (`settle`). -/
+  accepting : Option (String × Nat) := none
   deriving Inhabited
 
 /-- How many proposals each diagram holds; the oldest goes past it. -/
 def proposalLimit : Nat := 20
+
+/-- What became of a proposal, and who decided: `accepted` (saved as
+    revision `rev`), `rejected`, or `dropped` (pushed out by newer ones,
+    `decidedBy` then `limit`). -/
+structure Decision where
+  id : Nat
+  baseRev : Nat
+  /-- Who proposed it, and when. -/
+  by_ : String
+  at_ : Nat
+  outcome : String
+  decidedBy : String
+  decidedAt : Nat
+  rev : Nat := 0
+  deriving Inhabited
+
+/-- How many decisions each diagram keeps, the latest. -/
+def decisionLimit : Nat := 50
+
+/-- The proposals of one diagram: those waiting, what became of the
+    latest others, and a stamp that goes up whenever either changes. -/
+structure Proposals where
+  pending : Array Proposal := #[]
+  decided : Array Decision := #[]
+  stamp : Nat := 0
+  deriving Inhabited
 
 /-- How many revisions of each diagram the history keeps. -/
 def historyLimit : Nat := 100
@@ -307,9 +344,12 @@ structure Store where
   /-- Bumped on every save and remove; those waiting for a change sleep
       on it. -/
   changed : LeanTea.Wake
-  /-- Proposed changes by diagram, oldest first. -/
-  pending : Std.Mutex (Std.HashMap String (Array Proposal))
+  /-- Proposed changes by diagram, oldest first, and their outcomes. -/
+  pending : Std.Mutex (Std.HashMap String Proposals)
   lastProposal : IO.Ref Nat
+  /-- Run by an accept between saving the diagram and writing the
+      decision; for tests, to make that write fail. -/
+  afterAcceptSave : IO.Ref (IO Unit)
 
 private def ownerOnly : IO.FileRight :=
   { user := { read := true, write := true, execution := true } }
@@ -324,6 +364,58 @@ private def historyFile (dir : System.FilePath) (name : String) : System.FilePat
 private def revisionJson (r : Revision) : Json :=
   Json.mkObj [("rev", r.rev), ("by", r.by_), ("at", r.at_), ("source", r.source)]
 
+/-- `DIR/.proposals/NAME.json`: the proposals waiting on `NAME` and the
+    latest decisions on others. -/
+private def proposalsFile (dir : System.FilePath) (name : String) : System.FilePath :=
+  dir / ".proposals" / (name ++ ".json")
+
+def proposalJson (p : Proposal) : Json :=
+  Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_), ("at", p.at_), ("source", p.source)]
+
+private def proposalFileJson (p : Proposal) : Json :=
+  Json.mkObj ([("id", (p.id : Json)), ("baseRev", p.baseRev), ("by", p.by_), ("at", p.at_), ("source", p.source),
+    ("baseHash", p.baseHash)] ++
+    match p.accepting with
+    | some (b, a) => [("accepting", Json.mkObj [("by", b), ("at", a)])]
+    | none => [])
+
+def decisionJson (d : Decision) : Json :=
+  Json.mkObj ([("id", (d.id : Json)), ("baseRev", d.baseRev), ("by", d.by_), ("at", d.at_), ("outcome", d.outcome),
+    ("decidedBy", d.decidedBy), ("decidedAt", d.decidedAt)] ++ (if d.outcome == "accepted" then [("rev", (d.rev : Json))] else []))
+
+private def natOf? (j : Json) (k : String) : Option Nat :=
+  match j.getObjVal? k with
+  | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then some n.mantissa.toNat else none
+  | _ => none
+
+private def strOf? (j : Json) (k : String) : Option String :=
+  match j.getObjVal? k with
+  | .ok (.str s) => some s
+  | _ => none
+
+private def proposalOf? (j : Json) : Option Proposal := do
+  return { id := ← natOf? j "id", baseRev := ← natOf? j "baseRev", by_ := ← strOf? j "by",
+           at_ := ← natOf? j "at", source := ← strOf? j "source", baseHash := (strOf? j "baseHash").getD "",
+           accepting := match j.getObjVal? "accepting" with
+             | .ok a => do return (← strOf? a "by", ← natOf? a "at")
+             | .error _ => none }
+
+private def decisionOf? (j : Json) : Option Decision := do
+  return { id := ← natOf? j "id", baseRev := ← natOf? j "baseRev", by_ := ← strOf? j "by", at_ := ← natOf? j "at",
+           outcome := ← strOf? j "outcome", decidedBy := ← strOf? j "decidedBy",
+           decidedAt := ← natOf? j "decidedAt", rev := (natOf? j "rev").getD 0 }
+
+private def proposalsJson (ps : Proposals) : Json :=
+  Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalFileJson)),
+    ("decided", Json.arr (ps.decided.map decisionJson))]
+
+private def proposalsOf? (j : Json) : Option Proposals := do
+  let arr (k : String) : Array Json := match j.getObjVal? k with
+    | .ok (.arr xs) => xs
+    | _ => #[]
+  return { stamp := (natOf? j "stamp").getD 0, pending := (arr "pending").filterMap proposalOf?,
+           decided := (arr "decided").filterMap decisionOf? }
+
 private def revisionOf? (j : Json) : Option Revision := do
   let .ok (.num rv) := j.getObjVal? "rev" | none
   let .ok (.str b) := j.getObjVal? "by" | none
@@ -334,6 +426,36 @@ private def revisionOf? (j : Json) : Option Revision := do
 private def nowMs : IO Nat := do
   let t ← Std.Time.Timestamp.now
   return t.toMillisecondsSinceUnixEpoch.val.toNat
+
+/-- Settle the proposals that were being accepted: one whose save is in
+    `revs` (its text, saved at or after the accept began, as made by its
+    proposer and accepted by the one who began it; the earliest such) is
+    recorded as accepted with that revision. One whose save is not there
+    stays waiting; with `clear`, as on opening (the save never
+    happened), it is no longer being accepted. Only a proposal with an
+    accept begun is ever decided here: the same text saved otherwise
+    decides nothing. Gives the proposals and whether they changed. -/
+def settle (revs : Array Revision) (ps : Proposals) (clear : Bool) : Proposals × Bool := Id.run do
+  let mut pending := #[]
+  let mut decided := ps.decided
+  let mut moved := false
+  for p in ps.pending do
+    match p.accepting with
+    | none => pending := pending.push p
+    | some (who, began) =>
+      let tag := s!"{p.by_} (accepted by {who})"
+      match revs.find? fun r => r.source == p.source && r.at_ ≥ began && r.by_ == tag with
+      | some r =>
+        let dc : Decision := { id := p.id, baseRev := p.baseRev, by_ := p.by_, at_ := p.at_,
+                               outcome := "accepted", decidedBy := who, decidedAt := r.at_, rev := r.rev }
+        decided := decided.push dc
+        moved := true
+      | none =>
+        if clear then
+          pending := pending.push { p with accepting := none }
+          moved := true
+        else pending := pending.push p
+  return ({ ps with pending, decided }, moved)
 
 /-- A store, with the diagrams found in `dir` (if given).
 
@@ -368,14 +490,66 @@ def Store.open (dir : Option System.FilePath) : IO Store := do
         if e.fileName.endsWith ".jsonl" then
           for l in (← IO.FS.readFile e.path).splitOn "\n" do
             if let some r := (Json.parse l).toOption.bind revisionOf? then kept := max kept r.rev
+  /- Proposals kept on disk: their stamps count as revisions do (a stamp
+     read before a restart is never handed out again), and new ids go on
+     from the largest one seen. -/
+  let mut props : Std.HashMap String Proposals := {}
+  let mut lastId := 0
+  if let some d := dir then
+    let pd := d / ".proposals"
+    if ← pd.pathExists then
+      for e in ← pd.readDir do
+        let n := e.fileName
+        if n.endsWith ".json" then
+          let name := (n.dropEnd 5).toString
+          if validName name then
+            match (Json.parse (← IO.FS.readFile e.path)).toOption.bind proposalsOf? with
+            | some ps =>
+              props := props.insert name ps
+              kept := max kept ps.stamp
+              lastId := ps.pending.foldl (fun a p => max a p.id) (ps.decided.foldl (fun a x => max a x.id) lastId)
+            | none => IO.eprintln s!"diagram: {e.path}: not a proposals file"
   let start := max (← nowMs) (kept + 1)
   for (name, src) in found do
     m := m.insert name { source := src, rev := start, by_ := "file" }
+  /- Accepts begun before the stop are settled first (`settle`). Then,
+     every diagram having a new revision, a proposal whose diagram still
+     has the text it was made from is made from that new revision; one
+     whose diagram changed (on disk too, while stopped) stays as it was,
+     and can only be rejected. A proposal for a new diagram stays one
+     while the name is still free. -/
+  if let some d := dir then
+    for (name, ps0) in props.toList do
+      let (ps, moved) := settle (h.getD name #[]) ps0 true
+      let cur := m.get? name
+      let curHash := (cur.map fun e => LeanTea.Crypto.Sha256.hashHex e.source).getD ""
+      let pending := ps.pending.map fun p =>
+        match cur with
+        | some e => if p.baseRev != 0 && !p.baseHash.isEmpty && p.baseHash == curHash then { p with baseRev := e.rev } else p
+        | none => p
+      if moved then
+        /- What was settled is written back, with a stamp past every
+           earlier one; if that fails, it is left as it was on disk. -/
+        let ps' : Proposals := { ps with pending, stamp := start }
+        try
+          let tmp : System.FilePath := (proposalsFile d name).toString ++ ".tmp"
+          LeanTea.Os.writePrivateFile tmp (proposalsJson ps').compress.toUTF8
+          IO.FS.rename tmp (proposalsFile d name)
+          props := props.insert name ps'
+        catch e =>
+          IO.eprintln s!"diagram: could not keep the proposals of {name}: {e}"
+          props := props.insert name { ps0 with pending := ps0.pending.map fun p =>
+            match cur with
+            | some e => if p.baseRev != 0 && !p.baseHash.isEmpty && p.baseHash == curHash then { p with baseRev := e.rev } else p
+            | none => p }
+      else props := props.insert name { ps with pending }
   let clock ← IO.mkRef start
   let changed ← LeanTea.Wake.new
-  let pending ← Std.Mutex.new ({} : Std.HashMap String (Array Proposal))
-  let lastProposal ← IO.mkRef 0
-  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock, changed, pending, lastProposal }
+  let pending ← Std.Mutex.new props
+  let lastProposal ← IO.mkRef lastId
+  let afterAcceptSave ← IO.mkRef (pure () : IO Unit)
+  return { entries := ← Std.Mutex.new m, history := ← Std.Mutex.new h, dir, clock, changed, pending, lastProposal,
+           afterAcceptSave }
 
 /-- The revisions kept of `name`, oldest first. -/
 def Store.revisions (s : Store) (name : String) : IO (Array Revision) := do
@@ -462,60 +636,178 @@ def Store.remove (s : Store) (name : String) (baseRev : Nat) : IO SaveResult := 
       s.changed.bump
       return .saved 0
 
+/-- The proposals of `name`: waiting, decided, and their stamp. -/
+def Store.proposalsOf (s : Store) (name : String) : IO Proposals := do
+  return (← s.pending.atomically get).getD name {}
+
 /-- The proposals waiting on `name`, oldest first. -/
 def Store.proposals (s : Store) (name : String) : IO (Array Proposal) := do
-  return (← s.pending.atomically get).getD name #[]
+  return (← s.proposalsOf name).pending
 
-/-- A number that moves whenever the proposals on `name` change. -/
+/-- What became of the latest proposals on `name`, oldest first. -/
+def Store.decisions (s : Store) (name : String) : IO (Array Decision) := do
+  return (← s.proposalsOf name).decided
+
+/-- A number that goes up whenever the proposals on `name` change (one
+    is made, accepted, rejected or dropped); 0 before any. It is taken
+    from the revision clock, so it never comes back, even after a
+    restart. -/
 def Store.proposalStamp (s : Store) (name : String) : IO Nat := do
-  let ps ← s.proposals name
-  return ps.foldl (fun a p => a + p.id) ps.size
+  return (← s.proposalsOf name).stamp
+
+/-- A number that goes up whenever the proposals on any diagram change,
+    one not saved yet included (the largest of their stamps). -/
+def Store.allProposalStamp (s : Store) : IO Nat := do
+  return (← s.pending.atomically get).fold (fun a _ ps => max a ps.stamp) 0
+
+/-- The names with proposals waiting, and how many: a name not saved
+    yet (a new diagram an AI proposed) among them. -/
+def Store.pendingCounts (s : Store) : IO (Array (String × Nat)) := do
+  let m ← s.pending.atomically get
+  return (m.toArray.filterMap fun (n, ps) => if ps.pending.isEmpty then none else some (n, ps.pending.size)).qsort (·.1 < ·.1)
+
+/-- The diagrams, and the names that only have proposals (revision 0),
+    with how many proposals wait on each. -/
+def Store.listAll (s : Store) : IO (Array (String × Nat × Nat)) := do
+  let saved ← s.list
+  let counts ← s.pendingCounts
+  let count (n : String) := ((counts.find? (·.1 == n)).map (·.2)).getD 0
+  let only : Array (String × Nat × Nat) :=
+    (counts.filter fun (n, _) => !saved.any (·.1 == n)).map fun (n, c) => (n, 0, c)
+  let withCounts : Array (String × Nat × Nat) := saved.map fun (n, r) => (n, r, count n)
+  return (withCounts ++ only).qsort (·.1 < ·.1)
+
+/-- Change the proposals of `name` with `f`, which answers what to give
+    back, or `none` to leave them as they were. A change gets a new
+    stamp and, with a directory, is written to disk first: only once
+    the file holds it is it made here and those waiting woken, so what a
+    page or an AI was told is never lost on a restart, and the stamp
+    never goes back. When the file cannot be written, nothing changes
+    and the error says why. An accept whose save is in the history but
+    whose decision is not written yet is settled on the way (`settle`). -/
+private def Store.changeProposals (s : Store) (name : String)
+    (f : Proposals → Option (Proposals × α)) : IO (Except String (Option α)) := do
+  let revs ← s.revisions name
+  let r ← s.pending.atomically do
+    let m ← get
+    let (cur, _) := settle revs (m.getD name {}) false
+    match f cur with
+    | none => return .ok none
+    | some (ps, a) =>
+      let ps := { ps with stamp := ← s.nextRev,
+                          decided := ps.decided.extract (ps.decided.size - min ps.decided.size decisionLimit) ps.decided.size }
+      if let some d := s.dir then
+        try
+          let pd := d / ".proposals"
+          unless ← pd.pathExists do
+            IO.FS.createDirAll pd
+            IO.setAccessRights pd ownerOnly
+          let tmp : System.FilePath := (proposalsFile d name).toString ++ ".tmp"
+          LeanTea.Os.writePrivateFile tmp (proposalsJson ps).compress.toUTF8
+          IO.FS.rename tmp (proposalsFile d name)
+        catch e => return .error s!"could not keep the proposals of {name}: {e}"
+      set (m.insert name ps)
+      return .ok (some a)
+  if let .ok (some _) := r then s.changed.bump
+  return r
+
+private def decide (p : Proposal) (outcome decidedBy : String) (at_ : Nat) (rev : Nat := 0) : Decision :=
+  { id := p.id, baseRev := p.baseRev, by_ := p.by_, at_ := p.at_, outcome, decidedBy, decidedAt := at_, rev }
 
 /-- Propose `source` for `name`, made from `baseRev`, instead of saving
     it: refused as a save would be (a stale revision, a bad name, too
-    big); the proposal's id otherwise. -/
+    big) or when it cannot be kept; the proposal's id otherwise. Past
+    `proposalLimit`, the oldest is dropped. -/
 def Store.propose (s : Store) (name source : String) (baseRev : Nat) (by_ : String) : IO (Except SaveResult Nat) := do
   unless validName name do return .error (.refused "a name is letters, digits, '-', '_' and '.', at most 64")
   if source.utf8ByteSize > maxSource then return .error (.refused s!"a diagram is at most {maxSource} bytes")
-  match ← s.get? name with
-  | some e => if e.rev != baseRev then return .error (.conflict (some e))
-  | none => if baseRev != 0 then return .error (.conflict none)
+  let baseHash ← match ← s.get? name with
+    | some e =>
+      if e.rev != baseRev then return .error (.conflict (some e))
+      pure (LeanTea.Crypto.Sha256.hashHex e.source)
+    | none =>
+      if baseRev != 0 then return .error (.conflict none)
+      pure ""
   let id ← s.lastProposal.modifyGet fun n => (n + 1, n + 1)
-  let p : Proposal := { id, baseRev, source, by_, at_ := ← nowMs }
-  s.pending.atomically do
-    let m ← get
-    let ps := (m.getD name #[]).push p
-    set (m.insert name (ps.extract (ps.size - min ps.size proposalLimit) ps.size))
-  s.changed.bump
-  return .ok id
+  let now ← nowMs
+  let p : Proposal := { id, baseRev, source, by_, at_ := now, baseHash }
+  match ← s.changeProposals name fun ps =>
+    let all := ps.pending.push p
+    let over := all.size - min all.size proposalLimit
+    some ({ ps with pending := all.extract over all.size,
+                    decided := ps.decided ++ (all.extract 0 over).map (decide · "dropped" "limit" now) }, ()) with
+  | .ok _ => return .ok id
+  | .error e => return .error (.refused e)
 
-private def Store.dropProposal (s : Store) (name : String) (id : Nat) : IO (Option Proposal) := do
-  let found ← s.pending.atomically do
-    let m ← get
-    let ps := m.getD name #[]
-    match ps.find? (·.id == id) with
-    | some p => set (m.insert name (ps.filter (·.id != id))); return some p
-    | none => return none
-  if found.isSome then s.changed.bump
-  return found
+/-- What became of an accept. -/
+inductive AcceptResult where
+  /-- Saved as `rev`, and recorded as accepted. -/
+  | accepted (rev : Nat)
+  /-- Not saved: the diagram moved on, or it was refused (no such
+      proposal, the save refused, the accept could not be begun). -/
+  | notSaved (r : SaveResult)
+  /-- Saved as `rev`, but the decision could not be written: it is
+      still listed as being accepted, and the next change to the
+      diagram's proposals (or opening the store again) records it as
+      accepted with `rev`. -/
+  | unrecorded (rev : Nat) (why : String)
 
-/-- Accept a proposal: saved as made from the revision it was proposed
-    on, so a change made meanwhile is not written over (then it stays,
-    to be rejected). Kept as made by its proposer, accepted by `by_`. -/
-def Store.accept (s : Store) (name : String) (id : Nat) (by_ : String) : IO SaveResult := do
-  let some p := (← s.proposals name).find? (·.id == id) | return .refused s!"no proposal {id}"
+/-- Accept a proposal, as `by_`: saved as made from the revision it was
+    proposed on, so a change made meanwhile is not written over (then it
+    stays, to be rejected), and kept as made by its proposer, accepted by
+    `by_`. In three steps, each written down before the next: the accept
+    is begun on the proposal (refused, with nothing changed, when that
+    cannot be written); the diagram is saved; the decision is written.
+    When the last fails, the save is found again from the history (see
+    `settle`), never from the text alone. -/
+def Store.accept (s : Store) (name : String) (id : Nat) (by_ : String) : IO AcceptResult := do
+  let began ← nowMs
+  let begin ← s.changeProposals name fun ps =>
+    match ps.pending.find? (·.id == id) with
+    | some p => some ({ ps with pending := ps.pending.map fun q =>
+                          if q.id == id then { q with accepting := some (by_, began) } else q }, p)
+    | none => none
+  let p ← match begin with
+    | .ok (some p) => pure p
+    | .ok none => return .notSaved (.refused s!"no proposal {id}")
+    | .error e => return .notSaved (.refused e)
   let r ← s.save name p.source p.baseRev s!"{p.by_} (accepted by {by_})"
-  if let .saved _ := r then discard <| s.dropProposal name id
-  return r
+  let .saved rev := r | do
+    /- Not saved: it is no longer being accepted (if that cannot be
+       written, opening the store again clears it, as no save is found). -/
+    discard <| s.changeProposals name fun ps =>
+      if ps.pending.any (·.id == id) then
+        some ({ ps with pending := ps.pending.map fun q => if q.id == id then { q with accepting := none } else q }, ())
+      else none
+    return .notSaved r
+  (← s.afterAcceptSave.get)
+  let now ← nowMs
+  match ← s.changeProposals name fun ps =>
+      if ps.pending.any (·.id == id) then
+        some ({ ps with pending := ps.pending.filter (·.id != id),
+                        decided := ps.decided.push (decide p "accepted" by_ now rev) }, ())
+      /- Already settled on the way, from the history. -/
+      else if ps.decided.any (·.id == id) then some (ps, ())
+      else none with
+  | .ok _ => return .accepted rev
+  | .error e => return .unrecorded rev e
 
-/-- Reject a proposal; false when there is no such one. -/
-def Store.reject (s : Store) (name : String) (id : Nat) : IO Bool := do
-  return (← s.dropProposal name id).isSome
+/-- Reject a proposal, as `by_`: false when there is no such one, an
+    error when the decision cannot be kept (then it is still waiting). -/
+def Store.reject (s : Store) (name : String) (id : Nat) (by_ : String) : IO (Except String Bool) := do
+  let now ← nowMs
+  let r ← s.changeProposals name fun ps =>
+    match ps.pending.find? (·.id == id) with
+    | some p => some ({ ps with pending := ps.pending.filter (·.id != id),
+                                decided := ps.decided.push (decide p "rejected" by_ now) }, ())
+    | none => none
+  return r.map (·.isSome)
 
-/-- Wait (at most `ms`) until `name` is at a revision other than `rev`;
-    the revision then, 0 when there is no such diagram. -/
+/-- Wait (at most `ms`) until `name` is at a revision other than `rev`,
+    or its proposals move on from `stamp`, or those of any diagram from
+    `all`; the revision then, 0 when there is no such diagram. -/
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
-    (stamp : Option Nat := none) : IO Nat := do
+    (stamp : Option Nat := none) (all : Option Nat := none) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
     /- What the wake was at before looking: a save after the look wakes
@@ -525,8 +817,11 @@ def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
     let moved : Bool ← match stamp with
       | some st => do let now ← s.proposalStamp name; pure (now != st)
       | none => pure false
+    let movedAll : Bool ← match all with
+      | some st => do let now ← s.allProposalStamp; pure (now != st)
+      | none => pure false
     let t ← IO.monoMsNow
-    if now != rev || moved || t ≥ deadline then return now
+    if now != rev || moved || movedAll || t ≥ deadline then return now
     LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 

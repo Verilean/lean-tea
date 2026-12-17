@@ -16,7 +16,14 @@ at once:
   made in order on the text and saved as one revision — only the lines
   they change are rewritten, so a person's formatting stays;
 * `diagram_layout`: place every box again;
-* `diagram_remove`.
+* `diagram_remove`;
+* `diagram_proposals`: the proposals waiting on a diagram (with their
+  text) and what became of the latest others — accepted (as which
+  revision), rejected or dropped, by whom and when — so an AI sees what
+  a person did with what it proposed.
+
+`diagram_list` also gives how many proposals wait on each diagram, and
+`diagram_get` the waiting ones and the latest decisions (without text).
 
 Every change names the revision it was made from (`baseRev`); once the
 diagram has moved on, it is refused with the revision there now, so the
@@ -50,9 +57,9 @@ private def editHelp : String :=
   "Ids and link numbers are those diagram_get gives; a link's number can change after an edit."
 
 def toolsList : Json := Json.mkObj [("tools", Json.arr #[
-  toolDef "diagram_list" "The diagrams, by name, with their revisions." #[] #[],
+  toolDef "diagram_list" "The diagrams, by name, with their revisions and how many proposals wait on each; a name with proposals but no diagram yet (a new one proposed) has revision 0." #[] #[],
   toolDef "diagram_get"
-    "A diagram's Mermaid text, its revision (baseRev for a change), and its picture: boxes (id, label, shape, group, x, y, w, h, placed by hand or not), groups, and links (number, src, dst, kind, label, route)."
+    "A diagram's Mermaid text, its revision (baseRev for a change), and its picture: boxes (id, label, shape, group, x, y, w, h, placed by hand or not), groups, and links (number, src, dst, kind, label, route). Also the proposals waiting on it (id, baseRev, by, at) and what became of the latest others (decided: id, by, outcome accepted|rejected|dropped, decidedBy, decidedAt, rev when accepted)."
     #[strArg "name" "Diagram name"] #["name"],
   toolDef "diagram_set"
     "Write a diagram's whole Mermaid text, made from revision baseRev (0 for a new diagram). Refused if the diagram changed since; read it again then."
@@ -71,8 +78,15 @@ def toolsList : Json := Json.mkObj [("tools", Json.arr #[
       boolArg "fresh" "Lay out every box again (default true)"]
     #["name", "baseRev"],
   toolDef "diagram_remove" "Remove a diagram, if it is still at baseRev."
-    #[strArg "name" "Diagram name", intArg "baseRev" "The revision read"] #["name", "baseRev"]
+    #[strArg "name" "Diagram name", intArg "baseRev" "The revision read"] #["name", "baseRev"],
+  toolDef "diagram_proposals"
+    "The proposals waiting on a diagram for a person to accept or reject (id, baseRev, by, at, source), and what became of the latest others (decided: id, baseRev, by, at, outcome accepted|rejected|dropped, decidedBy, decidedAt, rev when accepted). Read it before proposing again, so as not to repeat a proposal still waiting or one a person rejected."
+    #[strArg "name" "Diagram name"] #["name"]
 ])]
+
+/-- A waiting proposal, without its text. -/
+private def pendingJson (p : Proposal) : Json :=
+  Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_), ("at", p.at_)]
 
 private def pictureJson (src : String) : Json := scene src
 
@@ -90,7 +104,7 @@ private def saveOrPropose (store : Store) (by_ : String) (propose : Bool) (name 
   if propose then
     match ← store.propose name source base by_ with
     | .ok id => return jsonContent (Json.mkObj ([("proposed", (id : Json)),
-        ("note", "held as a proposal: a person accepts or rejects it in the page; the diagram is unchanged until then")] ++ extra))
+        ("note", "held as a proposal: a person accepts or rejects it in the page; the diagram is unchanged until then. diagram_proposals shows whether it is still waiting, accepted or rejected")] ++ extra))
     | .error r => return answer r []
   else return answer (← store.save name source base by_) extra
 
@@ -102,14 +116,21 @@ def callTool (store : Store) (by_ : String) (propose : Bool) (name : String) (ar
   let base := argNat args "baseRev"
   match name with
   | "diagram_list" =>
-    let ds ← store.list
-    return jsonContent (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r) =>
-      Json.mkObj [("name", n), ("rev", r)]))])
+    let ds ← store.listAll
+    return jsonContent (Json.mkObj [("diagrams", Json.arr (ds.map fun (n, r, c) =>
+      Json.mkObj [("name", n), ("rev", r), ("proposals", c)]))])
   | "diagram_get" =>
     match ← store.get? (str "name") with
-    | some e => return jsonContent (Json.mkObj [("name", str "name"), ("rev", e.rev), ("by", e.by_),
-        ("source", e.source), ("picture", pictureJson e.source)])
+    | some e =>
+      let ps ← store.proposalsOf (str "name")
+      return jsonContent (Json.mkObj [("name", str "name"), ("rev", e.rev), ("by", e.by_),
+        ("source", e.source), ("picture", pictureJson e.source),
+        ("proposals", Json.arr (ps.pending.map pendingJson)), ("decided", Json.arr (ps.decided.map decisionJson))])
     | none => return errContent s!"no diagram {str "name"}; diagram_set with baseRev 0 makes one"
+  | "diagram_proposals" =>
+    let ps ← store.proposalsOf (str "name")
+    return jsonContent (Json.mkObj [("name", str "name"), ("proposals", Json.arr (ps.pending.map proposalJson)),
+      ("decided", Json.arr (ps.decided.map decisionJson))])
   | "diagram_set" =>
     match argStr? args "source" with
     | .error e => return errContent e
