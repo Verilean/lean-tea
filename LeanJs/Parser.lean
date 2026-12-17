@@ -227,6 +227,11 @@ private def identCore : Parser String := attempt do
 private def ident : Parser String := attempt do
   let s ← identCore
   if reserved.contains s then fail s!"reserved word: {s}"
+  -- Names the compiler introduces (`__m` for a match, `__dN` / `__pN` /
+  -- `__k` for destructuring, `__rec`) all start with `__`; a program
+  -- can't spell one, so they never capture or shadow a user's name.
+  -- Fields (`win.__x`) and object keys aren't affected.
+  if s.startsWith "__" then fail s!"`{s}`: names starting with `__` are reserved for the compiler"
   whitespace
   return s
 

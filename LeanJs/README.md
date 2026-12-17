@@ -193,7 +193,11 @@ the number literal (`-7`). In space application `f -x` still means
 `f - x`; write `f(-x)`.
 
 `==` / `!=` emit JS loose equality; `===` / `!==` emit strict
-equality. On the Lean side (`LeanEmit`, `Typed`) both are `BEq`.
+equality. On the Lean side (`LeanEmit`, `Typed`) both are `BEq`. `Eval`
+follows JavaScript: `"1.0" == 1` and `"0x1" == 1` are true (the string
+goes through ToNumber), `===` between a string and a number is false.
+A string it can't convert exactly (more digits than a double keeps) is
+an error there rather than a guess.
 
 ### `let`
 
@@ -232,6 +236,12 @@ nested pattern goes into a hidden name first, so a getter runs once.
 A default applies when the value is `undefined`. `let mut` takes a
 plain name only. An object rest lowers to `Object.fromEntries` over
 `Object.keys(obj)` minus the named keys, so those are not read again.
+
+The hidden names the compiler introduces — `__dN`, `__pN` and `__k` for
+destructuring, `__m` for a `match`, `__rec` for a record constructor —
+all start with `__`, and a program may not name anything that way (a
+parse error says so), so they can never capture or shadow your names.
+Fields and object keys (`win.__state`, `{__tag: 1}`) are not affected.
 
 ### `do` blocks — statements, loops, mutation
 

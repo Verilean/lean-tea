@@ -817,6 +817,20 @@ def main := do
   let {a: a2, ...others} := o;
   `${a} ${q} ${u} ${w} ${a2} ${Object.keys(others)} ${o.n}`"#,
     expected := "7 5 1 4 7 n,p,xs 6" },
+  /- Loose `==` reads the string with JavaScript's ToNumber, both ways. -/
+  { label := "loose-eq-tonumber", source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("1.0" == 1) + t("1e0" == 1) + t("0x1" == 1) + t(" 10 " == 10) + t("" == 0)
+  + t(1 == "1.0") + t(1 == "1e0") + t(1 == "0x1") + t(16 == "0x10") + t(2 == "0b10")
+  + t("1.5" == 1) + t("abc" == 0) + t("-0x1" == -1) + t("Infinity" == 1) + t("12e-1" == 1)
+  + t("1.0" != 1) + t(1 != "0x1") + t("1.5" != 1) + t("3e2" == 300) + t("-.5e1" == -5)"#,
+    expected := "TTTTTTTTTTFFFFFFFTTT" },
+  { label := "destructure-rest-hidden-names", jsOnly := true, source :=
+      r#"def f(o) := let {a, ...rest} := o; rest.b
+def g({a, ...rest}) := a + rest.b
+def h(o) := let {p: {x, ...inner}, ...outer} := o; x + inner.y + outer.z
+def main := f({a: 1, b: 2}) * 100 + g({a: 3, b: 4}) * 10 + h({p: {x: 1, y: 2}, z: 3})"#,
+    expected := "276" },
   { label := "keyword-keys", jsOnly := true, source :=
       r#"def o := {catch: 1, finally: 2, x: 3}
 def x := 4
@@ -847,6 +861,15 @@ def coverageSpecs : LSpec := group "JavaScript coverage" [
      parseErr "def xs := [1]\ndef m := 1 + ...xs" != "<parsed>"),
   it "`===` is not read as `==` followed by `=`"
     (has (compiled "def m := 1 === 1") "(1===1)" && has (compiled "def m := 1 !== 2") "(1!==2)"),
+  it "names starting with `__` are reserved (no capture of hidden names)"
+    (has (parseErr "def f(__k) := let {a, ...rest} := __k; rest.b") "reserved for the compiler" &&
+     has (parseErr "def f(o) := let __m := o; __m") "reserved for the compiler" &&
+     has (parseErr "def f(o) := let {a: __d1} := o; 1") "reserved for the compiler" &&
+     parseErr "def f(win) := win.__state" == "<parsed>"),
+  it "a string Eval can't convert exactly is an error, not a guess"
+    (match parseProgramString "def main := \"1.00000000000000000001\" == 1" with
+     | .ok p => (match runProgram p with | .error e => has e "exactly" | .ok _ => false)
+     | .error _ => false),
   it "`return` as a value is an error"
     (has (compileErr "def g(v) := v\ndef f(x) := g(return x)") "are statements"),
   it "`break` outside a loop is an error"

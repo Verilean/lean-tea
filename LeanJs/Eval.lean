@@ -110,11 +110,64 @@ partial def jsString : Value → Except String String
   | .closure .. | .ctorFn .. => .error "a function converted to a string"
   | .foreign raw => .error s!"foreign value `{raw}` converted to a string"
 
-/-- JavaScript's loose `==` between a string and a number: the string
-    is read as a number (blank is 0). -/
-private def looseStrInt (s : String) (n : Int) : Bool :=
+/-- JavaScript's ToNumber on a string, as far as `Eval` (integers
+    only) can follow it exactly: `some (some n)` is the integer `n`,
+    `some none` a value no integer equals (NaN, ±Infinity, or a
+    non-integer like `1.5`), `none` a string it can't decide exactly
+    (more significant digits than a double keeps, or a huge exponent).
+    Covers surrounding whitespace, the empty string (0), signed decimals
+    with a fraction and an exponent, `0x` / `0o` / `0b`, and Infinity. -/
+def jsToInt (s : String) : Option (Option Int) := Id.run do
   let t := s.trimAscii.toString
-  if t.isEmpty then n == 0 else t.toInt? == some n
+  if t.isEmpty then return some (some 0)
+  if t == "Infinity" || t == "+Infinity" || t == "-Infinity" then return some none
+  let digitsIn (base : Nat) (cs : List Char) : Option Nat :=
+    if cs.isEmpty then none else
+    cs.foldlM (fun acc c =>
+      let d := if c.isDigit then c.toNat - '0'.toNat
+        else if 'a' ≤ c.toLower ∧ c.toLower ≤ 'f' then c.toLower.toNat - 'a'.toNat + 10 else 99
+      if d < base then some (acc * base + d) else none) 0
+  let cs := t.toList
+  -- 0x / 0o / 0b: no sign, no fraction
+  match cs with
+  | '0' :: k :: rest =>
+    let base := match k with | 'x' | 'X' => 16 | 'o' | 'O' => 8 | 'b' | 'B' => 2 | _ => 0
+    if base != 0 then
+      return some ((digitsIn base rest).map (Int.ofNat ·))
+  | _ => pure ()
+  let (neg, cs) : Bool × List Char := match cs with
+    | '-' :: r => (true, r) | '+' :: r => (false, r) | r => (false, r)
+  let (mant, cs) := (cs.takeWhile (·.isDigit), cs.dropWhile (·.isDigit))
+  let (frac, cs) : List Char × List Char := match cs with
+    | '.' :: r => (r.takeWhile (·.isDigit), r.dropWhile (·.isDigit))
+    | r => ([], r)
+  if mant.isEmpty && frac.isEmpty then return some none
+  let expo : Option Int := match cs with
+    | [] => some 0
+    | e :: r =>
+      if e != 'e' && e != 'E' then none else
+      let (eneg, r) : Bool × List Char := match r with
+        | '-' :: q => (true, q) | '+' :: q => (false, q) | q => (false, q)
+      (digitsIn 10 r).map fun v => if eneg then -(Int.ofNat v) else Int.ofNat v
+  let some ex := expo | return some none
+  -- value = digits × 10^(ex - frac.length)
+  let digits := (mant ++ frac).dropWhile (· == '0')
+  if digits.isEmpty then return some (some 0)
+  if digits.length > 15 || ex.natAbs > 300 then return none
+  let m : Int := Int.ofNat ((digitsIn 10 digits).getD 0)
+  let m := if neg then -m else m
+  let e := ex - frac.length
+  if e ≥ 0 then return some (some (m * 10 ^ e.toNat))
+  let q := (10 : Int) ^ e.natAbs
+  if m % q == 0 then return some (some (m / q)) else return some none
+
+/-- JavaScript's loose `==` between a string and a number: the string
+    goes through ToNumber. A string `Eval` can't convert exactly is an
+    error, not a guess. -/
+private def looseStrInt (s : String) (n : Int) : Except String Bool :=
+  match jsToInt s with
+  | some v => .ok (v == some n)
+  | none => .error s!"`\"{s}\" == {n}`: the string can't be converted to a number exactly"
 
 private def doBinop (op : String) : Value → Value → Except String Value
   -- short-circuit logicals — match JS semantics (return the operand)
@@ -156,8 +209,8 @@ private def doBinop (op : String) : Value → Value → Except String Value
       -- loose equality reads the string as a number
       | .str x, .int y | .int y, .str x =>
         match op with
-        | "==" => .ok (.bool (looseStrInt x y))
-        | "!=" => .ok (.bool !(looseStrInt x y))
+        | "==" => do .ok (.bool (← looseStrInt x y))
+        | "!=" => do .ok (.bool !(← looseStrInt x y))
         | "===" => .ok (.bool false)
         | "!==" => .ok (.bool true)
         | _ => .error s!"binop {op} on a string and a number"
