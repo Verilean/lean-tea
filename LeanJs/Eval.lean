@@ -110,30 +110,46 @@ partial def jsString : Value → Except String String
   | .closure .. | .ctorFn .. => .error "a function converted to a string"
   | .foreign raw => .error s!"foreign value `{raw}` converted to a string"
 
-/-- JavaScript's ToNumber on a string, as far as `Eval` (integers
-    only) can follow it exactly: `some (some n)` is the integer `n`,
-    `some none` a value no integer equals (NaN, ±Infinity, or a
-    non-integer like `1.5`), `none` a string it can't decide exactly
-    (more significant digits than a double keeps, or a huge exponent).
-    Covers surrounding whitespace, the empty string (0), signed decimals
-    with a fraction and an exponent, `0x` / `0o` / `0b`, and Infinity. -/
+/-- JavaScript's StrWhiteSpaceChar: what ToNumber trims. -/
+def isJsSpace (c : Char) : Bool :=
+  let n := c.toNat
+  n == 0x09 || n == 0x0A || n == 0x0B || n == 0x0C || n == 0x0D || n == 0x20 ||
+  n == 0xA0 || n == 0x1680 || (0x2000 ≤ n && n ≤ 0x200A) || n == 0x2028 || n == 0x2029 ||
+  n == 0x202F || n == 0x205F || n == 0x3000 || n == 0xFEFF
+
+/-- 2^53: up to here every integer is a double, so an `Eval` integer and
+    a JavaScript number agree. -/
+def maxExact : Int := 9007199254740992
+
+/-- JavaScript's ToNumber on a string, as far as `Eval` (exact integers
+    only) can follow it: `some (some n)` is the integer `n`, `some none`
+    a value no integer equals (NaN, ±Infinity, or a non-integer like
+    `1.5`), `none` a string it can't decide exactly — its value is
+    beyond ±2^53, or it is a non-integer with more significant digits
+    than a double keeps (`"1.0000000000000001"` is 1 in JavaScript).
+    Covers the whitespace JavaScript trims, the empty string (0), signed
+    decimals with a fraction and an exponent, `0x` / `0o` / `0b`, and
+    Infinity. -/
 def jsToInt (s : String) : Option (Option Int) := Id.run do
-  let t := s.trimAscii.toString
-  if t.isEmpty then return some (some 0)
+  let cs := ((s.toList.dropWhile isJsSpace).reverse.dropWhile isJsSpace).reverse
+  if cs.isEmpty then return some (some 0)
+  let t := String.ofList cs
   if t == "Infinity" || t == "+Infinity" || t == "-Infinity" then return some none
+  let exact (v : Int) : Option (Option Int) := if v.natAbs > maxExact.natAbs then none else some (some v)
   let digitsIn (base : Nat) (cs : List Char) : Option Nat :=
     if cs.isEmpty then none else
     cs.foldlM (fun acc c =>
       let d := if c.isDigit then c.toNat - '0'.toNat
         else if 'a' ≤ c.toLower ∧ c.toLower ≤ 'f' then c.toLower.toNat - 'a'.toNat + 10 else 99
       if d < base then some (acc * base + d) else none) 0
-  let cs := t.toList
   -- 0x / 0o / 0b: no sign, no fraction
   match cs with
   | '0' :: k :: rest =>
     let base := match k with | 'x' | 'X' => 16 | 'o' | 'O' => 8 | 'b' | 'B' => 2 | _ => 0
     if base != 0 then
-      return some ((digitsIn base rest).map (Int.ofNat ·))
+      match digitsIn base rest with
+      | some v => return exact (Int.ofNat v)
+      | none => return some none
   | _ => pure ()
   let (neg, cs) : Bool × List Char := match cs with
     | '-' :: r => (true, r) | '+' :: r => (false, r) | r => (false, r)
@@ -150,22 +166,31 @@ def jsToInt (s : String) : Option (Option Int) := Id.run do
         | '-' :: q => (true, q) | '+' :: q => (false, q) | q => (false, q)
       (digitsIn 10 r).map fun v => if eneg then -(Int.ofNat v) else Int.ofNat v
   let some ex := expo | return some none
-  -- value = digits × 10^(ex - frac.length)
-  let digits := (mant ++ frac).dropWhile (· == '0')
-  if digits.isEmpty then return some (some 0)
-  if digits.length > 15 || ex.natAbs > 300 then return none
-  let m : Int := Int.ofNat ((digitsIn 10 digits).getD 0)
+  -- value = sig × 10^e, with sig's leading and trailing zeros dropped
+  let all := mant ++ frac
+  let sig := all.dropWhile (· == '0')
+  if sig.isEmpty then return some (some 0)
+  let trailing := (sig.reverse.takeWhile (· == '0')).length
+  let sig := sig.take (sig.length - trailing)
+  let e : Int := ex - frac.length + trailing
+  -- past ±2^53 either way; don't build huge powers
+  if e > 20 then return none
+  if e < -400 then return (if sig.length > 15 then none else some none)
+  let m : Int := Int.ofNat ((digitsIn 10 sig).getD 0)
   let m := if neg then -m else m
-  let e := ex - frac.length
-  if e ≥ 0 then return some (some (m * 10 ^ e.toNat))
-  let q := (10 : Int) ^ e.natAbs
-  if m % q == 0 then return some (some (m / q)) else return some none
+  if e ≥ 0 then return exact (m * 10 ^ e.toNat)
+  -- e < 0 with no trailing zeros in sig: not an integer
+  if sig.length > 15 then return none
+  return some none
 
 /-- JavaScript's loose `==` between a string and a number: the string
-    goes through ToNumber. A string `Eval` can't convert exactly is an
+    goes through ToNumber. Where `Eval`'s exact integers and JavaScript's
+    doubles could disagree (beyond ±2^53, or a long fraction), it is an
     error, not a guess. -/
 private def looseStrInt (s : String) (n : Int) : Except String Bool :=
-  match jsToInt s with
+  if n.natAbs > maxExact.natAbs then
+    .error s!"`== {n}`: beyond ±2^53, JavaScript compares a rounded number"
+  else match jsToInt s with
   | some v => .ok (v == some n)
   | none => .error s!"`\"{s}\" == {n}`: the string can't be converted to a number exactly"
 

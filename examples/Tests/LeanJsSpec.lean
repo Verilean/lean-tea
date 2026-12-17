@@ -825,6 +825,18 @@ def main := t("1.0" == 1) + t("1e0" == 1) + t("0x1" == 1) + t(" 10 " == 10) + t(
   + t("1.5" == 1) + t("abc" == 0) + t("-0x1" == -1) + t("Infinity" == 1) + t("12e-1" == 1)
   + t("1.0" != 1) + t(1 != "0x1") + t("1.5" != 1) + t("3e2" == 300) + t("-.5e1" == -5)"#,
     expected := "TTTTTTTTTTFFFFFFFTTT" },
+  { label := "loose-eq-js-whitespace-and-2^53", source :=
+      "def t(b) := if b then \"T\" else \"F\"\n"
+   ++ "def main := t(\"\u00A01\u00A0\" == 1) + t(1 == \"\uFEFF1\") + t(\"\u20281\u3000\" != 1)\n"
+   ++ "  + t(\"9007199254740992\" == 9007199254740992) + t(9007199254740992 != \"0x20000000000000\")\n"
+   ++ "  + t(-9007199254740992 == \"-9007199254740992\") + t(\"\u00851\" == 1)",
+    expected := "TTFTFTF" },
+  /- What Eval refuses: node rounds these to doubles. -/
+  { label := "loose-eq-rounded-in-js", jsOnly := true, source :=
+      r#"def t(b) := if b then "T" else "F"
+def main := t("0x20000000000001" == 9007199254740992) + t("1e23" == 99999999999999991611392)
+  + t("1.0000000000000001" == 1) + t(1 != "1.0000000000000001")"#,
+    expected := "TTTF" },
   { label := "destructure-rest-hidden-names", jsOnly := true, source :=
       r#"def f(o) := let {a, ...rest} := o; rest.b
 def g({a, ...rest}) := a + rest.b
@@ -866,6 +878,13 @@ def coverageSpecs : LSpec := group "JavaScript coverage" [
      has (parseErr "def f(o) := let __m := o; __m") "reserved for the compiler" &&
      has (parseErr "def f(o) := let {a: __d1} := o; 1") "reserved for the compiler" &&
      parseErr "def f(win) := win.__state" == "<parsed>"),
+  it "loose == beyond 2^53 or with a long fraction is an Eval error"
+    (["\"0x20000000000001\" == 9007199254740992", "\"1e23\" == 99999999999999991611392",
+      "9007199254740992 != \"0x20000000000001\"", "\"1.0000000000000001\" == 1",
+      "1 != \"1.0000000000000001\"", "\"1\" == 9007199254740993"].all fun e =>
+      match parseProgramString s!"def main := {e}" with
+      | .ok p => (match runProgram p with | .error _ => true | .ok _ => false)
+      | .error _ => false),
   it "a string Eval can't convert exactly is an error, not a guess"
     (match parseProgramString "def main := \"1.00000000000000000001\" == 1" with
      | .ok p => (match runProgram p with | .error e => has e "exactly" | .ok _ => false)
