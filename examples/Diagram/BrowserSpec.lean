@@ -659,6 +659,28 @@ def spec : Spec := group "Diagram editor in a browser" [
     expect "the clipboard text keeps the icon, form and text"
       (contains clip "\"icon\":\"infra:server\"" && contains clip "\"form\":\"square\"" && contains clip "\"label\":\"API\"") clip
   ,
+  it "a pasted box keeps its look: dashes, no fill, corners, its class, turn and layer" do
+    settled
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'pastelook', source: " ++
+      jsLit ("flowchart LR\n  R[Tokyo]\n  T[T]\n  style R fill:none,stroke-dasharray:6 4,opacity:0.5,rx:8px,text-align:left\n" ++
+        "  classDef warm color:#c00\n  class R warm\n  %% @look R turn:90 z:-3 shadow:on\n") ++
+      ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "pastelook" "Tokyo"
+    let pr ← js "(async () => { try { S.sel = new Set(['R']); S.selEdges.clear(); copySel(); await paste(); return 'ok' } catch (e) { return 'err ' + e } })()"
+    expect "pasted" (pr == "ok") pr
+    try waitCode "%% @look n1"
+    catch e => throw s!"{e}; {← js "JSON.stringify(window.diagramState())"}"
+    settled
+    let t ← code
+    let styleLine := ((t.splitOn "\n").find? (fun l => contains l "style n1 ")).getD ""
+    expect "the copy's style" (contains styleLine "fill:none" && contains styleLine "stroke-dasharray:6 4" &&
+      contains styleLine "opacity:0.5" && contains styleLine "rx:8px" && contains styleLine "text-align:left" &&
+      contains styleLine "color:#c00") t
+    let lookLine := ((t.splitOn "\n").find? (·.startsWith "%% @look n1 ")).getD ""
+    expect "the copy's look" (contains lookLine "turn:90" && contains lookLine "z:-3" && contains lookLine "shadow:on") t
+    openAt "outsel" "infra:server"
+  ,
   it "exporting a selected group takes what it holds; a selection exports as PNG too" do
     let svg ← js "(() => { S.sel = new Set(['g']); return window.__exportSvg(true) })()"
     expect "the group's boxes and link" (contains svg "data-id=\"C\"" && contains svg "data-id=\"D\"" &&
