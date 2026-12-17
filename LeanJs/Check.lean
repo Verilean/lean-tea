@@ -223,6 +223,10 @@ def checkMatch (t : Tables) (bs : List MatchBranch) : Except String Unit := do
   | some (w :: _) => throw s!"`match` is missing a case: `{w.show}`"
   | _ => pure ()
 
+private def isSpread : Ast.Expr → Bool
+  | .spreadE _ => true
+  | _ => false
+
 mutual
 
 partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
@@ -232,13 +236,14 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
     | .var n =>
       match lookupArity t.arity n with
       | some k =>
-        if args.length != k then
+        -- a spread argument can supply any number of arguments
+        if !args.any isSpread && args.length != k then
           throw s!"`{n}` expects {k} argument(s), got {args.length}"
       | none => pure ()
     | _ => pure ()
     /- Recurse into callee and args regardless. -/
     checkExpr t f
-    for a in args do checkExpr t a
+    for a in args do checkElem t a
   | .num _ | .numF _ | .str _ | .var _ | .nullE | .boolE _ => pure ()
   | .binop _ l r       => do checkExpr t l; checkExpr t r
   | .letE _ v b        => do checkExpr t v; checkExpr t b
@@ -250,11 +255,11 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
     for b in bs do checkExpr t b.body
   | .dotE e _          => checkExpr t e
   | .awaitE e          => checkExpr t e
-  | .arrE xs           => xs.forM (checkExpr t)
+  | .arrE xs           => xs.forM (checkElem t)
   | .objE fs           => fs.forM (fun (_, v) => checkExpr t v)
   | .idxE e ix         => do checkExpr t e; checkExpr t ix
   | .unopE _ e         => checkExpr t e
-  | .newE c args       => do checkExpr t c; args.forM (checkExpr t)
+  | .newE c args       => do checkExpr t c; args.forM (checkElem t)
   | .optDotE e _       => checkExpr t e
   | .assignE l r       => do checkExpr t l; checkExpr t r
   | .seqE a b          => do checkExpr t a; checkExpr t b
@@ -272,6 +277,24 @@ partial def checkExpr (t : Tables) : Ast.Expr → Except String Unit
   | .whileE c body     => do checkExpr t c; checkExpr t body
   | .letMutE _ v b     => do checkExpr t v; checkExpr t b
   | .updE b fs         => do checkExpr t b; fs.forM (fun (_, v) => checkExpr t v)
+  | .tmplE _ xs        => xs.forM (checkExpr t)
+  | .spreadE _         => throw "`...` is only allowed in a call, an array or an object literal"
+  | .objXE es          => es.forM fun
+    | .field _ v => checkExpr t v
+    | .computed k v => do checkExpr t k; checkExpr t v
+    | .spread e => checkExpr t e
+  | .tryE b h f        => do
+    checkExpr t b
+    if let some (_, h) := h then checkExpr t h
+    if let some f := f then checkExpr t f
+  | .returnE e         => e.forM (checkExpr t)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e          => checkExpr t e
+
+/-- An element of an argument list or array literal, where `...e` is allowed. -/
+partial def checkElem (t : Tables) : Ast.Expr → Except String Unit
+  | .spreadE e => checkExpr t e
+  | e => checkExpr t e
 
 end
 
@@ -398,6 +421,19 @@ partial def checkNames (sc : Scope) : Ast.Expr → Except String Unit
     for (f, _) in fs do checkField sc b f
     checkNames sc b
     fs.forM (fun (_, v) => checkNames sc v)
+  | .tmplE _ xs => xs.forM (checkNames sc)
+  | .spreadE e => checkNames sc e
+  | .objXE es => es.forM fun
+    | .field _ v => checkNames sc v
+    | .computed k v => do checkNames sc k; checkNames sc v
+    | .spread e => checkNames sc e
+  | .tryE b h f => do
+    checkNames sc b
+    if let some (x, h) := h then checkNames (if x == "_" then sc else sc.bind [x]) h
+    if let some f := f then checkNames sc f
+  | .returnE e => e.forM (checkNames sc)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e => checkNames sc e
 
 def checkTopNames (sc : Scope) : TopDef → Except String Unit
   | .defE _ ps _ body | .asyncDefE _ ps body =>
@@ -482,6 +518,19 @@ partial def orderErr (idx : List (String × Nat)) (fns : List (String × List St
   | .forE v it b => do go locals it; go (v :: locals) b
   | .whileE c b => do go locals c; go locals b
   | .updE b fs => do go locals b; fs.forM (fun (_, v) => go locals v)
+  | .tmplE _ xs => xs.forM (go locals)
+  | .spreadE x => go locals x
+  | .objXE es => es.forM fun
+    | .field _ v => go locals v
+    | .computed k v => do go locals k; go locals v
+    | .spread x => go locals x
+  | .tryE b h f => do
+    go locals b
+    if let some (x, h) := h then go (x :: locals) h
+    if let some f := f then go locals f
+  | .returnE e => e.forM (go locals)
+  | .breakE | .continueE | .regexE _ _ => pure ()
+  | .throwE e => go locals e
 
 /-- The first use of a name before its definition, in code that runs
     as the module loads. -/
@@ -498,6 +547,69 @@ def checkOrderProgram (p : Program) : Except String Unit := do
       | .ok () => pure ()
       | .error e => throw (whereAt ++ e)
 
+/-! ## Where `return`, `break` and `continue` may go
+
+They are statements. `return` needs a statement position: a `do` block,
+an `async def` body, or a branch / arm / loop body inside one (`if`,
+`match`, `try`, a nested `do`). `break` / `continue` also need an
+enclosing `for` / `while` in the same function. A `do` block used as a
+value is its own function, so a loop outside it doesn't count. -/
+
+/-- The direct subexpressions, for walks that treat them all alike. -/
+def subExprs : Ast.Expr → List Ast.Expr
+  | .app f xs | .newE f xs => f :: xs
+  | .binop _ l r | .assignE l r | .seqE l r | .idxE l r | .whileE l r => [l, r]
+  | .letE _ v b | .letMutE _ v b | .forE _ v b => [v, b]
+  | .ifE c t e => [c, t, e]
+  | .fnE _ b | .dotE b _ | .optDotE b _ | .awaitE b | .unopE _ b | .doBlock b
+  | .spreadE b | .throwE b => [b]
+  | .matchE scr bs => scr :: bs.map (·.body)
+  | .arrE xs | .tmplE _ xs => xs
+  | .objE fs | .recordLitE _ fs => fs.map (·.2)
+  | .updE b fs => b :: fs.map (·.2)
+  | .objXE es => es.flatMap fun
+    | .field _ v => [v]
+    | .computed k v => [k, v]
+    | .spread e => [e]
+  | .tryE b h f => b :: (h.map (·.2)).toList ++ f.toList
+  | .returnE e => e.toList
+  | _ => []
+
+partial def checkJumps (stmt loop : Bool) (e : Ast.Expr) : Except String Unit := do
+  let expr := checkJumps false false
+  let here := checkJumps true loop
+  if stmt then
+    match e with
+    | .letE _ v b | .letMutE _ v b => do expr v; here b
+    | .seqE a b => do here a; here b
+    | .forE _ it b | .whileE it b => do expr it; checkJumps true true b
+    | .ifE c t f => do expr c; here t; here f
+    | .matchE scr bs => do expr scr; bs.forM (here ·.body)
+    | .doBlock b => here b
+    | .tryE b h f => do here b; h.forM (here ·.2); f.forM here
+    | .returnE v => v.forM expr
+    | .breakE | .continueE =>
+      if loop then pure ()
+      else throw s!"`{if e matches .breakE then "break" else "continue"}` outside a `for` / `while` loop"
+    | _ => checkJumps false false e
+  else
+    match e with
+    | .returnE _ | .breakE | .continueE =>
+      throw "`return`, `break` and `continue` are statements: use them in a `do` block (or an `async def` body), not as a value"
+    -- these run as their own function, whose body is a statement block
+    | .doBlock b => checkJumps true false b
+    | .tryE b h f => do
+      checkJumps true false b; h.forM (checkJumps true false ·.2); f.forM (checkJumps true false)
+    | .forE _ it b | .whileE it b => do expr it; checkJumps true true b
+    | _ => (subExprs e).forM expr
+
+def checkTopJumps : TopDef → Except String Unit
+  | .defE _ _ _ body => checkJumps false false body
+  | .asyncDefE _ _ body => checkJumps true false body
+  | .instE _ _ methods => methods.forM (checkJumps false false ·.2)
+  | .exprE e => checkJumps false false e
+  | _ => pure ()
+
 /-- Verify every direct application against the program's arity
     table, plus every record construction against its declared shape.
     Returns the program unchanged on success; the first mismatch
@@ -512,7 +624,7 @@ def check (p : Program) : Except String Program := do
       | .instE c ty _ => s!"in `instance {c} {ty}`: "
       | .exprE _ => "in a top-level expression: "
       | _ => ""
-    match checkTop t d *> checkTopNames sc d with
+    match checkTop t d *> checkTopNames sc d *> checkTopJumps d with
     | .ok () => pure ()
     | .error e => throw (whereAt ++ e)
   checkOrderProgram p

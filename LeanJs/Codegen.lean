@@ -72,6 +72,7 @@ partial def compileExpr : Ast.Expr → LeanTea.Js.Expr
   | .idxE e ix    => idx (compileExpr e) (compileExpr ix)
   | .nullE        => E.nul
   | .boolE b      => E.b b
+  | .unopE "typeof" e => E.raw ("(typeof " ++ LeanTea.Js.renderExpr (compileExpr e) ++ ")")
   | .unopE op e   => E.unop op (compileExpr e)
   | .newE cls xs  => E.new_ (compileExpr cls) (xs.map compileExpr)
   | .optDotE e f  => E.optDot (compileExpr e) f
@@ -111,6 +112,24 @@ partial def compileExpr : Ast.Expr → LeanTea.Js.Expr
     call (arrow [] [forOf v (compileExpr iter) (compileStmts false body)]) []
   | .whileE c body =>
     call (arrow [] [whileS (compileExpr c) (compileStmts false body)]) []
+  | .tmplE parts xs => tmpl parts (xs.map compileExpr)
+  | .spreadE e => E.raw ("..." ++ LeanTea.Js.renderExpr (compileExpr e))
+  | .objXE entries =>
+    let one : ObjEntry → String
+      | .field k v => LeanTea.Js.renderKey k ++ ":" ++ LeanTea.Js.renderExpr (compileExpr v)
+      | .computed k v => "[" ++ LeanTea.Js.renderExpr (compileExpr k) ++ "]:" ++ LeanTea.Js.renderExpr (compileExpr v)
+      | .spread e => "..." ++ LeanTea.Js.renderExpr (compileExpr e)
+    E.raw ("({" ++ String.intercalate "," (entries.map one) ++ "})")
+  | .regexE body flags => E.raw ("/" ++ body ++ "/" ++ flags)
+  | e@(.throwE _) => call (arrow [] (compileStmts false e)) []
+  -- `Check` keeps these out of expression position; if one gets here
+  -- anyway (unchecked compile), fail loudly at run time.
+  | .returnE _ | .breakE | .continueE =>
+    E.raw "(()=>{throw new Error('return/break/continue used as a value')})()"
+  | e@(.tryE _ _ _) =>
+    -- `try` in expression position: run the statement in an IIFE
+    -- whose result is the value of whichever block finishes.
+    call (arrow [] (compileStmts true e)) []
 
 /-- The test a pattern makes on the value at `e` (`none` = always
     matches). Nested constructor fields are reached through `e.$k`. -/
@@ -197,6 +216,21 @@ partial def compileStmts (tail : Bool) : Ast.Expr → Block
     -- scoping (const/let are block-scoped), no closure per iteration,
     -- and a tail `return` still returns the enclosing block's value.
     [.rawS ("{" ++ (compileStmts tail body).render ++ "}")]
+  | .tryE body handler fin =>
+    let blk (t : Bool) (e : Ast.Expr) := "{" ++ (compileStmts t e).render ++ "}"
+    let c := match handler with
+      | some ("_", h) => "catch" ++ blk tail h
+      | some (x, h) => s!"catch({x})" ++ blk tail h
+      | none => ""
+    let f := match fin with
+      | some e => "finally" ++ blk false e
+      | none => ""
+    [.rawS ("try" ++ blk tail body ++ c ++ f)]
+  | .returnE none => [.rawS "return;"]
+  | .returnE (some e) => [retE (compileExpr e)]
+  | .breakE => [.rawS "break;"]
+  | .continueE => [.rawS "continue;"]
+  | .throwE e => [.rawS ("throw " ++ LeanTea.Js.renderExpr (compileExpr e) ++ ";")]
   | terminal =>
     if tail then [retE (compileExpr terminal)]
     else [doE (compileExpr terminal)]

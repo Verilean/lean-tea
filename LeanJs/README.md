@@ -106,10 +106,15 @@ with async await extern js class instance`.
 0xff          -- hex literal — emits 255
 3.14          -- float (text copied verbatim — no rounding at parse)
 "hello"       -- string — emits "hello"; escapes \n \t \r \" \\, may span lines
+`a ${x} b`    -- template literal — emits `a ${x} b`; escapes \` \$ \\ \n \t \r
+/a+b/gi       -- regex literal — emitted as written
 true / false  -- boolean — emits true / false
 null          -- null — emits null
 [1, 2, 3]     -- array literal — emits [1,2,3]
-{x: 1, y: 2}  -- object literal (unquoted keys) — emits {x:1,y:2}
+{x: 1, y: 2}  -- object literal — emits {x:1,y:2}
+{"a-b": 1, [k]: v, x}  -- quoted key, computed key, shorthand
+[...xs, 4]    -- spread in an array literal
+{...o, k: v}  -- spread in an object literal — emits ({...o,k:v})
 { p with y := 5 }  -- copy of p with y replaced — emits ({...p,y:5})
 ```
 
@@ -124,10 +129,12 @@ update syntax, so it also round-trips through `LeanEmit` / `Eval`).
 x             -- variable reference
 arr[i]        -- index — emits arr[i]
 obj.field     -- dot access — emits obj.field
-obj?.field    -- optional chain — emits obj?.field
+obj?.field    -- optional chain — emits obj?.field; hops chain: o?.a?.b, o?.a.b
 f(a, b)       -- call — emits f(a,b)
+f(...xs)      -- spread arguments (also `new C(...xs)`)
 new C(a, b)   -- constructor — emits new C(a,b)
 !cond         -- logical not — emits (!cond)
+typeof x      -- emits (typeof x)
 ```
 
 `.field` and `?.field` require identifier-shaped names. For dynamic
@@ -143,6 +150,11 @@ x <- value              -- `<-` is the same assignment (older spelling)
 
 `:=` assigns anywhere an expression can go — a `do` statement, an
 `if` branch, a lambda body.
+
+`x += e` (and `-=`, `*=`, `/=`, `%=`) is `x := x + e`, for the same
+left sides. There is no `x++` / `x--` (`--` starts a comment): write
+`x += 1`. The left side is evaluated twice, so `a[next()] += 1` calls
+`next` twice — bind the index first.
 
 The assignment expression evaluates to the RHS, so it composes
 inside `let _ := … ;` to chain side effects:
@@ -170,7 +182,7 @@ By precedence (lowest first):
 |-------|------------------------|--------------------------------|
 | 1     | `\|\|`                 | logical OR (left-assoc)        |
 | 2     | `&&`                   | logical AND                    |
-| 3     | `==` `!=`              | equality                       |
+| 3     | `==` `!=` `===` `!==`  | equality (loose / strict)      |
 | 4     | `<` `<=` `>` `>=`      | comparison                     |
 | 5     | `+` `-`                | arithmetic add / subtract      |
 | 6     | `*` `/` `%`            | multiply / divide / modulo     |
@@ -180,8 +192,8 @@ binds tighter than `*`. A `-` directly before a digit stays part of
 the number literal (`-7`). In space application `f -x` still means
 `f - x`; write `f(-x)`.
 
-Equality emits as `==` (JS loose equality), not `===`. Programs
-relying on strict equality should compare types explicitly.
+`==` / `!=` emit JS loose equality; `===` / `!==` emit strict
+equality. On the Lean side (`LeanEmit`, `Typed`) both are `BEq`.
 
 ### `let`
 
@@ -198,6 +210,25 @@ emits
 
 `let` is expression-shaped (an IIFE). For a reassignable binding, use
 `let mut` inside a `do` block (see *do blocks* below).
+
+### Destructuring
+
+```text
+let {a, b: c, d = 0} := obj;   -- fields; `b: c` renames, `d = 0` is a default
+let {id, ...props} := obj;     -- `...props`: the other fields, as a new object
+let [x, _, y = 1, ...rest] := xs;   -- elements; `_` skips one, `...rest` takes the tail
+let {pos: {x, y}} := e;        -- patterns nest
+def f({x, y}, [h, ...t]) := …  -- in parameters, also `fun ({x}) => …`
+```
+
+Destructuring is sugar: the parser turns it into ordinary `let`s
+(`const a = obj.a; …` in a `do` block), so `Check`, `Eval` and `Typed`
+see plain code and the names it binds are in scope as usual. A value
+that isn't a variable is evaluated once, into a hidden `__dN` (a
+parameter pattern becomes a hidden `__pN` parameter). A default
+applies when the field is `undefined`, as in JavaScript. `let mut`
+takes a plain name only. An object rest lowers to
+`Object.fromEntries(Object.entries(obj).filter(…))` over the named keys.
 
 ### `do` blocks — statements, loops, mutation
 
@@ -227,6 +258,69 @@ def drawGrid(ctx, w, h) := do
 A nested `do` or parenthesised sequence in statement position is
 emitted as a plain `{ … }` block, not another IIFE, so loop bodies
 don't allocate a closure per iteration.
+
+
+### `try` / `catch` / `finally`
+
+```text
+def load(s) := do
+  let mut v := 0;
+  try v := JSON.parse(s) catch e => console.warn(e.message);
+  try (send(v); log("sent")) catch _ => retry() finally close();
+  v
+```
+
+The shape is Lean's: `try` *s* `catch` *e* `=>` *h* `finally` *f*.
+Each part is one statement or a parenthesised `( a; b )` sequence;
+`catch` or `finally` may be left out (not both), and `catch _ =>`
+drops the binder. It emits `try{…}catch(e){…}finally{…}`; at the
+tail of a block, the value of whichever part finishes is the block's
+value. Used as an expression (`let x := try … catch e => …;`) it runs
+in an IIFE, which cannot `await` — in an `async def`, write `try` as a
+statement. `Eval`, `LeanEmit` and `Typed` refuse it (JavaScript only).
+
+
+### `return`, `break`, `continue`, `throw`
+
+```text
+def firstNeg(xs) := do
+  for x in xs do (if x < 0 then return x);
+  return 0
+
+def sumOdd(n) := do
+  let mut s := 0;
+  for i in range(1, n + 1, 1) do (
+    if i % 2 == 0 then continue;
+    if s > 100 then break;
+    s += i);
+  s
+
+def div(a, b) := do
+  if b == 0 then throw new Error("by zero");
+  a / b
+```
+
+They are statements, written as in Lean. `return e` (or a bare
+`return`) leaves the innermost function: the `def`, `fun` or `async
+def` whose body the `do` block is. A `do` block used as a value
+(`let v := (do …);`) compiles to its own function, so a `return` in it
+gives `v` its value. `break` / `continue` act on the innermost `for` /
+`while` in the same function. `Check` rejects them in value position
+(`g(return x)`) and `break` / `continue` outside a loop. `throw e` is a
+statement too; used as a value it runs in an IIFE. A `match` arm may be
+`| "stop" => break`. All four are JavaScript only (`Eval`, `LeanEmit`
+and `Typed` refuse them).
+
+`switch` is not in the language: `match` on string or number literals,
+with a `_` arm, does the same.
+
+### Regex literals
+
+`/body/flags` is a regex literal wherever an operand can start (an
+argument, a `let` value, after an operator), so `x / 2 / y` stays
+division. The literal ends at the first `/` that isn't escaped (`\/`)
+or inside a class (`[/]`), may not span lines, and is emitted as
+written. In space application write `f(/re/)`, not `f /re/`.
 
 ### Lines and top-level forms
 
@@ -554,8 +648,9 @@ Deliberate omissions, with the rationale and the workaround:
 
 | Missing             | Why                                                | Workaround                                   |
 |---------------------|----------------------------------------------------|----------------------------------------------|
-| Template literals   | keeps the string story single-quoted + `+`         | `"a" + x + "b"` (or a small `sconcat` extern) |
-| Ternary `cond ? a : b` | use `if cond then a else b`                     | n/a                                          |
+| Ternary `cond ? a : b` | `if c then a else b` is an expression and already emits a ternary; `?` stays reserved for `?.` | `if cond then a else b` |
+| `switch`            | `match` on string / number literals covers it      | `match k with \| "a" => … \| _ => …`          |
+| `x++` / `x--`       | `--` starts a comment                              | `x += 1` / `x -= 1`                          |
 | Type checking       | not built in                                       | `LeanJs.Check` catches the cheap classes (see below); `LeanJs.Typed` has Lean check typed pure rules (`leanjs_compile --typed`) |
 | Source maps         | none                                               | column-1 errors in node's stack trace        |
 
@@ -564,6 +659,9 @@ Things you *can* express now (since the imperative extension landed):
 * `obj.field <- value` and `arr[i] <- value` — assignment expressions
 * `new C(args)` constructor invocation
 * `obj?.field` optional chaining
+* template literals, destructuring, `...` spread, `===` / `!==`,
+  computed and quoted object keys, `try` / `catch` / `finally`
+  (see "Destructuring" and "`try`" below)
 * `null`, `true`, `false`
 * Hex literals `0xff`, float literals `3.14`
 * `import * as X from "…"` and `import { a, b as c } from "…"`
@@ -629,8 +727,8 @@ check it (nothing is run; the JavaScript still comes from `Codegen`).
 
 Parameters need types, and so do constants whose literal is an integer
 but whose value is a `Float` (`def HERO_HP : Float := 100`). `null`,
-`extern js`, `new`, `?.`, `async` and assignment to a field are refused
-with a message. Run it with `lake exe leanjs_compile file.leanjs
+`extern js`, `new`, `?.`, `...`, `try`, `async` and assignment to a field
+are refused with a message. Template literals become Lean's `s!"…"`. Run it with `lake exe leanjs_compile file.leanjs
 --typed` (`--lean` prints the generated Lean); `breezehollow_spec`
 checks `examples/Breezehollow/Physics.leanjs` and `Combat.leanjs` this
 way.

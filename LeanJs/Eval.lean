@@ -129,7 +129,29 @@ private def doBinop (op : String) : Value → Value → Except String Value
         | "==" | "===" => .ok (.bool (x == y))
         | "!=" | "!==" => .ok (.bool (x != y))
         | _    => .error s!"bools: only ==/!="
-      | _, _ => .error s!"binop {op} on mismatched types"
+      -- values of different kinds are never strictly equal
+      | _, _ =>
+        match op with
+        | "===" => .ok (.bool false)
+        | "!==" => .ok (.bool true)
+        | _ => .error s!"binop {op} on mismatched types"
+
+/-! ## Rendering — match `console.log` for primitives -/
+
+partial def render : Value → String
+  | .int n      => toString n
+  | .str s      => s
+  | .bool b     => if b then "true" else "false"
+  | .null       => "null"
+  | .ctor tag fields =>
+    let inside := String.intercalate ", " (fields.map render)
+    s!"{tag}({inside})"
+  | .ctorFn tag _ _ => s!"[ctor:{tag}]"
+  | .closure _ _ _  => "[Function]"
+  | .dict _         => "[Object]"
+  | .arr xs         =>
+    "[" ++ String.intercalate "," (xs.map render) ++ "]"
+  | .foreign raw    => s!"[foreign:{raw}]"
 
 /-! ## The interpreter -/
 
@@ -174,8 +196,7 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
   | .fnE params body => .ok (.closure params body env)
   | .app f args => do
     let fv ← eval globals env f
-    let argvs ← args.foldlM
-      (fun acc a => do return acc ++ [(← eval globals env a)]) []
+    let argvs ← evalElems globals env args
     apply globals fv argvs
   | .matchE scrut branches => do
     let sv ← eval globals env scrut
@@ -193,8 +214,7 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
     | _ => .error s!"`.{field}` on non-dict (foreign value or primitive)"
   | .awaitE e => eval globals env e
   | .arrE xs => do
-    let vs ← xs.foldlM
-      (fun acc e => do return acc ++ [(← eval globals env e)]) []
+    let vs ← evalElems globals env xs
     .ok (.arr vs)
   | .updE base kv => do
     match ← eval globals env base with
@@ -231,6 +251,11 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
     match op, v with
     | "!", .bool b => .ok (.bool !b)
     | "-", .int n  => .ok (.int (-n))
+    | "typeof", .int _ => .ok (.str "number")
+    | "typeof", .str _ => .ok (.str "string")
+    | "typeof", .bool _ => .ok (.str "boolean")
+    | "typeof", .closure .. | "typeof", .ctorFn .. => .ok (.str "function")
+    | "typeof", _ => .ok (.str "object")
     | _, _         => .error s!"unop {op} on incompatible value"
   | .newE _ _    => .error "new is JS-only"
   | .optDotE _ _ => .error "?. is JS-only"
@@ -238,6 +263,36 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
   | .seqE a b    => do
     let _ ← eval globals env a
     eval globals env b
+  | .tmplE parts xs => do
+    let mut out := parts.headD ""
+    for (x, p) in xs.zip parts.tail do
+      out := out ++ render (← eval globals env x) ++ p
+    .ok (.str out)
+  | .spreadE _ => .error "`...` outside a call, array or object"
+  | .tryE _ _ _ => .error "try: JS-only construct"
+  | .returnE _ | .breakE | .continueE => .error "return/break/continue: JS-only construct"
+  | .throwE _ => .error "throw: JS-only construct"
+  | .regexE _ _ => .error "regex literal: JS-only construct"
+  | .objXE entries => do
+    let mut out : List (String × Value) := []
+    for en in entries do
+      let kvs ← match en with
+        | .field k v => do pure [(k, ← eval globals env v)]
+        | .computed k v => do
+          let kv ← eval globals env k
+          let key ← match kv with
+            | .str s => pure s
+            | .int n => pure (toString n)
+            | _ => .error "computed key: not a string or number"
+          pure [(key, ← eval globals env v)]
+        | .spread e => do
+          match ← eval globals env e with
+          | .dict kv => pure kv
+          | _ => .error "`...` in an object: not an object"
+      for (k, v) in kvs do
+        out := if out.any (·.1 == k) then out.map (fun (k', v') => if k' == k then (k, v) else (k', v'))
+               else out ++ [(k, v)]
+    .ok (.dict out)
   | .recordLitE _ fields => do
     /- Treat a record literal like a regular dict — the type system
        gates field names elsewhere (in `Check`), so eval just needs
@@ -245,6 +300,17 @@ partial def eval (globals env : Env) : Ast.Expr → Except String Value
     let pairs ← fields.foldlM
       (fun acc (k, e) => do return acc ++ [(k, (← eval globals env e))]) []
     .ok (.dict pairs)
+
+/-- Elements of an array literal or argument list; `...xs` splices the
+    elements of the array `xs`. -/
+partial def evalElems (globals env : Env) (xs : List Ast.Expr) : Except String (List Value) :=
+  xs.foldlM (fun acc e => do
+    match e with
+    | .spreadE s =>
+      match ← eval globals env s with
+      | .arr vs => return acc ++ vs
+      | _ => .error "`...`: not an array"
+    | _ => return acc ++ [(← eval globals env e)]) []
 
 /-- Apply a callable value to a list of arguments. -/
 partial def apply (globals : Env) : Value → List Value → Except String Value
@@ -376,22 +442,5 @@ def runProgram (p : Program) : Except String Value := do
       -- resolve siblings — closing the tie-the-knot loop.
       apply env v []
     | other => .ok other
-
-/-! ## Rendering — match `console.log` for primitives -/
-
-partial def render : Value → String
-  | .int n      => toString n
-  | .str s      => s
-  | .bool b     => if b then "true" else "false"
-  | .null       => "null"
-  | .ctor tag fields =>
-    let inside := String.intercalate ", " (fields.map render)
-    s!"{tag}({inside})"
-  | .ctorFn tag _ _ => s!"[ctor:{tag}]"
-  | .closure _ _ _  => "[Function]"
-  | .dict _         => "[Object]"
-  | .arr xs         =>
-    "[" ++ String.intercalate "," (xs.map render) ++ "]"
-  | .foreign raw    => s!"[foreign:{raw}]"
 
 end LeanJs.Eval

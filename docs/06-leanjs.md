@@ -58,7 +58,11 @@ byte-equal stdout.
   build error
 - `obj.field <- value` / `arr[i] <- value` assignment (the imperative
   extension)
-- `new C(a, b)`, `obj?.field`, hex / float literals, `import`s
+- `new C(a, b)`, `obj?.a?.b`, hex / float literals, `import`s
+- template literals, destructuring (`let {a, b} := o`, parameters),
+  `...` spread and object rest, `===` / `!==`, computed and quoted
+  object keys, `typeof`, regex literals, `x += e`, and the statements
+  `try` / `catch` / `finally`, `return`, `break`, `continue`, `throw`
 - Parser errors that include line, column, and offset
 
 ## Worked example — Reversi
