@@ -758,6 +758,13 @@ def elsewhere : IO LSpec := do
   let made ← st.get? "newdiag"
   let all2 ← st.allProposalStamp
   let after ← st.listAll
+  /- A second new name, rejected: only its decision is left. -/
+  discard <| McpTools.callTool st "mcp:bot" true "diagram_set"
+    (Lean.Json.mkObj [("name", "gone"), ("source", "flowchart TB\n  G\n"), ("baseRev", (0 : Nat))])
+  let gid := (((← st.proposals "gone")[0]?).map (·.id)).getD 0
+  let rej ← st.reject "gone" gid "page:ann"
+  let names ← st.proposalNames
+  let listedAll ← st.listAll
   let has (t part : String) := ((t.replace " " "").replace "\n" "" |>.splitOn part).length > 1
   return group "Proposals under a name not saved yet" [
     it "a new diagram is held, not made" (!e1 && notMade) out,
@@ -768,7 +775,11 @@ def elsewhere : IO LSpec := do
     it "diagram_list lists it too" (has list "\"name\":\"newdiag\"" && has list "\"rev\":0") list,
     it "accepted, the diagram is made with the proposed text, and listed as saved"
       ((match acc with | .accepted _ => true | _ => false) && (made.map (·.source)) == some "flowchart TB\n  N[New]\n" &&
-        all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0))
+        all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0)),
+    it "a rejected new name is not a diagram, but its decision is found among the proposal names"
+      ((match rej with | .ok true => true | _ => false) && !(listedAll.any (·.1 == "gone")) &&
+        (names.map fun (n, p, d, _) => (n, p, d)) == #[("gone", 0, 1), ("newdiag", 0, 1)])
+      s!"{names.map fun (n, p, d, st) => s!"{n}:{p}:{d}:{st}"}"
   ]
 
 /-- Proposals across a restart, which gives every diagram a new

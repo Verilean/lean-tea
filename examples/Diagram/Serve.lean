@@ -106,7 +106,11 @@ author, as for a save; `limit` for one dropped) and when. With
   the diagrams, and names an AI proposed a new diagram under, which are
   not saved yet (`rev` 0), with how many proposals wait on each. The
   page lists them all, so a person finds a proposal made under a name
-  nobody has open; accepting it there makes the diagram.
+  nobody has open; accepting it there makes the diagram. It also gives
+  `proposalNames: [{name, pending, decided, props}]`: every name with
+  proposals or decisions kept, saved or not, so a host that keeps an
+  audit finds a decision on a name that was never saved (a new diagram
+  proposed, then rejected), which `diagrams` does not list.
 
 ## MCP
 
@@ -205,7 +209,9 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
   | "GET", "/api/list" =>
     let ds ← store.listAll
     return Response.json 200 (Json.mkObj [("allProps", ← store.allProposalStamp),
-      ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)]))])
+      ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)])),
+      ("proposalNames", Json.arr ((← store.proposalNames).map fun (n, p, d, st) =>
+        Json.mkObj [("name", n), ("pending", p), ("decided", d), ("props", st)]))])
   | "GET", "/api/get" =>
     let name := param "name"
     match ← store.get? name with

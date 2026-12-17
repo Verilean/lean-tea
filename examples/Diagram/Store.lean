@@ -666,6 +666,17 @@ def Store.pendingCounts (s : Store) : IO (Array (String × Nat)) := do
   let m ← s.pending.atomically get
   return (m.toArray.filterMap fun (n, ps) => if ps.pending.isEmpty then none else some (n, ps.pending.size)).qsort (·.1 < ·.1)
 
+/-- Every name with proposals or decisions kept, saved or not: how many
+    wait, how many were decided, and its proposals' stamp. A host keeping
+    an audit of decisions reads it, so a decision on a name that was
+    never saved (a new diagram an AI proposed, then rejected) is found
+    too, though no diagram lists it. -/
+def Store.proposalNames (s : Store) : IO (Array (String × Nat × Nat × Nat)) := do
+  let m ← s.pending.atomically get
+  return (m.toArray.filterMap fun (n, ps) =>
+    if ps.pending.isEmpty && ps.decided.isEmpty then none
+    else some (n, ps.pending.size, ps.decided.size, ps.stamp)).qsort (·.1 < ·.1)
+
 /-- The diagrams, and the names that only have proposals (revision 0),
     with how many proposals wait on each. -/
 def Store.listAll (s : Store) : IO (Array (String × Nat × Nat)) := do
