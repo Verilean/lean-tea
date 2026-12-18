@@ -762,7 +762,7 @@ async function watch () {
   while (me === S.watching) {
     let r
     try {
-      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props + '&all=' + S.allProps, undefined, stop.signal)
+      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props + '&all=' + S.allProps + '&icons=' + S.iconsAt, undefined, stop.signal)
     } catch (_) {
       if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
@@ -771,6 +771,11 @@ async function watch () {
     if (me !== S.watching) return
     if (r.json.props !== undefined && r.json.props !== S.props) await loadProposals()
     if (r.json.allProps !== undefined && r.json.allProps !== S.allProps) await refreshList()
+    if (r.json.icons !== undefined && r.json.icons !== S.iconsAt) {
+      S.iconsAsked = {}
+      await loadIcons()
+      S.iconsAt = Math.max(S.iconsAt, r.json.icons)
+    }
     if (me !== S.watching) return
     const rev = r.json.rev
     if (rev === undefined || rev === S.rev || S.saving) continue
@@ -1006,17 +1011,34 @@ const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width',
   'stroke-miterlimit', 'fill-rule', 'clip-rule', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform'])
 
 S.icons = {}
+S.iconUrls = {}
+S.iconsAt = 0
 
+// The packs, fetched again only when their address changed (a pack
+// people added to has a new one each time). `iconsAt` is the stamp the
+// page waits on to learn of packs added from another page.
 async function loadIcons () {
   try {
     const r = await api('api/icons')
     for (const p of r.json.packs || []) {
+      if (S.iconUrls[p.prefix] === p.url && S.icons[p.prefix]) continue
       const res = await fetch(p.url)
       S.icons[p.prefix] = await res.json()
+      S.iconUrls[p.prefix] = p.url
     }
+    if (r.json.stamp !== undefined) S.iconsAt = r.json.stamp
   } catch (_) {}
   buildLibrary()
   render()
+}
+
+// An icon from a pack this page has not got: look once more, as someone
+// may have added it since the page loaded.
+S.iconsAsked = {}
+function askForPack (pfx) {
+  if (S.iconsAsked[pfx]) return
+  S.iconsAsked[pfx] = true
+  setTimeout(loadIcons, 0)
 }
 
 function safeCopy (src, into) {
@@ -1038,6 +1060,7 @@ function iconInto (parent, ref, x, y, size) {
   const pack = S.icons[pfx]
   const icon = pack && pack.icons && pack.icons[name]
   if (!icon) {
+    if (pfx) askForPack(pfx)
     el('rect', { x, y, width: size, height: size, rx: 6, class: 'missing-icon' }, parent)
     return
   }

@@ -836,7 +836,7 @@ def Store.reject (s : Store) (name : String) (id : Nat) (by_ : String) : IO (Exc
     or its proposals move on from `stamp`, or those of any diagram from
     `all`; the revision then, 0 when there is no such diagram. -/
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
-    (stamp : Option Nat := none) (all : Option Nat := none) : IO Nat := do
+    (stamp : Option Nat := none) (all : Option Nat := none) (elsewhere : IO Bool := pure false) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
     /- What the wake was at before looking: a save after the look wakes
@@ -849,8 +849,9 @@ def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
     let movedAll : Bool ← match all with
       | some st => do let now ← s.allProposalStamp; pure (now != st)
       | none => pure false
+    let other ← elsewhere
     let t ← IO.monoMsNow
-    if now != rev || moved || movedAll || t ≥ deadline then return now
+    if now != rev || moved || movedAll || other || t ≥ deadline then return now
     LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 

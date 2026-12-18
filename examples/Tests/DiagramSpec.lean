@@ -1017,6 +1017,40 @@ def addingIcons : IO LSpec := do
   let names : List String := match mine.getObjVal? "icons" with
     | .ok (.obj kvs) => kvs.toList.map fun (p : String × Lean.Json) => p.1
     | _ => []
+  /- Sizes: a pack's shared size, an icon's own, a view not at 0,0; and
+     a pack added to with another shared size keeps its icons as they were. -/
+  let pk := Lean.Json.mkObj [("width", (48 : Nat)), ("height", (32 : Nat)), ("left", (2 : Nat)), ("top", (3 : Nat))]
+  let sized := Icons.iconsOf (Lean.Json.mkObj [("a", icon "<path d=\"M0 0\"/>"),
+    ("b", Lean.Json.mkObj [("body", "<path d=\"M0 0\"/>"), ("width", (10 : Nat)), ("height", (20 : Nat)), ("left", (0 : Nat)), ("top", (0 : Nat))])]) pk
+  let sizeOf (j : Lean.Json) : String := s!"{(j.getObjValD "width").compress}x{(j.getObjValD "height").compress}"
+  let bodyOf (j : Lean.Json) : String := match j.getObjVal? "body" with | .ok (.str b) => b | _ => ""
+  let sz := match sized with
+    | .ok l => l.toList.map fun (k, j) => (k, sizeOf j, bodyOf j)
+    | .error e => [("error", e, "")]
+  let r4 ← match sized with | .ok l => a.add [] "sized" l | .error e => pure (.error e)
+  let st1 ← a.stamp.get
+  let r5 ← match Icons.iconsOf (Lean.Json.mkObj [("c", icon "<path d=\"M0 0\"/>")]) (Lean.Json.mkObj [("width", (16 : Nat)), ("height", (16 : Nat))]) with
+    | .ok l => a.add [] "sized" l | .error e => pure (.error e)
+  let st2 ← a.stamp.get
+  let reread ← Icons.Added.open (some dir)
+  let iconsIn (pfx : String) : IO (List (String × String)) := do
+    let p : Lean.Json := ((← reread.list).lookup pfx).getD Lean.Json.null
+    return match p.getObjVal? "icons" with
+      | .ok (.obj kvs) => kvs.toList.map fun (q : String × Lean.Json) => (q.1, sizeOf q.2)
+      | _ => []
+  let sizesAfter ← iconsIn "sized"
+  let stAgain ← reread.stamp.get
+  /- A wait for a change elsewhere wakes when a pack is added to. -/
+  let st0 ← Store.open none
+  let wakeA ← Icons.Added.open none (some st0.changed)
+  let s0 ← wakeA.stamp.get
+  let w ← IO.asTask (st0.waitChange "none" 0 5000 (elsewhere := do pure ((← wakeA.stamp.get) != s0)))
+  IO.sleep 100
+  let t0 ← IO.monoMsNow
+  discard <| match Icons.iconsOf (Lean.Json.mkObj [("d", icon "<path d=\"M0 0\"/>")]) with
+    | .ok l => wakeA.add [] "woke" l | .error e => pure (.error e)
+  discard <| IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
   let mem ← Icons.Added.open none
   let r3 ← match ic with | .ok l => mem.add [] "mem" l | .error e => pure (.error e)
   return group "Symbols added from the page" [
@@ -1033,7 +1067,15 @@ def addingIcons : IO LSpec := do
     it "with a directory, the pack is read again on start" (names.length == 2 && names.contains "box" && names.contains "dot")
       s!"{names}",
     it "without one, it is kept while the server runs" (match r3 with | .ok 1 => true | _ => false) "",
-    it "file names become icon names" (Icons.iconName "My Icon (2).SVG" == "my-icon-2") (Icons.iconName "My Icon (2).SVG")
+    it "file names become icon names" (Icons.iconName "My Icon (2).SVG" == "my-icon-2") (Icons.iconName "My Icon (2).SVG"),
+    it "each icon keeps its size: the pack's shared one, or its own; a view not at 0,0 is moved"
+      (sz == [("a", "48x32", "<g transform=\"translate(-2,-3)\"><path d=\"M0 0\"/></g>"), ("b", "10x20", "<path d=\"M0 0\"/>")]) s!"{sz}",
+    it "added to with another shared size, the icons there keep theirs, also read again"
+      ((match r4, r5 with | .ok 2, .ok 3 => true | _, _ => false) &&
+        sizesAfter == [("a", "48x32"), ("b", "10x20"), ("c", "16x16")]) s!"{sizesAfter}",
+    it "the stamp goes up on every addition and is the same read again" (st2 > st1 && st1 > 0 && stAgain == st2)
+      s!"{st1} {st2} {stAgain}",
+    it "a wait for changes elsewhere wakes when a pack is added to" (took < 1000) s!"{took} ms"
   ]
 
 end DiagramSpec

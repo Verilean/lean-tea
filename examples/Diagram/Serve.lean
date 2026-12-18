@@ -53,11 +53,14 @@ from the page or with `--icons`.
 * `POST /api/op {source, op}` or `{source, ops}` → `{source, scene, id, made}`:
   one edit, or several made as one change (`Diagram.applyOps`)
 * `POST /api/layout {source, fresh, ids?}` → `{source, scene}` (only `ids`, when given)
-* `GET  /api/icons` → `{packs: [{prefix, url, added?}]}`; `GET /icons/PREFIX.json` is the pack
+* `GET  /api/icons` → `{stamp, packs: [{prefix, url, added?}]}`; `GET /icons/PREFIX.json` is the pack.
+  `stamp` goes up whenever a pack is added to and never comes back, across restarts with
+  `--data`; `/api/wait` takes `&icons=STAMP` and returns when it moves on, with `icons`
 * `POST /api/icons {prefix, icons: {NAME: {body, width?, height?}}}` or `{pack}` (Iconify
-  JSON) → `{prefix, icons, url}`: symbols added to a pack of their own (not a built-in or
-  `--icons` one; an icon of the same name is replaced); 400 when a body holds anything but
-  plain shape elements and attributes
+  JSON) → `{prefix, icons, url, stamp}`: symbols added to a pack of their own (not a built-in or
+  `--icons` one; an icon of the same name is replaced). Each icon is kept with its own size
+  (its own, else the pack's, else 24 by 24) and its view moved to 0,0, so adding never changes
+  the icons already there; 400 when a body holds anything but plain shape elements and attributes
 
 ## Who made a change
 
@@ -231,22 +234,23 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
   | "GET", "/diagram.css" => return asset "text/css" styles
   | "GET", "/api/icons" =>
     let mine ← added.list
-    return Response.json 200 (Json.mkObj [("packs", Json.arr (
+    return Response.json 200 (Json.mkObj [("stamp", ← added.stamp.get), ("packs", Json.arr (
       packs.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]) ++
-      mine.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json"), ("added", true)])))])
+      mine.toArray.map (fun (p, j) => Json.mkObj [("prefix", p),
+        ("url", s!"icons/{p}.json?v={Diagram.Icons.packStamp j}"), ("added", true)])))])
   | "POST", "/api/icons" =>
     /- Symbols a person adds: `{prefix, icons: {name: {body, width?, height?}}}`,
        or a whole pack in Iconify's JSON as `{pack}`. -/
-    let (pfx, icons) := match body.getObjVal? "pack" with
-      | .ok pk => (jStr pk "prefix", (pk.getObjVal? "icons").toOption.getD Json.null)
-      | .error _ => (jStr body "prefix", (body.getObjVal? "icons").toOption.getD Json.null)
-    match Diagram.Icons.iconsOf icons with
+    let (pfx, icons, pack) := match body.getObjVal? "pack" with
+      | .ok pk => (jStr pk "prefix", (pk.getObjVal? "icons").toOption.getD Json.null, pk)
+      | .error _ => (jStr body "prefix", (body.getObjVal? "icons").toOption.getD Json.null, Json.null)
+    match Diagram.Icons.iconsOf icons pack with
     | .error e => return Response.jsonError 400 e
     | .ok list =>
       match ← added.add (packs.map (·.1)) pfx list with
       | .error e => return Response.jsonError 400 e
       | .ok n => return Response.json 200 (Json.mkObj [("prefix", pfx), ("icons", n),
-          ("url", "icons/" ++ pfx ++ ".json")])
+          ("url", s!"icons/{pfx}.json?v={← added.stamp.get}"), ("stamp", ← added.stamp.get)])
   | "GET", "/api/list" =>
     let ds ← store.listAll
     return Response.json 200 (Json.mkObj [("allProps", ← store.allProposalStamp),
@@ -272,10 +276,14 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
         Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_)]))])
   | "GET", "/api/wait" =>
     let name := param "name"
+    let icons := (param "icons").toNat?
     let rev ← store.waitChange name ((param "rev").toNat?.getD 0) (stamp := (param "props").toNat?)
       (all := (param "all").toNat?)
+      (elsewhere := match icons with
+        | some st => do pure ((← added.stamp.get) != st)
+        | none => pure false)
     return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name),
-      ("allProps", ← store.allProposalStamp)])
+      ("allProps", ← store.allProposalStamp), ("icons", ← added.stamp.get)])
   | "GET", "/api/proposals" =>
     let name := param "name"
     let ps ← store.proposalsOf name
@@ -374,7 +382,7 @@ def serveMain (args : List String) : IO Unit := do
   else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
   let packs ← loadPacks (a.icons.map System.FilePath.mk)
   let apiToken ← apiTokenFromEnv
-  let added ← Diagram.Icons.Added.open (a.data.map System.FilePath.mk)
+  let added ← Diagram.Icons.Added.open (a.data.map System.FilePath.mk) (some store.changed)
   let h := handler store packs added mcp
   let h := match apiToken with
     | some t => requireToken t h

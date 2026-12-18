@@ -1117,6 +1117,41 @@ def spec : Spec := group "Diagram editor in a browser" [
     let bad ← js ("fetch('api/icons', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
       " body: JSON.stringify({ prefix: 'plant', icons: { y: { body: '<script>1</script>' } } }) }).then(r => String(r.status))")
     expectEq "a script is refused by the server" bad "400"
+  ,
+  it "a pack's shared size is kept with each icon, so it draws within its box" do
+    let st ← js ("fetch('api/icons', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ pack: { prefix: 'sized', width: 48, height: 32, icons: { box: { body: '<rect x=\"0\" y=\"0\" width=\"48\" height=\"32\" fill=\"currentColor\"/>' } } } }) }).then(r => String(r.status))")
+    expectEq "added" st "200"
+    discard <| js "(async () => { await loadIcons(); return 'ok' })()"
+    let box ← js ("(() => { const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); document.body.appendChild(sv);" ++
+      " window.__drawIcon(sv, 'sized:box'); const b = sv.querySelector('.icon').getBBox(); const m = sv.querySelector('.icon').getCTM();" ++
+      " const w = b.width * m.a, h = b.height * m.d; sv.remove(); return Math.round(w) + 'x' + Math.round(h) })()")
+    expectEq "48 by 32 drawn in a 24 box: 24 by 16" box "24x16"
+  ,
+  it "a page already open learns of a pack added on another, and draws the symbol placed with it" do
+    discard <| js ("(async () => { const f = document.createElement('iframe'); f.id = 'other'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:900px;height:600px';" ++
+      " f.src = location.pathname + '#symbols'; document.body.appendChild(f);" ++
+      " for (let i = 0; i < 100; i++) { try { if (f.contentWindow.eval('S.scene && S.name === \"symbols\" && Object.keys(S.icons).length > 2')) return 'ok' } catch (_) {}" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'no' })()")
+    let svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\"/><path d=\"M6 12h12\" stroke=\"currentColor\"/></svg>"
+    let said ← js ("(async () => addSymbolFiles([new File([" ++ jsLit svg ++ "], 'valve.svg', { type: 'image/svg+xml' })], 'fluid'))()")
+    expect "added here" (contains said "fluid: 1 added") said
+    let listed ← js ("(async () => { const d = document.getElementById('other').contentWindow.document;" ++
+      " for (let i = 0; i < 150; i++) { if (d.querySelector('.lib-item[data-value=\"fluid:valve\"]')) return 'yes';" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no' })()")
+    expectEq "the other page's library gains it before anything uses it" listed "yes"
+    discard <| js "(async () => { await addIcon('fluid:valve', 'valve', 120, 260, null); return 'ok' })()"
+    waitCode "icon: \"fluid:valve\""
+    settled
+    let there ← js ("(async () => { const w = document.getElementById('other').contentWindow; const d = w.document; let j = {};" ++
+      " for (let i = 0; i < 150; i++) {" ++
+      " j = { pack: !!w.eval('S.icons').fluid, lib: !!d.querySelector('.lib-item[data-value=\"fluid:valve\"]')," ++
+      " placed: String(w.eval('S.source') || '').includes('fluid:valve'), drawn: d.querySelectorAll('.node .icon circle').length," ++
+      " missing: d.querySelectorAll('.node .missing-icon').length };" ++
+      " if (j.pack && j.lib && j.placed && j.drawn > 0 && j.missing === 0) return 'ok ' + JSON.stringify(j);" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no ' + JSON.stringify(j) + ' ' + w.eval('S.iconsAt') })()")
+    expect "the other page has the pack, lists it, and draws the symbol (not a missing icon)" (there.startsWith "ok") there
+    discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
 ]
 
 end DiagramBrowserSpec

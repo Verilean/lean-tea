@@ -116,15 +116,27 @@ def iconName (file : String) : String :=
   let parts := (s.splitOn "-").filter (!·.isEmpty)
   ("-".intercalate parts).take 64 |>.toString
 
+/-- A whole number in `j` at `f`, within `lo`..`hi`. -/
+private def intAt (j : Json) (f : String) (lo hi : Int) : Option Int :=
+  match j.getObjVal? f with
+  | .ok (.num n) => if n.exponent == 0 && lo ≤ n.mantissa && n.mantissa ≤ hi then some n.mantissa else none
+  | _ => none
+
 /-- Icons added by people, by pack. -/
 structure Added where
   dir : Option System.FilePath
   packs : Std.Mutex (List (String × Json))
+  /-- Goes up whenever a pack is added to, and never comes back (from the
+      clock, and past every pack's stamp read from disk), so a page that
+      waits on it learns of each added pack, across restarts too. -/
+  stamp : IO.Ref Nat
+  /-- Woken on every change, for those waiting. -/
+  wake : LeanTea.Wake
 
 private def packFile (d : System.FilePath) (pfx : String) : System.FilePath := d / ".icons" / (pfx ++ ".json")
 
 /-- The packs added before, read from `DIR/.icons`. -/
-def Added.open (dir : Option System.FilePath) : IO Added := do
+def Added.open (dir : Option System.FilePath) (wake : Option LeanTea.Wake := none) : IO Added := do
   let mut found : List (String × Json) := []
   if let some d := dir then
     let id := d / ".icons"
@@ -134,13 +146,22 @@ def Added.open (dir : Option System.FilePath) : IO Added := do
           if let .ok j := Json.parse (← IO.FS.readFile e.path) then
             if let .ok (.str pfx) := j.getObjVal? "prefix" then
               if Diagram.validName pfx then found := found ++ [(pfx, j)]
-  return { dir, packs := ← Std.Mutex.new found }
+  let kept := found.foldl (fun a (_, j) => max a ((intAt j "stamp" 0 (2 ^ 62)).getD 0).toNat) 0
+  return { dir, packs := ← Std.Mutex.new found, stamp := ← IO.mkRef kept,
+           wake := ← match wake with | some w => pure w | none => LeanTea.Wake.new }
 
 def Added.list (a : Added) : IO (List (String × Json)) := a.packs.atomically get
 
-/-- The icons of a JSON object `{name: {body, width?, height?}}`, each
-    checked; why when one is not right. -/
-def iconsOf (j : Json) : Except String (Array (String × Json)) := do
+/-- The stamp of a pack added to (0 for one not added). -/
+def packStamp (j : Json) : Nat := ((intAt j "stamp" 0 (2 ^ 62)).getD 0).toNat
+
+/-- The icons of a JSON object `{name: {body, width?, height?, left?, top?}}`,
+    each checked; why when one is not right. `pack` is the pack they come
+    in (its `width`, `height`, `left` and `top` are each icon's unless it
+    has its own; 24 by 24 at 0,0 when neither says). Every icon is kept
+    with its own size, its view moved to 0,0, so it draws the same in any
+    pack it joins and adding to a pack never changes the icons there. -/
+def iconsOf (j : Json) (pack : Json := Json.null) : Except String (Array (String × Json)) := do
   let .obj kvs := j | throw "'icons' must be an object"
   let mut out := #[]
   for (k, v) in kvs.toArray do
@@ -149,13 +170,11 @@ def iconsOf (j : Json) : Except String (Array (String × Json)) := do
     match check body with
     | .error e => throw s!"the icon {k}: {e}"
     | .ok () => pure ()
-    let num (f : String) : Option Nat := match v.getObjVal? f with
-      | .ok (.num n) => if n.exponent == 0 && n.mantissa > 0 && n.mantissa ≤ 4096 then some n.mantissa.toNat else none
-      | _ => none
-    let fields : List (String × Json) := [("body", .str body)] ++
-      ((num "width").map fun w => [("width", (w : Json))]).getD [] ++
-      ((num "height").map fun h => [("height", (h : Json))]).getD []
-    out := out.push (k, Json.mkObj fields)
+    let size (f : String) : Int := ((intAt v f 1 4096).orElse fun _ => intAt pack f 1 4096).getD 24
+    let at_ (f : String) : Int := ((intAt v f (-100000) 100000).orElse fun _ => intAt pack f (-100000) 100000).getD 0
+    let (l, t) := (at_ "left", at_ "top")
+    let body := if l == 0 && t == 0 then body else s!"<g transform=\"translate({-l},{-t})\">{body}</g>"
+    out := out.push (k, Json.mkObj [("body", .str body), ("width", size "width"), ("height", size "height")])
   return out
 
 /-- Add `icons` to the pack `pfx` (made if new), an icon of the same name
@@ -177,8 +196,10 @@ def Added.add (a : Added) (taken : List String) (pfx : String) (icons : Array (S
     let keep := old.filter fun (k, _) => !icons.any (·.1 == k)
     let all := keep ++ icons.toList
     if all.length > maxIcons then return .error s!"a pack holds at most {maxIcons} icons"
+    let now := (← Std.Time.Timestamp.now).toMillisecondsSinceUnixEpoch.val.toNat
+    let st := max ((← a.stamp.get) + 1) now
     let pack := Json.mkObj [("prefix", pfx), ("width", (24 : Nat)), ("height", (24 : Nat)),
-      ("icons", Json.mkObj all)]
+      ("stamp", st), ("icons", Json.mkObj all)]
     if let some d := a.dir then
       try
         let id := d / ".icons"
@@ -190,6 +211,8 @@ def Added.add (a : Added) (taken : List String) (pfx : String) (icons : Array (S
         IO.FS.rename tmp (packFile d pfx)
       catch e => return .error s!"could not keep the icons: {e}"
     set ((m.filter (·.1 != pfx)) ++ [(pfx, pack)])
+    a.stamp.set st
+    a.wake.bump
     return .ok all.length
 
 end Diagram.Icons
