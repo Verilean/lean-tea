@@ -773,8 +773,17 @@ async function watch () {
     if (r.json.allProps !== undefined && r.json.allProps !== S.allProps) await refreshList()
     if (r.json.icons !== undefined && r.json.icons !== S.iconsAt) {
       S.iconsAsked = {}
-      await loadIcons()
-      S.iconsAt = Math.max(S.iconsAt, r.json.icons)
+      // A pack that did not come leaves the stamp as it was, so the next
+      // wait returns at once and tries again: after a pause that doubles,
+      // up to 30 s, so a server that keeps failing is not asked in a loop.
+      if (await loadIcons()) {
+        S.iconsAt = Math.max(S.iconsAt, r.json.icons)
+        S.iconsBackoff = 0
+      } else {
+        S.iconsBackoff = Math.min(30000, (S.iconsBackoff || 500) * 2)
+        await new Promise(res => setTimeout(res, S.iconsBackoff))
+        if (me !== S.watching) return
+      }
     }
     if (me !== S.watching) return
     const rev = r.json.rev
@@ -1017,19 +1026,28 @@ S.iconsAt = 0
 // The packs, fetched again only when their address changed (a pack
 // people added to has a new one each time). `iconsAt` is the stamp the
 // page waits on to learn of packs added from another page.
+// Gives whether the list and every pack in it came; a pack that came is
+// kept and not fetched again, one that did not is tried on the next call.
+// Only when all came does the page take the stamp they were listed at.
 async function loadIcons () {
+  let all = true
   try {
     const r = await api('api/icons')
+    if (r.status !== 200) throw new Error('icons: ' + r.status)
     for (const p of r.json.packs || []) {
       if (S.iconUrls[p.prefix] === p.url && S.icons[p.prefix]) continue
-      const res = await fetch(p.url)
-      S.icons[p.prefix] = await res.json()
-      S.iconUrls[p.prefix] = p.url
+      try {
+        const res = await fetch(p.url)
+        if (!res.ok) throw new Error(p.url + ': ' + res.status)
+        S.icons[p.prefix] = await res.json()
+        S.iconUrls[p.prefix] = p.url
+      } catch (_) { all = false }
     }
-    if (r.json.stamp !== undefined) S.iconsAt = r.json.stamp
-  } catch (_) {}
+    if (all && r.json.stamp !== undefined) S.iconsAt = Math.max(S.iconsAt, r.json.stamp)
+  } catch (_) { all = false }
   buildLibrary()
   render()
+  return all
 }
 
 // An icon from a pack this page has not got: look once more, as someone

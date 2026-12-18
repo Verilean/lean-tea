@@ -1152,6 +1152,23 @@ def spec : Spec := group "Diagram editor in a browser" [
       " await new Promise(res => setTimeout(res, 100)) } return 'no ' + JSON.stringify(j) + ' ' + w.eval('S.iconsAt') })()")
     expect "the other page has the pack, lists it, and draws the symbol (not a missing icon)" (there.startsWith "ok") there
     discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
+  ,
+  it "a pack whose fetch failed once on an open page is fetched again, without a reload" do
+    discard <| js ("(async () => { const f = document.createElement('iframe'); f.id = 'other'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:900px;height:600px';" ++
+      " f.src = location.pathname + '#symbols'; document.body.appendChild(f);" ++
+      " for (let i = 0; i < 100; i++) { try { if (f.contentWindow.eval('S.scene && S.name === \"symbols\" && Object.keys(S.icons).length > 2')) return 'ok' } catch (_) {}" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'no' })()")
+    /- The other page's first fetch of the new pack fails. -/
+    discard <| js ("(() => { const w = document.getElementById('other').contentWindow; const f0 = w.fetch.bind(w); w.__failed = 0;" ++
+      " w.fetch = (u, o) => { if (String(u).includes('icons/retry.json') && !w.__failed) { w.__failed = 1; return Promise.reject(new TypeError('down')) } return f0(u, o) }; return 'ok' })()")
+    let svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\"/></svg>"
+    let said ← js ("(async () => addSymbolFiles([new File([" ++ jsLit svg ++ "], 'again.svg', { type: 'image/svg+xml' })], 'retry'))()")
+    expect "added here" (contains said "retry: 1 added") said
+    let got ← js ("(async () => { const w = document.getElementById('other').contentWindow; const d = w.document;" ++
+      " for (let i = 0; i < 100; i++) { if (w.__failed && d.querySelector('.lib-item[data-value=\"retry:again\"]')) return 'yes';" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no ' + w.__failed + ' ' + w.eval('S.iconsAt') })()")
+    expectEq "the failed fetch was made, and tried again until the library has it" got "yes"
+    discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
 ]
 
 end DiagramBrowserSpec
