@@ -2,6 +2,7 @@ import LeanTea
 import Diagram.Layout
 import Diagram.Mcp
 import Diagram.Guard
+import Diagram.Icons
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -994,6 +995,47 @@ def forgetting : IO LSpec := do
       (lateFew.decidedTotal == 4 && lateFew.totalExact) s!"{lateFew.decidedTotal} {lateFew.totalExact}"
   ]
 
+/-- Symbols added from the page: only plain shapes are kept, a pack the
+    server has is not taken over, and with a directory they are there
+    again when the server starts. -/
+def addingIcons : IO LSpec := do
+  let ok (b : String) := match Icons.check b with | .ok () => true | .error _ => false
+  let why (b : String) := match Icons.check b with | .ok () => "" | .error e => e
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let a ← Icons.Added.open (some dir)
+  let icon (b : String) : Lean.Json := Lean.Json.mkObj [("body", b)]
+  let good := "<g fill=\"none\" stroke=\"currentColor\"><rect x=\"2\" y=\"2\" width=\"20\" height=\"20\" rx=\"2\"/><path d=\"M4 4l16 16\"/></g>"
+  let ic := Icons.iconsOf (Lean.Json.mkObj [("box", Lean.Json.mkObj [("body", good), ("width", (48 : Nat)), ("height", (32 : Nat))])])
+  let bad := Icons.iconsOf (Lean.Json.mkObj [("x", icon "<script>alert(1)</script>")])
+  let r1 ← match ic with | .ok l => a.add ["infra", "cloud"] "mine" l | .error e => pure (.error e)
+  let taken ← match ic with | .ok l => a.add ["infra", "cloud"] "cloud" l | .error e => pure (.error e)
+  let r2 ← match Icons.iconsOf (Lean.Json.mkObj [("dot", icon "<circle cx=\"12\" cy=\"12\" r=\"3\"/>")]) with
+    | .ok l => a.add [] "mine" l | .error e => pure (.error e)
+  let again ← Icons.Added.open (some dir)
+  let packs ← again.list
+  let mine : Lean.Json := (packs.lookup "mine").getD Lean.Json.null
+  let names : List String := match mine.getObjVal? "icons" with
+    | .ok (.obj kvs) => kvs.toList.map fun (p : String × Lean.Json) => p.1
+    | _ => []
+  let mem ← Icons.Added.open none
+  let r3 ← match ic with | .ok l => mem.add [] "mem" l | .error e => pure (.error e)
+  return group "Symbols added from the page" [
+    it "plain shapes with their attributes are kept" (ok good && ok "<circle cx='1' cy='1' r='1'></circle>") (why good),
+    it "a script, text, a link, an event, an image or a style is not"
+      (!ok "<script>alert(1)</script>" && !ok "<text>hi</text>" && !ok "<a href=\"x\"><path d=\"M0 0\"/></a>" &&
+       !ok "<path d=\"M0 0\" onclick=\"x()\"/>" && !ok "<image href=\"x.png\"/>" && !ok "<path style=\"fill:red\" d=\"M0 0\"/>" &&
+       !ok "<path fill=\"url(#g)\" d=\"M0 0\"/>" && !ok "<path fill=\"javascript:x\" d=\"M0 0\"/>" &&
+       !ok "<!-- c --><path d=\"M0 0\"/>" && !ok "<path d=\"M0 0\">" && !ok "<path d=M0/>" && !ok "<path d=\"&amp;\"/>") "",
+    it "a pack with a bad icon is refused, saying which" (match bad with | .error e => (e.splitOn "x").length > 1 | .ok _ => false) "",
+    it "an icon is added to a new pack, with its size" (match r1 with | .ok 1 => true | _ => false) "",
+    it "a pack the server has already cannot be taken" (match taken with | .error _ => true | .ok _ => false) "",
+    it "a second icon joins the pack" (match r2 with | .ok 2 => true | _ => false) "",
+    it "with a directory, the pack is read again on start" (names.length == 2 && names.contains "box" && names.contains "dot")
+      s!"{names}",
+    it "without one, it is kept while the server runs" (match r3 with | .ok 1 => true | _ => false) "",
+    it "file names become icon names" (Icons.iconName "My Icon (2).SVG" == "my-icon-2") (Icons.iconName "My Icon (2).SVG")
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
@@ -1006,7 +1048,8 @@ def main : IO Unit := do
   let ew ← DiagramSpec.elsewhere
   let rs ← DiagramSpec.restarting
   let fg ← DiagramSpec.forgetting
+  let ai ← DiagramSpec.addingIcons
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, fg, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, fg, ai, t])
   if code != 0 then IO.Process.exit code.toUInt8
