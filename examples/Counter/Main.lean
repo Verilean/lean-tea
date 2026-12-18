@@ -1,6 +1,6 @@
 module
 
-public import LeanTea
+public import LeanTea.Runtime
 
 public section
 
