@@ -2,6 +2,7 @@ import LeanTea
 import Diagram.Store
 import Diagram.Mcp
 import Diagram.Guard
+import Diagram.Icons
 
 /-! # diagram_serve — a diagram editor where the text and the picture are one
 
@@ -31,8 +32,12 @@ embeds the editor adds it to each request it forwards.
 
 With `--data DIR` each diagram is the file `DIR/NAME.mmd`. With
 `--icons DIR`, the icon packs there (Iconify JSON) join the built-in
-ones (`infra`, `circuit`); the page draws them with only plain shape
-elements and attributes, so a pack cannot run script.
+ones (`infra`, `cloud`, `circuit`, `logic`); the page draws them with
+only plain shape elements and attributes, so a pack cannot run script.
+People add their own symbols from the page too (`Diagram.Icons`), kept
+in `DIR/.icons` with `--data`. A cloud provider's official icon set is
+not shipped: whoever wants it downloads it under its terms and adds it
+from the page or with `--icons`.
 
 ## API (JSON)
 
@@ -48,6 +53,11 @@ elements and attributes, so a pack cannot run script.
 * `POST /api/op {source, op}` or `{source, ops}` → `{source, scene, id, made}`:
   one edit, or several made as one change (`Diagram.applyOps`)
 * `POST /api/layout {source, fresh, ids?}` → `{source, scene}` (only `ids`, when given)
+* `GET  /api/icons` → `{packs: [{prefix, url, added?}]}`; `GET /icons/PREFIX.json` is the pack
+* `POST /api/icons {prefix, icons: {NAME: {body, width?, height?}}}` or `{pack}` (Iconify
+  JSON) → `{prefix, icons, url}`: symbols added to a pack of their own (not a built-in or
+  `--icons` one; an icon of the same name is replaced); 400 when a body holds anything but
+  plain shape elements and attributes
 
 ## Who made a change
 
@@ -143,13 +153,15 @@ private def styles : String := include_str "diagram.css"
 private def script : String := include_str "diagram.js"
 
 /-- The icon packs that come with the editor (Iconify JSON), drawn for
-    it: infrastructure (`infra:`), electrical symbols (`circuit:`) and
+    it: infrastructure (`infra:`), cloud services in no provider's style
+    (`cloud:`: regions, networks, managed services), electrical symbols
+    (`circuit:`) and
     digital logic (`logic:`: gates, flip-flops, latches, multiplexers).
     Mermaid draws `@{ icon: "infra:server" }` the same way once a page
     registers the pack. -/
 private def builtinPacks : List (String × String) :=
-  [("infra", include_str "icons/infra.json"), ("circuit", include_str "icons/circuit.json"),
-   ("logic", include_str "icons/logic.json")]
+  [("infra", include_str "icons/infra.json"), ("cloud", include_str "icons/cloud.json"),
+   ("circuit", include_str "icons/circuit.json"), ("logic", include_str "icons/logic.json")]
 
 /-- Icon packs a team adds with `--icons DIR`: every `*.json` there in
     Iconify's format, named by its `prefix`. -/
@@ -199,7 +211,8 @@ def saveAnswer (r : SaveResult) (source : String) : Response :=
   | .conflict now => Response.json 409 (conflictJson now)
   | .refused why => Response.jsonError 400 why
 
-def handler (store : Store) (packs : List (String × String)) (mcp : Option (String → LeanTea.Mcp.HttpHandler)) (req : Request) : IO Response := do
+def handler (store : Store) (packs : List (String × String)) (added : Diagram.Icons.Added)
+    (mcp : Option (String → LeanTea.Mcp.HttpHandler)) (req : Request) : IO Response := do
   if req.path == "/mcp" then
     match mcp with
     | some h => return ← h (authorBy "mcp" (req.header? "x-diagram-author")) req
@@ -217,8 +230,23 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
   | "GET", "/diagram.js" => return asset "application/javascript" script
   | "GET", "/diagram.css" => return asset "text/css" styles
   | "GET", "/api/icons" =>
-    return Response.json 200 (Json.mkObj [("packs", Json.arr (packs.toArray.map fun (p, _) =>
-      Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]))])
+    let mine ← added.list
+    return Response.json 200 (Json.mkObj [("packs", Json.arr (
+      packs.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]) ++
+      mine.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json"), ("added", true)])))])
+  | "POST", "/api/icons" =>
+    /- Symbols a person adds: `{prefix, icons: {name: {body, width?, height?}}}`,
+       or a whole pack in Iconify's JSON as `{pack}`. -/
+    let (pfx, icons) := match body.getObjVal? "pack" with
+      | .ok pk => (jStr pk "prefix", (pk.getObjVal? "icons").toOption.getD Json.null)
+      | .error _ => (jStr body "prefix", (body.getObjVal? "icons").toOption.getD Json.null)
+    match Diagram.Icons.iconsOf icons with
+    | .error e => return Response.jsonError 400 e
+    | .ok list =>
+      match ← added.add (packs.map (·.1)) pfx list with
+      | .error e => return Response.jsonError 400 e
+      | .ok n => return Response.json 200 (Json.mkObj [("prefix", pfx), ("icons", n),
+          ("url", "icons/" ++ pfx ++ ".json")])
   | "GET", "/api/list" =>
     let ds ← store.listAll
     return Response.json 200 (Json.mkObj [("allProps", ← store.allProposalStamp),
@@ -303,7 +331,10 @@ def handler (store : Store) (packs : List (String × String)) (mcp : Option (Str
       let name := ((path.drop 7).dropEnd 5).toString
       match packs.find? (·.1 == name) with
       | some (_, body) => return asset "application/json" body
-      | none => return Response.notFound
+      | none =>
+        match (← added.list).lookup name with
+        | some j => return asset "application/json" j.compress
+        | none => return Response.notFound
     else return Response.notFound
   | _, _ => return Response.notFound
 
@@ -343,7 +374,8 @@ def serveMain (args : List String) : IO Unit := do
   else IO.println s!"diagram_serve: MCP at http://{a.host}:{a.port}/mcp{if token.isSome then " (token required)" else ""}"
   let packs ← loadPacks (a.icons.map System.FilePath.mk)
   let apiToken ← apiTokenFromEnv
-  let h := handler store packs mcp
+  let added ← Diagram.Icons.Added.open (a.data.map System.FilePath.mk)
+  let h := handler store packs added mcp
   let h := match apiToken with
     | some t => requireToken t h
     | none => h
