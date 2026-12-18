@@ -297,7 +297,12 @@ function build () {
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
-    '<div class="library" id="library"><input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<div class="library" id="library"><div class="lib-top">' +
+    '<input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<button id="lib-fold" title="Fold the library away">‹</button></div>' +
+    '<div class="lib-add"><input id="lib-pack" value="custom" title="The pack the symbols join" spellcheck="false">' +
+    '<button id="lib-add" title="Add symbols: SVG files, or a pack in Iconify JSON">Add symbols…</button>' +
+    '<input id="lib-files" type="file" multiple accept=".svg,.json,image/svg+xml,application/json" hidden></div>' +
     '<div class="lib-list" id="lib-list"></div></div>' +
     '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
     '<div class="notice" id="notice" hidden></div>' +
@@ -324,6 +329,14 @@ function build () {
   for (const [k, t] of ARROWS) $('arrow').add(new Option(t + '  ' + k, k))
   for (const [k, t] of SHAPES.concat(SHAPES11)) $('shape').add(new Option(t, k))
   $('lib-search').addEventListener('input', buildLibrary)
+  $('lib-fold').addEventListener('click', () => foldLibrary(!$('library').classList.contains('folded')))
+  foldLibrary(libPrefs().folded === true)
+  $('lib-add').addEventListener('click', () => $('lib-files').click())
+  $('lib-files').addEventListener('change', async e => {
+    const files = [...e.target.files]
+    e.target.value = ''
+    await addSymbolFiles(files, $('lib-pack').value.trim() || 'custom')
+  })
 
   $('arrow').addEventListener('change', e => { S.arrow = e.target.value })
   $('line').addEventListener('change', e => {
@@ -1041,7 +1054,7 @@ function libraryItems () {
   const items = []
   for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
   for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
-  const names = { infra: 'Infrastructure', circuit: 'Electrical', logic: 'Digital logic' }
+  const names = { infra: 'Infrastructure', cloud: 'Cloud', circuit: 'Electrical', logic: 'Digital logic' }
   for (const [pfx, pack] of Object.entries(S.icons)) {
     for (const name of Object.keys(pack.icons || {})) {
       items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
@@ -1057,13 +1070,23 @@ function buildLibrary () {
   const list = $('lib-list')
   list.innerHTML = ''
   let group = null; let box = null
+  const open = libPrefs().open || {}
   for (const it of libraryItems()) {
     if (q && !(it.title.toLowerCase().includes(q) || it.value.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))) continue
     if (it.group !== group) {
       group = it.group
-      const h = document.createElement('div'); h.className = 'lib-head'; h.textContent = group
+      // A group folds away; a search shows what it finds in every group.
+      const shown = q ? true : (group in open ? open[group] : group === 'Flowchart')
+      const h = document.createElement('button'); h.className = 'lib-head' + (shown ? ' open' : '')
+      h.textContent = group; h.dataset.group = group; h.setAttribute('aria-expanded', String(shown))
       list.appendChild(h)
-      box = document.createElement('div'); box.className = 'lib-grid'
+      box = document.createElement('div'); box.className = 'lib-grid'; box.hidden = !shown
+      const g = group; const b0 = box
+      h.addEventListener('click', () => {
+        const now = b0.hidden
+        b0.hidden = !now; h.classList.toggle('open', now); h.setAttribute('aria-expanded', String(now))
+        if (!q) { const p = libPrefs(); p.open = Object.assign(p.open || {}, { [g]: now }); saveLibPrefs(p) }
+      })
       list.appendChild(box)
     }
     const b = document.createElement('button')
@@ -1087,6 +1110,102 @@ function buildLibrary () {
     })
     box.appendChild(b)
   }
+}
+
+// What this browser keeps of the library: the groups open, and whether
+// it is folded away. It works the same when nothing can be kept.
+function libPrefs () {
+  try { return JSON.parse(localStorage.getItem('diagram-library') || '{}') || {} } catch (_) { return {} }
+}
+function saveLibPrefs (p) {
+  try { localStorage.setItem('diagram-library', JSON.stringify(p)) } catch (_) {}
+}
+function foldLibrary (folded) {
+  const lib = $('library')
+  lib.classList.toggle('folded', folded)
+  $('lib-fold').textContent = folded ? '›' : '‹'
+  $('lib-fold').title = folded ? 'Show the library' : 'Fold the library away'
+  const p = libPrefs(); p.folded = folded; saveLibPrefs(p)
+}
+
+// An SVG file as an icon: its plain shape elements, attributes and the
+// properties of their style that an icon may use, in a group carrying
+// what the file's root says (its fill, stroke…) and moving its view box
+// to 0,0. Anything else (text, images, links, scripts) is left out.
+function svgIcon (text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+  const root = doc.documentElement
+  if (!root || root.localName !== 'svg') return null
+  const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0 }
+  let [x0, y0, w, h] = (root.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number)
+  if (!(w > 0 && h > 0)) { x0 = 0; y0 = 0; w = num(root.getAttribute('width')) || 24; h = num(root.getAttribute('height')) || 24 }
+  const esc = v => String(v).replace(/"/g, '&quot;')
+  const attrsOf = n => {
+    const out = []
+    const style = {}
+    for (const d of (n.getAttribute('style') || '').split(';')) {
+      const i = d.indexOf(':')
+      if (i > 0) style[d.slice(0, i).trim()] = d.slice(i + 1).trim()
+    }
+    const seen = new Set()
+    for (const a of n.attributes) {
+      if (ICON_ATTRS.has(a.name) && !/url\(|javascript:|expression|[&<"]/i.test(a.value)) { out.push(a.name + '="' + a.value + '"'); seen.add(a.name) }
+    }
+    for (const [k, v] of Object.entries(style)) {
+      if (ICON_ATTRS.has(k) && !seen.has(k) && !/url\(|javascript:|expression|[&<"]/i.test(v)) out.push(k + '="' + esc(v) + '"')
+    }
+    return out
+  }
+  const ser = n => {
+    let s = ''
+    for (const c of n.childNodes) {
+      if (c.nodeType !== 1 || !ICON_TAGS.has(c.localName)) continue
+      const a = attrsOf(c)
+      const inner = ser(c)
+      s += '<' + c.localName + (a.length ? ' ' + a.join(' ') : '') + (inner ? '>' + inner + '</' + c.localName + '>' : '/>')
+    }
+    return s
+  }
+  const inner = ser(root)
+  if (!inner) return null
+  const ra = attrsOf(root).filter(a => !/^(x|y|width|height)=/.test(a))
+  if (x0 || y0) ra.push('transform="translate(' + (-x0) + ',' + (-y0) + ')"')
+  return { body: '<g' + (ra.length ? ' ' + ra.join(' ') : '') + '>' + inner + '</g>', width: Math.round(w), height: Math.round(h) }
+}
+
+// A name for an icon from its file name, as the server takes it.
+function iconFileName (f) {
+  return f.replace(/\.svg$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'icon'
+}
+
+// Add symbols from files: SVGs join the pack `prefix`, a JSON file is a
+// whole pack (its own prefix). The server keeps them for everyone.
+async function addSymbolFiles (files, prefix) {
+  const icons = {}
+  const said = []
+  for (const f of files) {
+    const text = await f.text()
+    if (/\.json$/i.test(f.name) || f.type === 'application/json') {
+      let pack = null
+      try { pack = JSON.parse(text) } catch (_) {}
+      if (!pack || !pack.icons) { said.push(f.name + ': not a pack'); continue }
+      const r = await api('api/icons', { pack })
+      said.push(r.status === 200 ? 'pack ' + r.json.prefix + ': ' + r.json.icons + ' icons' : f.name + ': ' + (r.json.error || r.status))
+    } else {
+      const ic = svgIcon(text)
+      if (ic) icons[iconFileName(f.name)] = ic
+      else said.push(f.name + ': no shapes in it')
+    }
+  }
+  if (Object.keys(icons).length) {
+    const r = await api('api/icons', { prefix, icons })
+    said.push(r.status === 200 ? prefix + ': ' + Object.keys(icons).length + ' added' : (r.json.error || 'not added (' + r.status + ')'))
+  }
+  await loadIcons()
+  const p = libPrefs(); p.open = Object.assign(p.open || {}, { [prefix]: true }); saveLibPrefs(p)
+  buildLibrary()
+  setStatus(said.join('; '))
+  return said.join('; ')
 }
 
 function addIconAtView (icon, title) {
