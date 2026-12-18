@@ -778,8 +778,9 @@ def elsewhere : IO LSpec := do
         all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0)),
     it "a rejected new name is not a diagram, but its decision is found among the proposal names"
       ((match rej with | .ok true => true | _ => false) && !(listedAll.any (·.1 == "gone")) &&
-        (names.map fun (n, p, d, _) => (n, p, d)) == #[("gone", 0, 1), ("newdiag", 0, 1)])
-      s!"{names.map fun (n, p, d, st) => s!"{n}:{p}:{d}:{st}"}"
+        (names.map fun (n, ps) => (n, ps.pending.size, ps.decided.size, ps.decidedTotal)) ==
+          #[("gone", 0, 1, 1), ("newdiag", 0, 1, 1)])
+      s!"{names.map fun (n, ps) => s!"{n}:{ps.pending.size}:{ps.decided.size}:{ps.stamp}"}"
   ]
 
 /-- Proposals across a restart, which gives every diagram a new
@@ -935,6 +936,64 @@ def guard : IO LSpec := do
     it "/mcp checks its own token" (mcp.1 == 200)
   ]
 
+/-- Past the 50 decisions kept, the older ones go, but how many were
+    ever made is still told, here and after a restart. -/
+def forgetting : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  for i in [0:52] do
+    match ← st.propose "many" s!"flowchart TB\n  N{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "many" id "page:ann"
+    | .error _ => pure ()
+  let ps ← st.proposalsOf "many"
+  let names ← st.proposalNames
+  let again ← (← Store.open (some dir)).proposalsOf "many"
+  /- Files as a server wrote them before decisions were counted: no
+     `forgotten` or `totalExact`. One with 50 decisions (full: older ones
+     may be gone), one with 3 (none can be). -/
+  let strip (name : String) (keep : Nat) : IO Unit := do
+    let f := dir / ".proposals" / (name ++ ".json")
+    let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile f))
+    let ds := match j.getObjVal? "decided" with | .ok (.arr xs) => xs | _ => #[]
+    let old := Lean.Json.mkObj [("stamp", (j.getObjValD "stamp")), ("pending", Lean.Json.arr #[]),
+      ("decided", Lean.Json.arr (ds.extract (ds.size - min ds.size keep) ds.size))]
+    IO.FS.writeFile f old.compress
+  for i in [0:3] do
+    match ← st.propose "few" s!"flowchart TB\n  F{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "few" id "page:ann"
+    | .error _ => pure ()
+  strip "many" 50
+  strip "few" 3
+  let st2 ← Store.open (some dir)
+  let oldMany ← st2.proposalsOf "many"
+  let oldFew ← st2.proposalsOf "few"
+  /- One more decision on each, then read again. -/
+  for n in ["many", "few"] do
+    match ← st2.propose n "flowchart TB\n  Z\n" 0 "mcp:bot" with
+    | .ok id => discard <| st2.reject n id "page:ann"
+    | .error _ => pure ()
+  let st3 ← Store.open (some dir)
+  let lateMany ← st3.proposalsOf "many"
+  let lateFew ← st3.proposalsOf "few"
+  return group "Decisions past those kept" [
+    it "the latest 50 are kept, and all 52 are counted"
+      (ps.decided.size == 50 && ps.decidedTotal == 52 && (ps.decided[0]?.map (·.id)) == some 3 && ps.totalExact)
+      s!"{ps.decided.size} kept, {ps.decidedTotal} in all",
+    it "the proposal names tell the count too"
+      ((names.find? (·.1 == "many")).map (·.2.decidedTotal) == some 52) "",
+    it "and so does the store read again"
+      (again.decided.size == 50 && again.decidedTotal == 52 && again.totalExact) s!"{again.decidedTotal}",
+    it "an older file with 50 decisions full gives the fewest there were, not exact"
+      (oldMany.decidedTotal == 50 && !oldMany.totalExact) s!"{oldMany.decidedTotal} {oldMany.totalExact}",
+    it "an older file with fewer than 50 is exact"
+      (oldFew.decidedTotal == 3 && oldFew.totalExact) s!"{oldFew.decidedTotal} {oldFew.totalExact}",
+    it "after one more decision and a restart, the count goes on and stays not exact"
+      (lateMany.decidedTotal == 51 && lateMany.decided.size == 50 && !lateMany.totalExact)
+      s!"{lateMany.decidedTotal} {lateMany.totalExact}",
+    it "and the exact one stays exact"
+      (lateFew.decidedTotal == 4 && lateFew.totalExact) s!"{lateFew.decidedTotal} {lateFew.totalExact}"
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
@@ -946,7 +1005,8 @@ def main : IO Unit := do
   let dc ← DiagramSpec.deciding
   let ew ← DiagramSpec.elsewhere
   let rs ← DiagramSpec.restarting
+  let fg ← DiagramSpec.forgetting
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, fg, t])
   if code != 0 then IO.Process.exit code.toUInt8
