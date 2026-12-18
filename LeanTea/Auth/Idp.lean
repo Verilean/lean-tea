@@ -101,7 +101,7 @@ private partial def urlDecode (s : String) : String := Id.run do
   let chars := s.toList
   let mut out := ""
   let mut rest := chars
-  while h : !rest.isEmpty do
+  while _h : !rest.isEmpty do
     match rest with
     | '+' :: tl => out := out.push ' '; rest := tl
     | '%' :: h1 :: h2 :: tl =>

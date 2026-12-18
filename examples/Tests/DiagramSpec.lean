@@ -503,7 +503,7 @@ def mcp : IO LSpec := do
     it "an author name: printable, 1 to 64 characters, else only the kind"
       (authorBy "page" (some " alice@example ") == "page:alice@example" && authorBy "page" none == "page" &&
        authorBy "page" (some "") == "page" && authorBy "page" (some "a\nb") == "page" &&
-       authorBy "mcp" (some (String.mk (List.replicate 65 'x'))) == "mcp" &&
+       authorBy "mcp" (some (String.ofList (List.replicate 65 'x'))) == "mcp" &&
        authorBy "mcp" (some ":x") == "mcp" && authorBy "mcp" (some "日本語 ok") == "mcp:日本語 ok")
   ]
 where

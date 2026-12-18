@@ -13,16 +13,18 @@ open Lake DSL System
     at link time (`PQstatus undefined`) — and only fails for
     callers that explicitly `lake build postgres_smoke`, because
     it isn't a default target. -/
-def libpqLinkArgs : Array String :=
+def libpqLinkArgs : Array String := run_io do
+  let enabled := (← IO.getEnv "LEANTEA_POSTGRES").map (·.toLower == "1") |>.getD false
+  if !enabled then return #[]
+  let libdir ← (IO.Process.output { cmd := "pg_config", args := #["--libdir"] })
+    |>.catchExceptions (fun _ => pure { exitCode := 1, stdout := "", stderr := "" })
+  if libdir.exitCode == 0 then
+    let dir := libdir.stdout.trimAscii.toString
+    if !dir.isEmpty then
+      return #[dir ++ "/" ++ if System.Platform.isOSX then "libpq.dylib" else "libpq.so"]
   if System.Platform.isOSX then
-    /- Homebrew arm64 is the default on modern Macs; Intel
-       Homebrew lives at /usr/local. Both ship as a keg-only
-       formula (libpq.dylib). -/
-    #["/opt/homebrew/opt/libpq/lib/libpq.dylib"]
-  else
-    /- Ubuntu / Debian. After `apt install libpq-dev` the SONAME
-       link is at the canonical Debian multiarch path. -/
-    #["/usr/lib/x86_64-linux-gnu/libpq.so.5"]
+    return #["/opt/homebrew/opt/libpq/lib/libpq.dylib"]
+  return #["/usr/lib/x86_64-linux-gnu/libpq.so.5"]
 
 /-- Link args for the OpenSSL TLS client (`c/leantea_tls.c`, LEANTEA_TLS=1).
     macOS: Homebrew's keg-only openssl@3 dylibs. Linux: the shared objects
