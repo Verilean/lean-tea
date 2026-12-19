@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797555300167,
+  "lastUpdate": 1797657476289,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -6123,6 +6123,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 355062,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2d9bcdf1ccaa9cadc5c7f01724b656fd51ffd92c",
+          "message": "Merge pull request #105 from Verilean/feat/diagram-cloud-library\n\nDiagram: cloud symbols, a library that folds, and symbols added from the page",
+          "timestamp": "2026-12-19T14:14:35+09:00",
+          "tree_id": "a2ee7b78ffae4b056643a9fb7c8d946d4e097941",
+          "url": "https://github.com/Verilean/lean-tea/commit/2d9bcdf1ccaa9cadc5c7f01724b656fd51ffd92c"
+        },
+        "date": 1797657475551,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 1240,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 1167,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 1177,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 89073,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 91527,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 65252,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 105806,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 106524,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 79316,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 168505,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 167710,
             "unit": "RPS"
           }
         ]
