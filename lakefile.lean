@@ -105,7 +105,7 @@ lean_lib Examples where
   srcDir := "examples"
   roots := #[
     `Sheet.Formula, `Sheet.Chart, `Sheet.App, `Sheet.Store,
-    `Diagram.Flowchart, `Diagram.Edit, `Diagram.Architecture, `Diagram.Layout, `Diagram.Store, `Diagram.Mcp, `Diagram.Guard,
+    `Diagram.Flowchart, `Diagram.Edit, `Diagram.Architecture, `Diagram.Layout, `Diagram.Store, `Diagram.Mcp, `Diagram.Guard, `Diagram.Icons,
     `Reversi.Game,
     `Breezehollow.Game,
     `Tools.GenSite, `Tools.StaticSite,

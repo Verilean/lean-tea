@@ -1042,6 +1042,133 @@ def spec : Spec := group "Diagram editor in a browser" [
     expectEq "text" (← code) ""
     let got ← js "fetch('api/get?name=gone').then(r => r.json()).then(j => String(j.rev || 0))"
     expectEq "still removed" got "0"
+  ,
+  it "library groups fold and open, remembered; a search finds what a folded group holds; the library folds away" do
+    discard <| js ("fetch('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: 'symbols', source: " ++ jsLit "flowchart LR\n  A[Start]\n" ++ ", baseRev: 0 }) }).then(r => String(r.status))")
+    openAt "symbols" "A[Start]"
+    discard <| js "(() => { localStorage.removeItem('diagram-library'); document.getElementById('lib-search').value = ''; buildLibrary(); return 'ok' })()"
+    let shown (g : String) : StepM String :=
+      js s!"(() => \{ const h = document.querySelector('.lib-head[data-group=\"{g}\"]'); return h ? String(!h.nextElementSibling.hidden) : 'none' })()"
+    expectEq "shapes open at first" (← shown "Flowchart") "true"
+    expectEq "the cloud pack folded at first" (← shown "Cloud") "false"
+    let (hx, hy) ← center ".lib-head[data-group=\"Cloud\"]"
+    clickAt hx hy
+    expectEq "opened by its header" (← shown "Cloud") "true"
+    discard <| js "(() => { buildLibrary(); return 'ok' })()"
+    expectEq "and still open when the library is drawn again" (← shown "Cloud") "true"
+    let (hx, hy) ← center ".lib-head[data-group=\"Cloud\"]"
+    clickAt hx hy
+    expectEq "folded again" (← shown "Cloud") "false"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'object storage'; s.dispatchEvent(new Event('input')) })()"
+    let vis ← js "(() => { const b = document.querySelector('.lib-item[data-value=\"cloud:object-storage\"]'); return b ? String(b.offsetParent !== null) : 'none' })()"
+    expectEq "a search shows it in the folded group" vis "true"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = ''; s.dispatchEvent(new Event('input')) })()"
+    expectEq "folded once the search is cleared" (← shown "Cloud") "false"
+    let (fx, fy) ← center "#lib-fold"
+    clickAt fx fy
+    let w ← js "String(document.getElementById('library').getBoundingClientRect().width)"
+    expect "the library folds to a strip" ((w.toNat?.getD 999) < 60 || (w.splitOn ".").head!.toNat?.getD 999 < 60) w
+    let (fx, fy) ← center "#lib-fold"
+    clickAt fx fy
+    let w2 ← js "String(Math.round(document.getElementById('library').getBoundingClientRect().width))"
+    expect "and opens again" ((w2.toNat?.getD 0) > 150) w2
+  ,
+  it "a cloud symbol is added from the library, and gives a frame its title icon" do
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = 'region'; s.dispatchEvent(new Event('input')) })()"
+    let (ix, iy) ← center ".lib-item[data-value=\"cloud:region\"]"
+    clickAt ix iy
+    waitCode "icon: \"cloud:region\""
+    settled
+    expect "drawn with the pack's shapes" ((← js "String(document.querySelectorAll('.node .icon circle, .node .icon path').length)").toNat?.getD 0 ≥ 2)
+    /- A frame takes it by its title: Shift+click with the frame selected. -/
+    discard <| js ("(async () => { await op({ type: 'frame', title: 'Tokyo', x: 400, y: 40, w: 240, h: 160 }); return 'ok' })()")
+    try waitCode "subgraph" catch e => throw s!"{e}; {← code}"
+    settled
+    let gid ← js "(() => { const m = document.getElementById('code').value.match(/subgraph (\\S+)/); return m ? m[1] : '' })()"
+    discard <| js s!"(() => \{ clearSel(); S.sel.add('{gid}'); render(); return 'ok' })()"
+    discard <| evaluate "(() => { document.querySelector('.lib-item[data-value=\"cloud:region\"]').dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })); return true })()"
+    waitCode s!"%% @look {gid} icon:cloud:region"
+    discard <| evaluate "(() => { const s = document.getElementById('lib-search'); s.value = ''; s.dispatchEvent(new Event('input')) })()"
+  ,
+  it "symbols are added from SVG files in the page: kept for everyone, plain shapes only, and placed like any icon" do
+    let svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"10 10 48 32\" fill=\"none\" stroke=\"currentColor\">" ++
+      "<rect x=\"12\" y=\"12\" width=\"44\" height=\"28\" rx=\"4\" style=\"stroke-width:2\"/><circle cx=\"34\" cy=\"26\" r=\"6\" onclick=\"window.__pwned=1\"/>" ++
+      "<script>window.__pwned=1</script><text x=\"0\" y=\"0\">t</text></svg>"
+    let said ← js ("(async () => addSymbolFiles([new File([" ++ jsLit svg ++ "], 'My Tank.svg', { type: 'image/svg+xml' })," ++
+      " new File(['<svg xmlns=\"http://www.w3.org/2000/svg\"><text>only text</text></svg>'], 'empty.svg', { type: 'image/svg+xml' })], 'plant'))()")
+    expect "added, and the empty one said so" (contains said "plant: 1 added" && contains said "empty.svg") said
+    let kept ← js "fetch('icons/plant.json').then(r => r.json()).then(j => JSON.stringify(j.icons['my-tank']))"
+    expect "kept on the server with its size, moved to 0,0, its style's width as an attribute"
+      (contains kept "translate(-10,-10)" && contains kept "stroke-width=\\\"2\\\"" && contains kept "\"width\":48" &&
+       !contains kept "script" && !contains kept "onclick" && !contains kept "<text") kept
+    let listed ← js "fetch('api/icons').then(r => r.json()).then(j => j.packs.map(p => p.prefix).join(','))"
+    expect "listed with the packs" (contains listed "plant" && contains listed "cloud") listed
+    let shownNow ← js "(() => { const h = document.querySelector('.lib-head[data-group=\"plant\"]'); return h ? String(!h.nextElementSibling.hidden) : 'none' })()"
+    expectEq "its group is open in the library" shownNow "true"
+    let (ix, iy) ← center ".lib-item[data-value=\"plant:my-tank\"]"
+    clickAt ix iy
+    waitCode "icon: \"plant:my-tank\""
+    settled
+    expectEq "nothing ran" (← js "String(!!window.__pwned)") "false"
+    let refused ← js ("fetch('api/icons', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ prefix: 'cloud', icons: { x: { body: '<path d=\"M0 0\"/>' } } }) }).then(r => String(r.status))")
+    expectEq "a built-in pack cannot be taken over" refused "400"
+    let bad ← js ("fetch('api/icons', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ prefix: 'plant', icons: { y: { body: '<script>1</script>' } } }) }).then(r => String(r.status))")
+    expectEq "a script is refused by the server" bad "400"
+  ,
+  it "a pack's shared size is kept with each icon, so it draws within its box" do
+    let st ← js ("fetch('api/icons', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ pack: { prefix: 'sized', width: 48, height: 32, icons: { box: { body: '<rect x=\"0\" y=\"0\" width=\"48\" height=\"32\" fill=\"currentColor\"/>' } } } }) }).then(r => String(r.status))")
+    expectEq "added" st "200"
+    discard <| js "(async () => { await loadIcons(); return 'ok' })()"
+    let box ← js ("(() => { const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); document.body.appendChild(sv);" ++
+      " window.__drawIcon(sv, 'sized:box'); const b = sv.querySelector('.icon').getBBox(); const m = sv.querySelector('.icon').getCTM();" ++
+      " const w = b.width * m.a, h = b.height * m.d; sv.remove(); return Math.round(w) + 'x' + Math.round(h) })()")
+    expectEq "48 by 32 drawn in a 24 box: 24 by 16" box "24x16"
+  ,
+  it "a page already open learns of a pack added on another, and draws the symbol placed with it" do
+    discard <| js ("(async () => { const f = document.createElement('iframe'); f.id = 'other'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:900px;height:600px';" ++
+      " f.src = location.pathname + '#symbols'; document.body.appendChild(f);" ++
+      " for (let i = 0; i < 100; i++) { try { if (f.contentWindow.eval('S.scene && S.name === \"symbols\" && Object.keys(S.icons).length > 2')) return 'ok' } catch (_) {}" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'no' })()")
+    let svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\"/><path d=\"M6 12h12\" stroke=\"currentColor\"/></svg>"
+    let said ← js ("(async () => addSymbolFiles([new File([" ++ jsLit svg ++ "], 'valve.svg', { type: 'image/svg+xml' })], 'fluid'))()")
+    expect "added here" (contains said "fluid: 1 added") said
+    let listed ← js ("(async () => { const d = document.getElementById('other').contentWindow.document;" ++
+      " for (let i = 0; i < 150; i++) { if (d.querySelector('.lib-item[data-value=\"fluid:valve\"]')) return 'yes';" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no' })()")
+    expectEq "the other page's library gains it before anything uses it" listed "yes"
+    discard <| js "(async () => { await addIcon('fluid:valve', 'valve', 120, 260, null); return 'ok' })()"
+    waitCode "icon: \"fluid:valve\""
+    settled
+    let there ← js ("(async () => { const w = document.getElementById('other').contentWindow; const d = w.document; let j = {};" ++
+      " for (let i = 0; i < 150; i++) {" ++
+      " j = { pack: !!w.eval('S.icons').fluid, lib: !!d.querySelector('.lib-item[data-value=\"fluid:valve\"]')," ++
+      " placed: String(w.eval('S.source') || '').includes('fluid:valve'), drawn: d.querySelectorAll('.node .icon circle').length," ++
+      " missing: d.querySelectorAll('.node .missing-icon').length };" ++
+      " if (j.pack && j.lib && j.placed && j.drawn > 0 && j.missing === 0) return 'ok ' + JSON.stringify(j);" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no ' + JSON.stringify(j) + ' ' + w.eval('S.iconsAt') })()")
+    expect "the other page has the pack, lists it, and draws the symbol (not a missing icon)" (there.startsWith "ok") there
+    discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
+  ,
+  it "a pack whose fetch failed once on an open page is fetched again, without a reload" do
+    discard <| js ("(async () => { const f = document.createElement('iframe'); f.id = 'other'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:900px;height:600px';" ++
+      " f.src = location.pathname + '#symbols'; document.body.appendChild(f);" ++
+      " for (let i = 0; i < 100; i++) { try { if (f.contentWindow.eval('S.scene && S.name === \"symbols\" && Object.keys(S.icons).length > 2')) return 'ok' } catch (_) {}" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'no' })()")
+    /- The other page's first fetch of the new pack fails. -/
+    discard <| js ("(() => { const w = document.getElementById('other').contentWindow; const f0 = w.fetch.bind(w); w.__failed = 0;" ++
+      " w.fetch = (u, o) => { if (String(u).includes('icons/retry.json') && !w.__failed) { w.__failed = 1; return Promise.reject(new TypeError('down')) } return f0(u, o) }; return 'ok' })()")
+    let svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\"/></svg>"
+    let said ← js ("(async () => addSymbolFiles([new File([" ++ jsLit svg ++ "], 'again.svg', { type: 'image/svg+xml' })], 'retry'))()")
+    expect "added here" (contains said "retry: 1 added") said
+    let got ← js ("(async () => { const w = document.getElementById('other').contentWindow; const d = w.document;" ++
+      " for (let i = 0; i < 100; i++) { if (w.__failed && d.querySelector('.lib-item[data-value=\"retry:again\"]')) return 'yes';" ++
+      " await new Promise(res => setTimeout(res, 100)) } return 'no ' + w.__failed + ' ' + w.eval('S.iconsAt') })()")
+    expectEq "the failed fetch was made, and tried again until the library has it" got "yes"
+    discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
 ]
 
 end DiagramBrowserSpec
