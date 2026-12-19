@@ -1,9 +1,13 @@
-import LeanTea.Auth
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
-import LeanTea.Crypto.Password
-import LeanTea.Crypto.Native
-import Lean.Data.Json
+module
+
+public import LeanTea.Auth
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+public import LeanTea.Crypto.Password
+public import LeanTea.Crypto.Native
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Auth.Passkey — WebAuthn / FIDO2 server logic
 
@@ -124,7 +128,7 @@ shell-out path to convert COSE EC2 → PEM. -/
 /-- Skim the attestation object for the credId (raw) and the credPubKey
     (PEM-converted by `openssl`). Hands back a `StoredCredential`
     ready to insert into the user's credentials table. -/
-def extractCredential (attestationObj : ByteArray) (rpId : String)
+def extractCredential (attestationObj : ByteArray) (_rpId : String)
     : IO (Except String StoredCredential) := do
   -- This is a stub for the COSE → PEM conversion. Production:
   --   * Decode CBOR top-level map to find `authData`.

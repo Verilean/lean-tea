@@ -1,6 +1,10 @@
-import LeanTea
-import LeanJs.Parser
-import LeanJs.Codegen
+module
+
+public import LeanTea
+public import LeanJs.Parser
+public import LeanJs.Codegen
+
+public section
 
 /-! # Chapter 3 — Writing browser code
 

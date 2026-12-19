@@ -1,6 +1,10 @@
-import LeanTea.Html
-import Lean.Data.Json
-import Lean.Data.Json.FromToJson
+module
+
+public import LeanTea.Html
+public import Lean.Data.Json
+public import Lean.Data.Json.FromToJson
+
+public section
 
 namespace LeanTea
 

@@ -1,12 +1,16 @@
-import LeanTea
-import LeanTea.Html.Safe
-import LeanTea.Net.SafePath
-import LeanTea.Net.SafeRedirect
-import LeanTea.Net.Csp
-import LeanTea.Os.SafeCmd
-import LeanTea.Form.Csrf
-import LeanTea.StateMachine
-import StateMachine.Order
+module
+
+public import LeanTea
+public import LeanTea.Html.Safe
+public import LeanTea.Net.SafePath
+public import LeanTea.Net.SafeRedirect
+public import LeanTea.Net.Csp
+public import LeanTea.Os.SafeCmd
+public import LeanTea.Form.Csrf
+public import LeanTea.StateMachine
+public import StateMachine.Order
+
+public section
 
 /-! # examples/Tests/SecuritySpec.lean — one binary for the
     construction-time security guarantees.

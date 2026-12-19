@@ -1,6 +1,10 @@
-import LeanTea
-import Breezehollow.Game
-import LeanJs.Typed
+module
+
+public import LeanTea
+public import Breezehollow.Game
+public import LeanJs.Typed
+
+public section
 
 /-! # breezehollow_spec — offline checks for the Breezehollow demo
 

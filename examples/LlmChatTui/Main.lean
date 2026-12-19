@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Tui
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import LeanTea.Tui
+public import Lean.Data.Json
+
+public section
 
 /-! # llm_chat_tui — chat UX built on the LeanTea.Tui widget kit
 

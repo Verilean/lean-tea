@@ -1,7 +1,13 @@
-import Lean
-import LeanJs.Parser
-import LeanJs.Includes
-import LeanJs.Codegen
+module
+
+public import Lean
+public import LeanJs.Parser
+public import LeanJs.Includes
+public import LeanJs.Codegen
+public meta import LeanJs.Includes
+public meta import LeanJs.Codegen
+
+public section
 
 /-! # Compile a `.leanjs` file when the Lean code is built
 
@@ -47,12 +53,22 @@ def compileFile (file : System.FilePath) : IO (Except String String) := do
     | .ok prog =>
       return (Codegen.compileChecked prog).mapError fun e => s!"LeanJs ({file}): {e}"
 
+meta def compileFileForElab (file : System.FilePath) : IO (Except String String) := do
+  let src ← IO.FS.readFile file
+  match Parser.parseProgramString src with
+  | .error e => return .error s!"LeanJs ({file}): {e}"
+  | .ok prog =>
+    match ← (Includes.resolve file.toString prog).toBaseIO with
+    | .error e => return .error s!"LeanJs ({file}): {e}"
+    | .ok prog =>
+      return (Codegen.compileChecked prog).mapError fun e => s!"LeanJs ({file}): {e}"
+
 /-- `leanjs_file% "path.leanjs"`: the file compiled to JavaScript, at build time. -/
 elab "leanjs_file% " path:str : term => do
   let some dir := (System.FilePath.mk (← getFileName)).parent
     | throwError "leanjs_file%: no directory for {← getFileName}"
   let file := (dir / path.getString).normalize
-  match ← (compileFile file).toBaseIO with
+  match ← (compileFileForElab file).toBaseIO with
   | .error e => throwError "leanjs_file%: cannot read {file}: {toString e}"
   | .ok (.error e) => throwError e
   | .ok (.ok js) => return mkStrLit js

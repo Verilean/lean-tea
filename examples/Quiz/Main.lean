@@ -1,5 +1,9 @@
-import LeanTea
-import English.QuizData
+module
+
+public import LeanTea
+public import English.QuizData
+
+public section
 
 open LeanTea
 

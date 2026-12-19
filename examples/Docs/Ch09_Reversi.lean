@@ -1,9 +1,13 @@
-import LeanTea
-import LeanJs.Parser
-import LeanJs.Codegen
-import LeanJs.Eval
-import LeanJs.LeanEmit
-import Reversi.Game
+module
+
+public import LeanTea
+public import LeanJs.Parser
+public import LeanJs.Codegen
+public import LeanJs.Eval
+public import LeanJs.LeanEmit
+public import Reversi.Game
+
+public section
 
 /-! # Chapter 9 — Reversi end-to-end
 

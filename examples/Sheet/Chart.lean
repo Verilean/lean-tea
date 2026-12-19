@@ -1,5 +1,9 @@
-import LeanTea
-import Sheet.Formula
+module
+
+public import LeanTea
+public import Sheet.Formula
+
+public section
 
 /-! # Sheet.Chart — bar, line and pie charts as inline SVG.
 

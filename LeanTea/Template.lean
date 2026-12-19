@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Template — `{{var}}` substitution + `{{#each}}` blocks
 
 The framework's typed `LeanTea.Html` AST is the right tool for HTML

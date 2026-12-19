@@ -1,6 +1,10 @@
-import LeanTea
-import Sheet.Formula
-import Sheet.Chart
+module
+
+public import LeanTea
+public import Sheet.Formula
+public import Sheet.Chart
+
+public section
 
 /-! # Sheet — a spreadsheet written in Lean.
 

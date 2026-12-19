@@ -1,4 +1,8 @@
-import LeanTea.Crypto.Sha256
+module
+
+public import LeanTea.Crypto.Sha256
+
+public section
 
 /-! # LeanTea.Crypto.Hmac — HMAC-SHA256 (RFC 2104)
 

@@ -1,5 +1,9 @@
-import LeanTea
-import Std.Async.Timer
+module
+
+public import LeanTea
+public import Std.Async.Timer
+
+public section
 
 /-! # http_framing_spec
 

@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Net.S3Server
+module
+
+public import LeanTea
+public import LeanTea.Net.S3Server
+
+public section
 
 /-! # s3_serve — S3-compatible object storage in Lean
 

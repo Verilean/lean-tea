@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # examples/BenchServer/Main.lean — micro handler for the perf harness
 

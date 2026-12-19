@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Net.WebDav
+module
+
+public import LeanTea
+public import LeanTea.Net.WebDav
+
+public section
 
 /-! # webdav_serve — expose a directory over WebDAV
 

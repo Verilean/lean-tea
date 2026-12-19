@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # Minimal CSS DSL
 
 Same idea as `LeanTea.Html` and `LeanTea.Js`: a small AST with a

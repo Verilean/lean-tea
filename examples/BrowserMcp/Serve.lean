@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # browser_mcp_serve — MCP server that drives a real browser
 

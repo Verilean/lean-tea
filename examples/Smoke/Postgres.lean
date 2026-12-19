@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Persist.Postgres
-import LeanTea.LSpec
+module
+
+public import LeanTea
+public import LeanTea.Persist.Postgres
+public import LeanTea.LSpec
+
+public section
 
 /-! # postgres_smoke — round-trip the Postgres driver against a live DB
 

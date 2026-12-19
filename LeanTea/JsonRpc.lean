@@ -1,7 +1,11 @@
-import Lean.Data.Json
-import LeanTea.Net.Http
-import LeanTea.Net.Server
-import LeanTea.Auth
+module
+
+public import Lean.Data.Json
+public import LeanTea.Net.Http
+public import LeanTea.Net.Server
+public import LeanTea.Auth
+
+public section
 
 /-! # JSON-RPC 2.0 + a tiny JSON Schema
 

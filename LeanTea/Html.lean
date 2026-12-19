@@ -1,3 +1,7 @@
+module
+
+public section
+
 namespace LeanTea
 
 /-- Minimal HTML AST. `text` content is HTML-escaped on render. -/

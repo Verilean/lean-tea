@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # ws_echo_serve — WebSocket server used by `websocket_spec`
 

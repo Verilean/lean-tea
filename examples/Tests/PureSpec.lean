@@ -1,16 +1,20 @@
-import LeanTea
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Hmac
-import LeanTea.Crypto.Pbkdf2
-import LeanTea.Crypto.Base64
-import LeanTea.Crypto.Password
-import LeanTea.Crypto.Jwt
-import LeanTea.Crypto.Native
-import LeanTea.Auth.Saml
-import LeanTea.Auth.Security
-import Lean.Data.Json
-import Sheet.App
-import Sheet.Store
+module
+
+public import LeanTea
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Hmac
+public import LeanTea.Crypto.Pbkdf2
+public import LeanTea.Crypto.Base64
+public import LeanTea.Crypto.Password
+public import LeanTea.Crypto.Jwt
+public import LeanTea.Crypto.Native
+public import LeanTea.Auth.Saml
+public import LeanTea.Auth.Security
+public import Lean.Data.Json
+public import Sheet.App
+public import Sheet.Store
+
+public section
 
 /-! # examples/Tests/PureSpec.lean — pure-Lean subsystems in one binary.
 

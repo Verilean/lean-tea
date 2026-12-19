@@ -1,5 +1,9 @@
-import LeanTea.Crypto.Sha1
-import LeanTea.Crypto.Base64
+module
+
+public import LeanTea.Crypto.Sha1
+public import LeanTea.Crypto.Base64
+
+public section
 
 /-! # LeanTea.Net.WebSocketFrame — RFC 6455 frame codec (pure)
 

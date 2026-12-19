@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.LSpec — a minimal LSpec-shaped test harness
 
 The Lean ecosystem has a real LSpec library (lecopivo/LSpec). We
@@ -50,7 +54,7 @@ structure Counts where
   deriving Inhabited
 
 private partial def go (depth : Nat) (s : LSpec) : StateT Counts IO Unit := do
-  let indent := String.mk (List.replicate (depth * 2) ' ')
+  let indent := String.ofList (List.replicate (depth * 2) ' ')
   match s with
   | .it name passed detail =>
     if passed then

@@ -1,5 +1,9 @@
-import LeanTea
-import Breezehollow.Game
+module
+
+public import LeanTea
+public import Breezehollow.Game
+
+public section
 
 /-! # breezehollow — an anime-style open-world demo on three.js
 

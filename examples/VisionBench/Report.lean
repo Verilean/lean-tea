@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # vision_bench_report — results.jsonl → comparison HTML
 

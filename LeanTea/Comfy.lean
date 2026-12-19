@@ -1,5 +1,9 @@
-import LeanTea.Net.HttpClient
-import Lean.Data.Json
+module
+
+public import LeanTea.Net.HttpClient
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Comfy — minimal ComfyUI HTTP client
 

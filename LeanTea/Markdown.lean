@@ -1,8 +1,12 @@
-import LeanTea.Markdown.Ast
-import LeanTea.Markdown.Inline
-import LeanTea.Markdown.Parser
-import LeanTea.Markdown.Render
-import LeanTea.Markdown.Theme
+module
+
+public import LeanTea.Markdown.Ast
+public import LeanTea.Markdown.Inline
+public import LeanTea.Markdown.Parser
+public import LeanTea.Markdown.Render
+public import LeanTea.Markdown.Theme
+
+public section
 
 /-! # LeanTea.Markdown — top-level entry points
 

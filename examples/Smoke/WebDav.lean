@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Net.HttpClient
-import LeanTea.LSpec
+module
+
+public import LeanTea
+public import LeanTea.Net.HttpClient
+public import LeanTea.LSpec
+
+public section
 
 /-! # webdav_smoke — round-trip the WebDAV server via HttpClient
 

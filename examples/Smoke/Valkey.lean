@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Net.Valkey
-import LeanTea.LSpec
+module
+
+public import LeanTea
+public import LeanTea.Net.Valkey
+public import LeanTea.LSpec
+
+public section
 
 /-! # valkey_smoke — round-trip the Valkey client against a live server
 

@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # examples/Tests/VisionSpec.lean — offline checks for LeanTea.Vision
 

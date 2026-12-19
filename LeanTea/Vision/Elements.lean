@@ -1,5 +1,9 @@
-import LeanTea.Vision.Ground
-import LeanTea.Vision.Ocr
+module
+
+public import LeanTea.Vision.Ground
+public import LeanTea.Vision.Ocr
+
+public section
 
 /-! # LeanTea.Vision.Elements — the screen as a list of things to click
 

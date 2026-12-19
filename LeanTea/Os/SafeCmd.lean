@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Os.SafeCmd — process invocation that can't get shell-injected
 
 Closes **OS Command Injection** (IPA 「安全なウェブサイトの作り方」§3.3,

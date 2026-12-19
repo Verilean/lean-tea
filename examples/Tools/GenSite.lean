@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Site
+module
+
+public import LeanTea
+public import LeanTea.Site
+
+public section
 
 /-! # gen_site — render docs/*.md to docs-site/*.html
 

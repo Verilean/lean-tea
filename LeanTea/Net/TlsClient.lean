@@ -1,4 +1,8 @@
-import LeanTea.Net.HttpClient
+module
+
+public import LeanTea.Net.HttpClient
+
+public section
 
 /-! # LeanTea.Net.TlsClient — HTTPS/1.1 client over OpenSSL
 

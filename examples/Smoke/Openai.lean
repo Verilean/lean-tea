@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! Smoke test for `LeanTea.Llm.Openai`.
 

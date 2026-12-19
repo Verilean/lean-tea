@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Markdown.Ast
 
 A focused subset of CommonMark, chosen so that every `docs/*.md`

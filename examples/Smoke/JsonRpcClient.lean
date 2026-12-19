@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 open Lean (Json)
 open LeanTea.JsonRpc

@@ -1,4 +1,8 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Llm.Policy — interactive allow/deny rules for MCP tool calls
 

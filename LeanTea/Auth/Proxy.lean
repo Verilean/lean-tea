@@ -1,6 +1,10 @@
-import LeanTea.Auth.OAuth2
-import LeanTea.Net.HttpClient
-import LeanTea.Net.Server
+module
+
+public import LeanTea.Auth.OAuth2
+public import LeanTea.Net.HttpClient
+public import LeanTea.Net.Server
+
+public section
 
 /-! # LeanTea.Auth.Proxy — a sign-in proxy in front of a local HTTP service
 

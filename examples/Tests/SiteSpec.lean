@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Site
+module
+
+public import LeanTea
+public import LeanTea.Site
+
+public section
 
 /-! # site_spec — LeanTea.Site against a fixture site
 

@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Os.PrivateFile — files only their owner can read (0600)
 
 For tokens, credentials, session stores and anything else other users on

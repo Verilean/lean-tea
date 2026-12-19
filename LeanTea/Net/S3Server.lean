@@ -1,9 +1,13 @@
-import LeanTea.Net.Http
-import LeanTea.Cloud.S3
-import LeanTea.Crypto.Hmac
-import LeanTea.Crypto.Password
-import Lean.Data.Json
-import Std.Time
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Cloud.S3
+public import LeanTea.Crypto.Hmac
+public import LeanTea.Crypto.Password
+public import Lean.Data.Json
+public import Std.Time
+
+public section
 
 /-! # LeanTea.Net.S3Server — a small S3-compatible object store
 
@@ -87,7 +91,7 @@ def xmlEscape (s : String) : String :=
 def validBucket (b : String) : Bool :=
   3 ≤ b.length && b.length ≤ 63 &&
   b.all (fun c => c.isLower || c.isDigit || c == '-' || c == '.') &&
-  (b.get 0).isAlphanum && (b.back).isAlphanum
+  (String.Pos.Raw.get b 0).isAlphanum && (b.back).isAlphanum
 
 /-- Days since 1970-01-01 → (year, month, day), proleptic Gregorian. -/
 def civilFromDays (z : Int) : Int × Nat × Nat :=

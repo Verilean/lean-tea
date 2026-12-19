@@ -1,4 +1,8 @@
-import LeanTea.Agent.Script
+module
+
+public import LeanTea.Agent.Script
+
+public section
 
 /-! # LeanTea.Agent.ScriptText — a script as lines of text
 

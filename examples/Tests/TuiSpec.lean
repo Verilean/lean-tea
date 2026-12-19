@@ -1,5 +1,9 @@
-import LeanTea
-import LeanTea.Tui
+module
+
+public import LeanTea
+public import LeanTea.Tui
+
+public section
 
 /-! # examples/Tests/TuiSpec.lean — pure tests for the LeanTea.Tui widget kit
 

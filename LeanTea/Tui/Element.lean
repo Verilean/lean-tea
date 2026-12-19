@@ -1,5 +1,9 @@
-import LeanTea.Tui.Core
-import LeanTea.Tui.Combinator
+module
+
+public import LeanTea.Tui.Core
+public import LeanTea.Tui.Combinator
+
+public section
 
 /-! # LeanTea.Tui.Element — button / input / panel / listView
 

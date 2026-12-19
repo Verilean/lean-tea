@@ -1,5 +1,9 @@
-import LeanTea.Cmd
-import LeanTea.Sub
+module
+
+public import LeanTea.Cmd
+public import LeanTea.Sub
+
+public section
 
 namespace LeanTea
 

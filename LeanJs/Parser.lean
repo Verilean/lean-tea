@@ -1,5 +1,9 @@
-import Std.Internal.Parsec
-import LeanJs.Ast
+module
+
+public import Std.Internal.Parsec
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.Parser — `Std.Internal.Parsec` combinators
 

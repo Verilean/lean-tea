@@ -1,7 +1,11 @@
-import Std.Async.TCP
-import Std.Net
-import Lean.Data.Json
-import Lean.Data.Json.FromToJson
+module
+
+public import Std.Async.TCP
+public import Std.Net
+public import Lean.Data.Json
+public import Lean.Data.Json.FromToJson
+
+public section
 
 open Lean (Json ToJson toJson)
 

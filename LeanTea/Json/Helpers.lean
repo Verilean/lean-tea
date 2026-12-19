@@ -1,4 +1,8 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Json.Helpers — terse defaults-with-fallback accessors
 

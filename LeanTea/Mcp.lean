@@ -1,8 +1,12 @@
-import Lean.Data.Json
-import LeanTea.Net.Http
-import LeanTea.Net.Server
-import LeanTea.Net.HttpClient
-import LeanTea.Crypto.Password
+module
+
+public import Lean.Data.Json
+public import LeanTea.Net.Http
+public import LeanTea.Net.Server
+public import LeanTea.Net.HttpClient
+public import LeanTea.Crypto.Password
+
+public section
 
 /-! # LeanTea.Mcp — common surface for our MCP servers
 

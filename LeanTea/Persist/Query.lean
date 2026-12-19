@@ -1,4 +1,8 @@
-import LeanTea.Persist.Store
+module
+
+public import LeanTea.Persist.Store
+
+public section
 
 /-! # Typed query DSL for Repo
 
@@ -91,7 +95,7 @@ partial def compile : Filter E → (String × Array String)
   | .cmp op col v       => (s!"{col} {op} ?", #[v])
   | .isNull col         => (s!"{col} IS NULL", #[])
   | .notNull col        => (s!"{col} IS NOT NULL", #[])
-  | .inList col []      => ("0", #[])  -- IN () is invalid; never matches
+  | .inList _col []      => ("0", #[])  -- IN () is invalid; never matches
   | .inList col vs      =>
     let qs := String.intercalate "," (vs.map (fun _ => "?"))
     (s!"{col} IN ({qs})", vs.toArray)

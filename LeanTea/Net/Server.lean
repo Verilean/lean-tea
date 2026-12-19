@@ -1,10 +1,14 @@
-import LeanTea.Net.Http
-import LeanTea.Net.WebSocketServer
-import LeanTea.Net.Transport
-import LeanTea.Net.Sock
-import Std.Async.TCP
-import Std.Net
-import Std.Async.Timer
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Net.WebSocketServer
+public import LeanTea.Net.Transport
+public import LeanTea.Net.Sock
+public import Std.Async.TCP
+public import Std.Net
+public import Std.Async.Timer
+
+public section
 
 /-! # TCP server loop driving the HTTP handler
 
@@ -96,7 +100,7 @@ structure Limits where
   sendTimeoutMs : Nat := 30000
   /-- Largest request, head and body, read before the handler runs; a
       larger `Content-Length` is answered `413` before its body is read. -/
-  maxRequestBytes : Nat := maxRequestBytes
+  maxRequestBytes : Nat := 8 * 1024 * 1024
   deriving Inhabited
 
 /-- Read until `acc` holds one whole request. The deadline is absolute:

@@ -1,6 +1,10 @@
-import LeanJs.Ast
-import LeanJs.Check
-import LeanTea
+module
+
+public import LeanJs.Ast
+public import LeanJs.Check
+public import LeanTea
+
+public section
 
 /-! # LeanJs.Codegen — walk the Lean-subset AST, emit JavaScript
 

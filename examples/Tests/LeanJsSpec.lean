@@ -1,13 +1,17 @@
-import LeanTea
-import LeanJs.Ast
-import LeanJs.Parser
-import LeanJs.Codegen
-import LeanJs.Eval
-import LeanJs.JsParser
-import LeanJs.LeanEmit
-import LeanJs.Includes
-import LeanJs.Typed
-import LeanJs.Embed
+module
+
+public import LeanTea
+public import LeanJs.Ast
+public import LeanJs.Parser
+public import LeanJs.Codegen
+public import LeanJs.Eval
+public import LeanJs.JsParser
+public import LeanJs.LeanEmit
+public import LeanJs.Includes
+public import LeanJs.Typed
+public import LeanJs.Embed
+
+public section
 
 /-! # examples/Tests/LeanJsSpec.lean — LSpec tests for the Fay pipeline
 

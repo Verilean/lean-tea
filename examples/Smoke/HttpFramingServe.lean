@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # http_framing_serve — one HTTP backend, for `http_framing_spec`
 

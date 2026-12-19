@@ -1,4 +1,8 @@
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Net.SafeRedirect — open-redirect-proof 302 responses
 

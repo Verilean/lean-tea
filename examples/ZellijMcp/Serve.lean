@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # zellij_mcp_serve — MCP server driving `zellij` for AI pane orchestration
 

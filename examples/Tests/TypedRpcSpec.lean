@@ -1,7 +1,11 @@
-import LeanTea
-import LeanJs.Parser
-import LeanJs.TypeCheck
-import Tests.TypedRpcApi
+module
+
+public import LeanTea
+public import LeanJs.Parser
+public import LeanJs.TypeCheck
+public import Tests.TypedRpcApi
+
+public section
 
 /-! # TypedRpcSpec — end-to-end typed RPC
 

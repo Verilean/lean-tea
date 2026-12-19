@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 open LeanTea.Mysql
 open LeanTea.Persist
