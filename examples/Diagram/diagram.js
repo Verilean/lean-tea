@@ -7,6 +7,9 @@
 // made meanwhile elsewhere is never written over.
 
 const SVGNS = 'http://www.w3.org/2000/svg'
+// The namespace of the diagram's text written into an exported SVG.
+const EMBED_NS = 'urn:lean-tea:diagram'
+const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
 const GRID = 20
 const SHAPES = [
   ['rect', 'Box'], ['round', 'Rounded'], ['stadium', 'Pill'], ['decision', 'Decision'],
@@ -220,6 +223,8 @@ function build () {
   tb.innerHTML =
     '<select id="pick" title="Diagram"></select>' +
     '<button id="new" title="New diagram">New</button>' +
+    '<button id="import" title="Open an SVG exported from here (Export SVG) as a diagram again">Open SVG…</button>' +
+    '<input id="import-file" type="file" accept=".svg,image/svg+xml" hidden>' +
     '<span class="sep"></span><span class="palette" id="palette"></span>' +
     '<button id="tool-line" title="Draw a line joining no boxes (a waveform, a mark): click each point, double-click or Enter to end, Esc to stop; Shift for any angle">Line</button>' +
     '<span class="sep"></span>' +
@@ -434,6 +439,12 @@ function build () {
   $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
+  $('import').addEventListener('click', () => $('import-file').click())
+  $('import-file').addEventListener('change', e => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (f) importSvg(f)
+  })
   $('pick').addEventListener('change', e => open(e.target.value))
   $('keep').addEventListener('click', keepMine)
   $('take').addEventListener('click', takeTheirs)
@@ -535,12 +546,14 @@ function showOthers () {
   }
 }
 
+// False when it was not opened: changes here were kept, or another
+// diagram was opened meanwhile.
 async function open (name) {
   const untouched = S.rev === 0 && S.source === 'flowchart TB\n'
   if (S.source !== S.saved && !untouched && !confirm('This diagram has changes not saved yet. Leave it?')) {
     $('pick').value = S.name
     history.replaceState(null, '', '#' + encodeURIComponent(S.name))
-    return
+    return false
   }
   S.name = name
   // A line half drawn belongs to the diagram it was drawn on.
@@ -549,7 +562,7 @@ async function open (name) {
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('api/get?name=' + encodeURIComponent(name))
   // Another diagram was opened while this one was on its way.
-  if (S.opened !== me) return
+  if (S.opened !== me) return false
   S.rev = r.json.rev || 0
   S.by = r.json.by
   S.source = S.saved = r.json.source || ''
@@ -570,6 +583,7 @@ async function open (name) {
   await loadProposals()
   watch()
   setStatus(S.rev ? 'Saved' : 'New')
+  return S.opened === me
 }
 
 // Nothing typed here that is not saved: a new diagram nobody has
@@ -671,8 +685,40 @@ async function rejectProposal () {
 async function newDiagram () {
   const n = prompt('Name of the new diagram (letters, digits, - _ .)', '')
   if (!n) return
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(n)) { alert('Letters, digits, - _ and . only'); return }
+  if (!NAME_RE.test(n)) { alert('Letters, digits, - _ and . only'); return }
   await open(n)
+}
+
+// The diagram written into an SVG by Export SVG: {name, source}, or
+// null when the file holds none. The file is only parsed, never shown
+// or run, and what it holds is taken as text typed into the page.
+function embeddedDiagram (text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+  if (doc.getElementsByTagName('parsererror').length) return null
+  if (doc.documentElement.namespaceURI !== SVGNS || doc.documentElement.localName !== 'svg') return null
+  const ds = doc.getElementsByTagNameNS(EMBED_NS, 'diagram')
+  if (ds.length !== 1) return null
+  const source = ds[0].textContent
+  if (!source.trim()) return null
+  return { name: ds[0].getAttribute('name') || '', source }
+}
+
+// Open an exported SVG as a diagram again: under a name asked for (the
+// one it was exported from at first), as a new revision when the name
+// is taken, so what was there before stays in History.
+async function importSvg (file) {
+  if (file.size > 8 * 1024 * 1024) { alert('That file is too large to open.'); return }
+  const d = embeddedDiagram(await file.text())
+  if (!d) { alert('This SVG holds no diagram. Only a whole diagram exported from here (Export SVG) can be opened again.'); return }
+  const guess = NAME_RE.test(d.name) ? d.name : iconFileName(file.name)
+  const n = prompt('Open it as (letters, digits, - _ .)', guess)
+  if (!n) return
+  if (!NAME_RE.test(n)) { alert('Letters, digits, - _ and . only'); return }
+  const g = await api('api/get?name=' + encodeURIComponent(n))
+  if (g.json.rev && g.json.source !== d.source &&
+      !confirm('"' + n + '" already exists. Replace it with the drawing in the file? What is there now stays in History.')) return
+  if (!(await open(n))) return
+  setSource(d.source)
 }
 
 function scheduleSave () {
@@ -2042,6 +2088,16 @@ function standaloneSvg (onlySel) {
   copy.querySelectorAll('.outline').forEach(n => n.remove())
   const bg = el('rect', { x: b.x - pad, y: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2, fill: '#ffffff' })
   copy.insertBefore(bg, copy.firstChild.nextSibling)
+  // The whole diagram carries its text, so the picture can be opened
+  // again (Open SVG…) wherever it was put: viewers of the image ignore it.
+  if (!onlySel) {
+    const md = document.createElementNS(SVGNS, 'metadata')
+    const d = document.createElementNS(EMBED_NS, 'ltd:diagram')
+    d.setAttribute('name', S.name); d.setAttribute('version', '1')
+    d.textContent = S.source
+    md.appendChild(d)
+    copy.insertBefore(md, copy.firstChild)
+  }
   return { text: new XMLSerializer().serializeToString(copy), w: b.w + pad * 2, h: b.h + pad * 2 }
 }
 

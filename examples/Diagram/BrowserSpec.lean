@@ -1169,6 +1169,39 @@ def spec : Spec := group "Diagram editor in a browser" [
       " await new Promise(res => setTimeout(res, 100)) } return 'no ' + w.__failed + ' ' + w.eval('S.iconsAt') })()")
     expectEq "the failed fetch was made, and tried again until the library has it" got "yes"
     discard <| js "(() => { document.getElementById('other').remove(); return 'ok' })()"
+  ,
+  it "an exported SVG carries the diagram's text, and opens again as a diagram" do
+    let first ← js "S.name"
+    let source ← js "S.source"
+    let svg ← js "window.__exportSvg(false)"
+    expect "the text is written in" (contains svg "urn:lean-tea:diagram") (svg.take 300).toString
+    let back ← js ("(() => { const d = embeddedDiagram(" ++ jsLit svg ++ "); return String(d.name === " ++ jsLit first ++
+      " && d.source === " ++ jsLit source ++ ") })()")
+    expectEq "read back as it was" back "true"
+    let part ← js "(() => { S.sel = new Set([S.scene.nodes[0].id]); const t = window.__exportSvg(true); S.sel.clear(); return t })()"
+    expect "a selection carries no text (it is only part of the picture)" (!contains part "urn:lean-tea:diagram")
+    /- Opened under a new name: saved there with the same text. -/
+    let said ← js ("(async () => { const asked = []; window.prompt = (q, d) => { asked.push(d); return 'fromsvg' };" ++
+      " window.confirm = () => { asked.push('confirm'); return true };" ++
+      " await importSvg(new File([" ++ jsLit svg ++ "], 'picture.svg', { type: 'image/svg+xml' }));" ++
+      " for (let i = 0; i < 100; i++) { const g = await (await fetch('api/get?name=fromsvg')).json();" ++
+      " if (g.rev) return asked.join(',') + '|' + S.name + '|' + (g.source === " ++ jsLit source ++ ");" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'not saved ' + S.name })()")
+    expectEq "named after the diagram it came from, saved with its text" said (first ++ "|fromsvg|true")
+    /- An existing name is replaced only when that is confirmed. -/
+    let other := "flowchart TB\n  Z[Other]\n"
+    let kept ← js ("(async () => { const f = new File([" ++ jsLit (svg.replace source other) ++ "], 'x.svg');" ++
+      " window.prompt = () => 'fromsvg'; window.confirm = () => false; await importSvg(f);" ++
+      " const g = await (await fetch('api/get?name=fromsvg')).json(); return String(g.source === " ++ jsLit source ++ ") })()")
+    expectEq "kept when not confirmed" kept "true"
+    /- SVGs that hold no diagram open nothing. -/
+    let refused ← js ("(async () => { const said = []; window.alert = m => said.push(m.slice(0, 20)); window.prompt = () => { said.push('asked'); return 'nope' };" ++
+      " await importSvg(new File(['<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>'], 'plain.svg'));" ++
+      " await importSvg(new File(['<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata><d:diagram xmlns:d=\"urn:lean-tea:diagram\"> </d:diagram></metadata></svg>'], 'blank.svg'));" ++
+      " await importSvg(new File(['<html><body>not an svg'], 'page.svg'));" ++
+      " return said.length + ':' + said.every(m => m.startsWith('This SVG holds no')) + ':' + S.name })()")
+    expectEq "three refusals, no name asked, nothing opened" refused "3:true:fromsvg"
+    openAt first ""
 ]
 
 end DiagramBrowserSpec

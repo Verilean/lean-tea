@@ -118,6 +118,26 @@ built), **planned**.
 | 8.1 | Export SVG (styles written in, no grid or handles) and PNG (2×) of the whole diagram or the selection. | done |
 | 8.2 | Copy the Mermaid text. | done |
 | 8.3 | Print: the picture alone. | done |
+| 8.4 | Export SVG of the whole diagram writes its text into the file (`<metadata>`, namespace `urn:lean-tea:diagram`); **Open SVG…** opens such a file as a diagram again, under a name asked for (the one it was exported from at first). A name already taken is replaced only when that is confirmed, as a new revision, so what was there stays in History. A selection's SVG carries no text. A file that holds no diagram is refused, and the text taken from it goes through the same parsing as text typed in. | done |
+
+### Putting a diagram in a README or a wiki page
+
+Pages that show documents (a repository's README, a wiki page) run no
+scripts, so the editor itself cannot be shown there; a picture can.
+Export SVG gives a picture that is also the diagram:
+
+1. Draw the diagram, then **Output… → Export SVG**. The file draws the
+   picture and carries the diagram's text.
+2. Put the file next to the document and show it as an image, for
+   example `![Architecture](docs/architecture.svg)` in Markdown, or
+   attach it to the wiki page as an image.
+3. To change it later, **Open SVG…** in the editor and choose the file:
+   it opens as the diagram it was. Export SVG again and replace the
+   file; a review of the change shows the text that changed in the file.
+
+Icons from a pack added on one server (Add symbols…) are drawn into the
+picture, but opening the file on a server without that pack shows those
+boxes without their icon until the pack is added there too.
 
 ## 9. Quality bar
 
