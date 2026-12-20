@@ -1201,6 +1201,19 @@ def spec : Spec := group "Diagram editor in a browser" [
       " await importSvg(new File(['<html><body>not an svg'], 'page.svg'));" ++
       " return said.length + ':' + said.every(m => m.startsWith('This SVG holds no')) + ':' + S.name })()")
     expectEq "three refusals, no name asked, nothing opened" refused "3:true:fromsvg"
+    /- Made elsewhere between the check and the opening: asked again,
+       kept when not confirmed, replaced when confirmed. -/
+    let race (name answer : String) : StepM String := js ("(async () => { const f0 = window.fetch; let gets = 0, asked = 0;" ++
+      " window.fetch = async (u, o) => { const r = await f0(u, o); if (String(u).includes('api/get?name=" ++ name ++ "') && ++gets === 1)" ++
+      " await f0('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }," ++
+      " body: JSON.stringify({ name: '" ++ name ++ "', source: 'flowchart TB\\n  X[Made elsewhere]\\n', baseRev: 0 }) }); return r };" ++
+      " window.prompt = () => '" ++ name ++ "'; window.confirm = () => { asked++; return " ++ answer ++ " };" ++
+      " try { await importSvg(new File([" ++ jsLit svg ++ "], 'y.svg')) } finally { window.fetch = f0 }" ++
+      " for (let i = 0; i < 100; i++) { const g = await (await f0('api/get?name=" ++ name ++ "')).json();" ++
+      " if (g.rev && (" ++ answer ++ " ? g.source === " ++ jsLit source ++ " : true)) return asked + ':' + (g.source === " ++ jsLit source ++ ");" ++
+      " await new Promise(r => setTimeout(r, 100)) } return 'never ' + asked })()")
+    expectEq "made elsewhere meanwhile: asked, and kept" (← race "svgrace1" "false") "1:false"
+    expectEq "made elsewhere meanwhile: asked, and replaced when confirmed" (← race "svgrace2" "true") "1:true"
     openAt first ""
 ]
 

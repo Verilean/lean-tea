@@ -715,9 +715,15 @@ async function importSvg (file) {
   if (!n) return
   if (!NAME_RE.test(n)) { alert('Letters, digits, - _ and . only'); return }
   const g = await api('api/get?name=' + encodeURIComponent(n))
-  if (g.json.rev && g.json.source !== d.source &&
+  const seen = g.json.rev || 0
+  if (seen && g.json.source !== d.source &&
       !confirm('"' + n + '" already exists. Replace it with the drawing in the file? What is there now stays in History.')) return
   if (!(await open(n))) return
+  // Made or changed elsewhere since it was asked about: asked again about
+  // what is there now. The save is made on the revision opened, so a
+  // change after this one is a conflict, never replaced unasked.
+  if (S.rev !== seen && S.source !== d.source &&
+      !confirm('"' + n + '" was ' + (seen ? 'changed' : 'made') + ' elsewhere just now. Replace it with the drawing in the file? What is there now stays in History.')) return
   setSource(d.source)
 }
 
