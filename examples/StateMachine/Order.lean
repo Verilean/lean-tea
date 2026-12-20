@@ -1,4 +1,8 @@
-import LeanTea.StateMachine
+module
+
+public import LeanTea.StateMachine
+
+public section
 
 /-! # examples/StateMachine/Order.lean — worked example for
     `LeanTea.StateMachine`.

@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 open LeanTea.Persist LeanTea.Persist.Backend
 open LeanTea.Sqlite

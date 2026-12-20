@@ -1,5 +1,9 @@
-import LeanTea.Auth
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Auth
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Auth.Proof — type-level authorisation proofs
 

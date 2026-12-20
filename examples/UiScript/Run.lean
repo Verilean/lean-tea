@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # ui_script — execute a JSON UI script against `browser_mcp_serve`
 

@@ -1,9 +1,13 @@
-import LeanTea.Crypto.Hmac
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
-import LeanTea.Crypto.Password
-import LeanTea.Crypto.Native
-import Lean.Data.Json
+module
+
+public import LeanTea.Crypto.Hmac
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+public import LeanTea.Crypto.Password
+public import LeanTea.Crypto.Native
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Crypto.Jwt — JSON Web Token sign + verify (RFC 7519)
 

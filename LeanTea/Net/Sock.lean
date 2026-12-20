@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Net.Sock — blocking POSIX stream sockets (Unix and TCP)
 
 Bindings over `c/leantea_sock.c`. `Std.Async` has no Unix sockets, and

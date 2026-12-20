@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # Minimal Lean bindings to libsqlite3
 
 The C wrapper lives in `c/leantea_sqlite.c`. Lake compiles it via the

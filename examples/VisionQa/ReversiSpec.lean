@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # vision_qa_reversi — a vision QA test written in plain Lean
 

@@ -1,5 +1,9 @@
-import LeanTea.Net.Http
-import LeanTea.Js
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Js
+
+public section
 
 /-! # LeanTea.Rpc — Servant-flavoured typed RPC
 

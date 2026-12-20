@@ -1,3 +1,7 @@
+module
+
+public section
+
 namespace LeanTea
 
 /-- A subscription describes input the runtime should listen for and

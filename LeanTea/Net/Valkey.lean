@@ -1,6 +1,10 @@
-import Std.Async.TCP
-import Std.Net
-import LeanTea.Persist.Backend
+module
+
+public import Std.Async.TCP
+public import Std.Net
+public import LeanTea.Persist.Backend
+
+public section
 
 /-! # LeanTea.Net.Valkey — pure-Lean Valkey / Redis client (RESP-2)
 

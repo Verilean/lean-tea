@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Net.SafePath — paths that can't escape their workspace
 
 Closes **Path Traversal** (IPA 「安全なウェブサイトの作り方」§3.4,

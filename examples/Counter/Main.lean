@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea.Runtime
+
+public section
 
 open LeanTea
 

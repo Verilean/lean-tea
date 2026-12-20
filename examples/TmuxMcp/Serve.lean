@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! # tmux_mcp_serve — MCP server driving `tmux(1)` for AI test orchestration
 

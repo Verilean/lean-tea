@@ -1,5 +1,9 @@
-import LeanTea.Browser
-import LeanTea.Net.Desktop
+module
+
+public import LeanTea.Browser
+public import LeanTea.Net.Desktop
+
+public section
 
 /-! # LeanTea.Vision.Driver — one surface for browser, desktop and TUI
 

@@ -1,6 +1,10 @@
-import LeanTea.Tui.Core
-import LeanTea.Tui.Combinator
-import LeanTea.Tui.App
+module
+
+public import LeanTea.Tui.Core
+public import LeanTea.Tui.Combinator
+public import LeanTea.Tui.App
+
+public section
 
 /-! # LeanTea.Tui.Test — pure render + key dispatch, no TTY
 

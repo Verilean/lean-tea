@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Crypto.Sha1 — pure-Lean SHA-1 (FIPS 180-4)
 
 Same style as `Sha256.lean`. SHA-1 is cryptographically broken for

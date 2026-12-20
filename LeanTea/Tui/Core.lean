@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Tui.Core — Box, Cell, Style, Key, Widget
 
 A tiny brick-style TUI substrate. The whole rendering model is:

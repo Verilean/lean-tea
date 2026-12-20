@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! HTTPS smoke: a real TLS GET over the OpenSSL client, no curl.
 

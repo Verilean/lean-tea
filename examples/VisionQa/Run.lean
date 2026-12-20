@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # vision_qa — run a UI script with a local VLM as the eyes
 

@@ -1,4 +1,8 @@
-import LeanJs.Ast
+module
+
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.Check — light-weight arity check, runs between parse and codegen
 

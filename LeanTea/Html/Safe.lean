@@ -1,4 +1,8 @@
-import LeanTea.Html
+module
+
+public import LeanTea.Html
+
+public section
 
 /-! # LeanTea.Html.Safe — typed HTML attributes that make XSS unrepresentable
 

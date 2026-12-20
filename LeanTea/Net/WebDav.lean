@@ -1,5 +1,9 @@
-import LeanTea.Net.Http
-import LeanTea.Net.SafePath
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Net.SafePath
+
+public section
 
 /-! # LeanTea.Net.WebDav — RFC 4918 WebDAV server
 
@@ -82,7 +86,7 @@ private def hexNibble (c : Char) : Option Nat :=
 private partial def urlDecode (s : String) : String := Id.run do
   let mut out := ""
   let mut rest := s.toList
-  while h : !rest.isEmpty do
+  while _h : !rest.isEmpty do
     match rest with
     | '+' :: tl => out := out.push ' '; rest := tl
     | '%' :: h1 :: h2 :: tl =>

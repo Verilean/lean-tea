@@ -1,4 +1,8 @@
-import LeanTea.Css
+module
+
+public import LeanTea.Css
+
+public section
 
 /-! # LeanTea.Markdown.Theme — typed CSS sheet for the GitHub Pages
 site

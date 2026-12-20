@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # examples/Tetris/Main.lean — Tetris in Lean, TUI flavour
 

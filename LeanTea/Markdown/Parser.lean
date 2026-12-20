@@ -1,5 +1,9 @@
-import LeanTea.Markdown.Ast
-import LeanTea.Markdown.Inline
+module
+
+public import LeanTea.Markdown.Ast
+public import LeanTea.Markdown.Inline
+
+public section
 
 /-! # LeanTea.Markdown.Parser — line-based block parser
 
@@ -30,7 +34,7 @@ private def headingLevel (line : String) : Option (Nat × String) :=
   else
     let rest := cs.drop n
     match rest with
-    | ' ' :: body => some (n, (String.mk body).trimAscii.toString)
+    | ' ' :: body => some (n, (String.ofList body).trimAscii.toString)
     | _           => none
 
 private def isHRule (line : String) : Bool :=
@@ -60,8 +64,8 @@ private def isOrdered (line : String) : Option String :=
   if digits.isEmpty then none else
     let after := cs.drop digits.length
     match after with
-    | '.' :: ' ' :: rest => some (String.mk rest)
-    | ')' :: ' ' :: rest => some (String.mk rest)
+    | '.' :: ' ' :: rest => some (String.ofList rest)
+    | ')' :: ' ' :: rest => some (String.ofList rest)
     | _ => none
 
 private def isBlockquote (line : String) : Option String :=
@@ -120,7 +124,7 @@ private partial def takeWhile (st : St) (pred : String → Bool)
 mutual
 
 /-- Parse a single block starting at the current line. -/
-partial def parseBlock (st : St) : Block × St :=
+private partial def parseBlock (st : St) : Block × St :=
   match peek st with
   | none => (.paragraph [], st)        -- impossible at top level
   | some raw =>
@@ -218,7 +222,7 @@ partial def parseBlock (st : St) : Block × St :=
     (.paragraph (Inline.parse body), s)
 
 /-- Parse the entire document. -/
-partial def parseBlocks (st : St) : List Block := Id.run do
+private partial def parseBlocks (st : St) : List Block := Id.run do
   let mut s := st
   let mut acc : List Block := []
   while h : s.i < s.lines.size do

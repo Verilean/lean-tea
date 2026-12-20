@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Crypto.Sha256 — pure-Lean SHA-256 (FIPS 180-4)
 
 Reference implementation good enough for password-hashing iteration

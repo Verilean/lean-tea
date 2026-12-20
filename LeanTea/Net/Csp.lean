@@ -1,4 +1,8 @@
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Net.Csp — Content Security Policy as typed Lean values
 

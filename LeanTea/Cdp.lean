@@ -1,7 +1,11 @@
-import LeanTea.Net.HttpClient
-import LeanTea.Net.WebSocket
-import LeanTea.Json.Helpers
-import Lean.Data.Json
+module
+
+public import LeanTea.Net.HttpClient
+public import LeanTea.Net.WebSocket
+public import LeanTea.Json.Helpers
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Cdp — minimal Chrome DevTools Protocol client
 

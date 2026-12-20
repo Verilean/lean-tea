@@ -1,8 +1,12 @@
-import LeanJs.Parser
-import LeanJs.Codegen
-import LeanJs.Check
-import LeanJs.Includes
-import LeanJs.Typed
+module
+
+public import LeanJs.Parser
+public import LeanJs.Codegen
+public import LeanJs.Check
+public import LeanJs.Includes
+public import LeanJs.Typed
+
+public section
 
 /-! # leanjs_compile — `.leanjs` → `.js` (emit only, no run)
 

@@ -1,7 +1,11 @@
-import LeanTea.Crypto.Base64
-import LeanTea.Auth
-import Std.Data.HashMap
-import Std.Time
+module
+
+public import LeanTea.Crypto.Base64
+public import LeanTea.Auth
+public import Std.Data.HashMap
+public import Std.Time
+
+public section
 
 /-! # LeanTea.Auth.Saml — SP-side SAML 2.0 (HTTP-POST binding)
 

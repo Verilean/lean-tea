@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # vision_bench_run — score VLMs on the labelled dataset
 

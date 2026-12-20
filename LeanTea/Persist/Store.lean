@@ -1,4 +1,8 @@
-import LeanTea.Persist.Sqlite
+module
+
+public import LeanTea.Persist.Sqlite
+
+public section
 
 /-! # Persistent-style typed entity layer
 

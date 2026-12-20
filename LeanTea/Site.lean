@@ -1,7 +1,11 @@
-import LeanTea.Html
-import LeanTea.Template
-import LeanTea.Markdown
-import LeanTea.Net.Server
+module
+
+public import LeanTea.Html
+public import LeanTea.Template
+public import LeanTea.Markdown
+public import LeanTea.Net.Server
+
+public section
 
 /-! # LeanTea.Site — static site generator
 

@@ -1,4 +1,8 @@
-import LeanTea.Vision.Qa
+module
+
+public import LeanTea.Vision.Qa
+
+public section
 
 /-! # LeanTea.Vision.Explore — let the VLM work out a UI test by trial and error
 

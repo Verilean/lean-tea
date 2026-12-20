@@ -1,8 +1,12 @@
-import Std.Http
-import Std.Http.Server
-import Std.Async
-import Std.Async.TCP
-import Std.Net
+module
+
+public import Std.Http
+public import Std.Http.Server
+public import Std.Async
+public import Std.Async.TCP
+public import Std.Net
+
+public section
 
 /-! # examples/BenchStdHttp/Main.lean — reference: `Std.Http.Server` throughput
 

@@ -1,12 +1,16 @@
-import LeanTea.Auth
-import LeanTea.Net.WebSocketServer
-import LeanTea.Persist.Store
-import LeanTea.Crypto.Sha256
-import LeanTea.Crypto.Base64
-import Lean.Data.Json
-import Std.Time
-import Std.Data.HashMap
-import LeanTea.Crypto.Hmac
+module
+
+public import LeanTea.Auth
+public import LeanTea.Net.WebSocketServer
+public import LeanTea.Persist.Store
+public import LeanTea.Crypto.Sha256
+public import LeanTea.Crypto.Base64
+public import Lean.Data.Json
+public import Std.Time
+public import Std.Data.HashMap
+public import LeanTea.Crypto.Hmac
+
+public section
 
 /-! # LeanTea.Auth.OAuth2 — provider-agnostic OAuth 2.0 client
 

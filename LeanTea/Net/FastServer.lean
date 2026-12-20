@@ -1,4 +1,8 @@
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Net.FastServer — POSIX-native HTTP/1.1 with SO_REUSEPORT
 

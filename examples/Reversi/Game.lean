@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # examples/Reversi/Game.lean — loader for `Game.leanjs`
 
 The game logic itself now lives in `Game.leanjs` next to this file,

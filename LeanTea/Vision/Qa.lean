@@ -1,7 +1,11 @@
-import LeanTea.Agent.Script
-import LeanTea.Agent.Memory
-import LeanTea.Vision.Ground
-import LeanTea.Vision.Driver
+module
+
+public import LeanTea.Agent.Script
+public import LeanTea.Agent.Memory
+public import LeanTea.Vision.Ground
+public import LeanTea.Vision.Driver
+
+public section
 
 /-! # LeanTea.Vision.Qa — run a UI script with a local VLM as the eyes
 

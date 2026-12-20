@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # LeanTea.Net.Desktop — OS-level mouse + screenshot
 
 Thin FFI shim over `c/leantea_desktop.c`. Targets the same job as

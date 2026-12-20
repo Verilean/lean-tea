@@ -1,28 +1,30 @@
 import Lake
 open Lake DSL System
 
-/-- Per-platform libpq link argument for `postgres_smoke`. Listed
-    as an exact `.so` / `.dylib` path so we don't have to add a
-    broad `-L<dir>` (which on Ubuntu 24+ would shadow Lean's
-    bundled `libc` with system glibc 2.39, breaking resolution of
-    `__libc_csu_init` / `_fini` against Lean's `Scrt1.o`).
+/-- libpq link arguments for the Postgres targets, only when
+    `LEANTEA_POSTGRES=1` (read at lakefile-load time). The library is
+    given by its exact path, not `-L<dir> -lpq`: a broad `-L` (on Ubuntu
+    24+) would put the system glibc ahead of Lean's bundled one and break
+    `__libc_csu_init` / `_fini` against Lean's `Scrt1.o`.
 
-    The path is selected at lakefile-load time via
-    `System.Platform.isOSX`. On a platform whose canonical libpq
-    location isn't installed the postgres_smoke link fails clearly
-    at link time (`PQstatus undefined`) — and only fails for
-    callers that explicitly `lake build postgres_smoke`, because
-    it isn't a default target. -/
-def libpqLinkArgs : Array String :=
+    The directory is `pg_config --libdir` when `pg_config` runs (Nix:
+    postgresql in the shell), else Homebrew's keg-only libpq on macOS or
+    Debian / Ubuntu's multiarch directory (`apt install libpq-dev`). On
+    Linux the SONAME `libpq.so.5` is linked, which every libpq install
+    has; a directory outside the system ones (a Nix store path) also goes
+    in the RUNPATH, so the exe finds it at run time. -/
+def libpqLinkArgs : Array String := run_io do
+  let enabled := (← IO.getEnv "LEANTEA_POSTGRES").map (·.toLower == "1") |>.getD false
+  if !enabled then return #[]
+  let out ← (IO.Process.output { cmd := "pg_config", args := #["--libdir"] })
+    |>.catchExceptions (fun _ => pure { exitCode := 1, stdout := "", stderr := "" })
+  let found := out.stdout.trimAscii.toString
+  let libdir := if out.exitCode == 0 && !found.isEmpty then some found else none
   if System.Platform.isOSX then
-    /- Homebrew arm64 is the default on modern Macs; Intel
-       Homebrew lives at /usr/local. Both ship as a keg-only
-       formula (libpq.dylib). -/
-    #["/opt/homebrew/opt/libpq/lib/libpq.dylib"]
-  else
-    /- Ubuntu / Debian. After `apt install libpq-dev` the SONAME
-       link is at the canonical Debian multiarch path. -/
-    #["/usr/lib/x86_64-linux-gnu/libpq.so.5"]
+    return #[(libdir.getD "/opt/homebrew/opt/libpq/lib") ++ "/libpq.dylib"]
+  let dir := libdir.getD "/usr/lib/x86_64-linux-gnu"
+  let system := dir.startsWith "/usr/" || dir.startsWith "/lib"
+  return #[dir ++ "/libpq.so.5"] ++ (if system then #[] else #["-Wl,-rpath," ++ dir])
 
 /-- Link args for the OpenSSL TLS client (`c/leantea_tls.c`, LEANTEA_TLS=1).
     macOS: Homebrew's keg-only openssl@3 dylibs. Linux: the shared objects

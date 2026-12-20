@@ -1,8 +1,12 @@
-import Std.Async.TCP
-import Std.Net
-import LeanTea.Crypto.Sha1
-import LeanTea.Crypto.Base64
-import LeanTea.Net.HttpClient
+module
+
+public import Std.Async.TCP
+public import Std.Net
+public import LeanTea.Crypto.Sha1
+public import LeanTea.Crypto.Base64
+public import LeanTea.Net.HttpClient
+
+public section
 
 /-! # LeanTea.Net.WebSocket — minimal RFC 6455 client
 

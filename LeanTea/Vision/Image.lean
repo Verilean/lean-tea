@@ -1,4 +1,8 @@
-import LeanTea.Llm.Openai
+module
+
+public import LeanTea.Llm.Openai
+
+public section
 
 /-! # LeanTea.Vision.Image — RGBA rasters for vision QA
 

@@ -1,4 +1,8 @@
-import Std.Data.HashMap
+module
+
+public import Std.Data.HashMap
+
+public section
 
 /-! # LeanTea.Metrics.Prometheus — the text exposition format
 

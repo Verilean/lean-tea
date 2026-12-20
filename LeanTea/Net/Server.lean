@@ -1,10 +1,14 @@
-import LeanTea.Net.Http
-import LeanTea.Net.WebSocketServer
-import LeanTea.Net.Transport
-import LeanTea.Net.Sock
-import Std.Async.TCP
-import Std.Net
-import Std.Async.Timer
+module
+
+public import LeanTea.Net.Http
+public import LeanTea.Net.WebSocketServer
+public import LeanTea.Net.Transport
+public import LeanTea.Net.Sock
+public import Std.Async.TCP
+public import Std.Net
+public import Std.Async.Timer
+
+public section
 
 /-! # TCP server loop driving the HTTP handler
 
@@ -70,11 +74,11 @@ private inductive Recv where
   /-- EOF, a read error or the deadline: close without an answer. -/
   | closed
 
-/-- Header section cap (64 KB) and total-request cap (8 MB). Without
+/-- Header section cap (64 KB); the total-request cap (8 MB) is
+    `Limits.maxRequestBytes`. Without
     these a client can pin unbounded memory (giant Content-Length, or
     headers that never terminate). Mirrors the FFI backends' limits. -/
 private def maxHeaderBytes : Nat := 64 * 1024
-private def maxRequestBytes : Nat := 8 * 1024 * 1024
 
 /-- Bounds a server puts on its clients, so that one client (or many
     from one place) cannot hold every thread, descriptor or byte of
@@ -96,13 +100,13 @@ structure Limits where
   sendTimeoutMs : Nat := 30000
   /-- Largest request, head and body, read before the handler runs; a
       larger `Content-Length` is answered `413` before its body is read. -/
-  maxRequestBytes : Nat := maxRequestBytes
+  maxRequestBytes : Nat := 8 * 1024 * 1024
   deriving Inhabited
 
 /-- Read until `acc` holds one whole request. The deadline is absolute:
     a client that trickles bytes cannot hold the connection past it. -/
 private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (deadline : Nat)
-    (maxRequest : Nat := maxRequestBytes) : IO Recv := do
+    (maxRequest : Nat := ({} : Limits).maxRequestBytes) : IO Recv := do
   match splitHeaders acc with
   | some (headersStr, bodySoFar) =>
     let headBytes := headersStr.toUTF8

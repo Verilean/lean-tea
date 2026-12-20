@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import LeanTea.Agent.Memory
+module
+
+public import Lean.Data.Json
+public import LeanTea.Agent.Memory
+
+public section
 
 /-! # LeanTea.Agent.Script — deterministic UI script runner
 

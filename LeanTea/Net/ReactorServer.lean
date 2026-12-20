@@ -1,4 +1,8 @@
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Net.ReactorServer — non-blocking single-thread reactor
 

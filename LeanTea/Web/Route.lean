@@ -1,5 +1,9 @@
-import LeanTea.Html
-import LeanTea.Net.Http
+module
+
+public import LeanTea.Html
+public import LeanTea.Net.Http
+
+public section
 
 /-! # LeanTea.Web.Route — Yesod-style typed routes
 

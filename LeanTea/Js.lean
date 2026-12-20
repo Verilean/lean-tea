@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-! # Minimal JavaScript AST + renderer
 
 A small expression / statement AST so the browser-side glue can be
@@ -216,7 +220,7 @@ namespace E
   def hex (n : Nat) : Expr := .raw (s!"0x" ++ hexPadded n)
   where
     hexDigit (k : Nat) : Char :=
-      "0123456789abcdef".get! ⟨k⟩
+      String.Pos.Raw.get! "0123456789abcdef" ⟨k⟩
     hexPadded (n : Nat) : String := Id.run do
       let mut s : String := ""
       let mut x := n

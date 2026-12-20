@@ -1,4 +1,8 @@
-import LeanJs.Ast
+module
+
+public import LeanJs.Ast
+
+public section
 
 /-! # LeanJs.LeanEmit — render the pure subset as actual Lean source
 

@@ -1,4 +1,8 @@
-import LeanTea
+module
+
+public import LeanTea
+
+public section
 
 /-! # vision_bench_gen — build the labelled screenshot dataset
 

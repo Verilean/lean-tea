@@ -1,4 +1,8 @@
-import Std.Internal.UV.Timer
+module
+
+public import Std.Internal.UV.Timer
+
+public section
 
 /-! # LeanTea.Wake — a counter its waiters sleep on
 

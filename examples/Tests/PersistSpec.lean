@@ -1,6 +1,10 @@
-import LeanTea
-import LeanTea.Auth.Proof
-import LeanTea.Persist.SafeQuery
+module
+
+public import LeanTea
+public import LeanTea.Auth.Proof
+public import LeanTea.Persist.SafeQuery
+
+public section
 
 /-! # examples/Tests/PersistSpec.lean — one binary for the SQLite-backed
     integration tests.

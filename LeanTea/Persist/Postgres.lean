@@ -1,4 +1,8 @@
-import LeanTea.Persist.Backend
+module
+
+public import LeanTea.Persist.Backend
+
+public section
 
 /-! # PostgreSQL bindings (libpq)
 

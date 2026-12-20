@@ -1,5 +1,9 @@
-import LeanTea
-import Lean.Data.Json
+module
+
+public import LeanTea
+public import Lean.Data.Json
+
+public section
 
 /-! Smoke test for `LeanTea.Net.HttpClient` against a live HTTP target.
 

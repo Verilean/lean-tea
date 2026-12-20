@@ -1,6 +1,10 @@
-import LeanTea.Persist.Sqlite
-import LeanTea.Persist.Store
-import Std.Data.HashMap
+module
+
+public import LeanTea.Persist.Sqlite
+public import LeanTea.Persist.Store
+public import Std.Data.HashMap
+
+public section
 
 /-! # Composable storage backend
 

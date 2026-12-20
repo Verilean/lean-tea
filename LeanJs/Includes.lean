@@ -1,5 +1,9 @@
-import LeanJs.Ast
-import LeanJs.Parser
+module
+
+public import LeanJs.Ast
+public import LeanJs.Parser
+
+public section
 
 /-! # LeanJs.Includes — resolve `include "path.leanjs"` at compile time
 

@@ -1,7 +1,11 @@
-import LeanTea
-import LeanTea.Auth.Idp
-import LeanTea.Auth.OAuth2
-import LeanTea.Auth.Saml
+module
+
+public import LeanTea
+public import LeanTea.Auth.Idp
+public import LeanTea.Auth.OAuth2
+public import LeanTea.Auth.Saml
+
+public section
 
 /-! # examples/Tests/AuthSpec.lean — round-trip tests against in-process IdPs
 
@@ -1003,7 +1007,7 @@ def run : IO LSpec := do
   -- A tunnel nobody uses ends after the idle time; one whose session is
   -- gone (signed out, expired, taken off the list) ends at the next check.
   let (o6, p6) ← tcpPair 18788
-  let (up6, idleEnds) ← tunnelEnds g aSock o6 p6 (pure ()) { routes := [], tunnelIdleMs := 300 }
+  let (_up6, idleEnds) ← tunnelEnds g aSock o6 p6 (pure ()) { routes := [], tunnelIdleMs := 300 }
   let (o7, p7) ← tcpPair 18789
   let (up7, goneEnds) ← tunnelEnds g aSock o7 p7 (pure ()) { routes := [], tunnelCheckMs := 200 }
     (alive := pure false)

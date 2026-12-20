@@ -1,5 +1,9 @@
-import Std.Data.HashMap
-import Std.Data.HashSet
+module
+
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+
+public section
 
 /-! # Sheet.Formula — the cell language.
 

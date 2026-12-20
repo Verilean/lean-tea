@@ -1,5 +1,9 @@
-import LeanTea.Llm.McpOrchestrator
-import Lean.Data.Json
+module
+
+public import LeanTea.Llm.McpOrchestrator
+public import Lean.Data.Json
+
+public section
 
 /-! # LeanTea.Llm.ChatStore — JSON-file-per-session chat persistence
 

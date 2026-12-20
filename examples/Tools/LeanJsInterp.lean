@@ -1,7 +1,11 @@
-import LeanJs.Parser
-import LeanJs.Check
-import LeanJs.Eval
-import LeanJs.Includes
+module
+
+public import LeanJs.Parser
+public import LeanJs.Check
+public import LeanJs.Eval
+public import LeanJs.Includes
+
+public section
 
 /-! # leanjs_interp — pure-Lean interpreter for `.leanjs`
 
