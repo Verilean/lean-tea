@@ -30,6 +30,13 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04  # 26.04's libpq does not work with the glibc Lean links against
     timeout-minutes: 30
+    # The toolchain in lean-toolchain, and the oldest one still supported:
+    # a project on that one can take a newer lean-tea without moving.
+    strategy:
+      fail-fast: false
+      matrix:
+        lean: [lean-toolchain, leanprover/lean4:v4.36.0]
+    name: build-and-test (${{ matrix.lean }})
 
     # Valkey rides GitHub's `services:` block (its container image's
     # default CMD `valkey-server` does the right thing). S3 is served
@@ -68,6 +75,10 @@ jobs:
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
+      - name: Use the oldest supported toolchain
+        if: matrix.lean != 'lean-toolchain'
+        run: echo "${{ matrix.lean }}" > lean-toolchain
+
       - name: Show toolchain
         run: |
           lean --version
@@ -90,9 +101,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .lake
-          key: ${{ runner.os }}-lake-${{ hashFiles('lean-toolchain', 'lakefile.lean', 'lake-manifest.json') }}
+          key: ${{ runner.os }}-lake-${{ matrix.lean }}-${{ hashFiles('lean-toolchain', 'lakefile.lean', 'lake-manifest.json') }}
           restore-keys: |
-            ${{ runner.os }}-lake-
+            ${{ runner.os }}-lake-${{ matrix.lean }}-
 
       # Lake does not track files read by include_str, so a cached module
       # would keep an old copy of an asset it embeds (runtime.js, sheet.js).
