@@ -126,18 +126,35 @@ body {
   width: 210px; flex: none; display: flex; flex-direction: column; min-height: 0;
   border-right: 1px solid var(--line); background: var(--chrome);
 }
-.library input { margin: 8px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
-.lib-list { flex: 1; overflow: auto; padding: 0 6px 12px; }
-.lib-head { margin: 10px 4px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.lib-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+.library input { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; min-width: 0; }
+.lib-top { display: flex; gap: 4px; margin: 8px 8px 4px; }
+.lib-top input { flex: 1; }
+.lib-top button, .lib-add button { border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.lib-top button { width: 24px; padding: 0; }
+.lib-add { display: flex; gap: 4px; margin: 0 8px 4px; }
+.lib-add input { width: 70px; height: 24px; font-size: 12px; }
+.lib-add button { flex: 1; height: 24px; font-size: 12px; }
+.library.folded { width: 34px; }
+.library.folded .lib-top input, .library.folded .lib-add, .library.folded .lib-list { display: none; }
+.library.folded .lib-top { margin: 8px 4px; }
+.lib-list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 6px 12px; }
+.lib-head {
+  display: block; width: 100%; text-align: left; margin: 6px 0 2px; padding: 4px; border: 0; background: transparent; cursor: pointer;
+  font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em;
+}
+.lib-head::before { content: '▸'; display: inline-block; width: 12px; }
+.lib-head.open::before { content: '▾'; }
+.lib-head:hover { color: var(--text); }
+.lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+.lib-grid[hidden] { display: none; }
 .lib-item {
   display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px; border: 1px solid transparent;
   border-radius: 4px; background: transparent; cursor: grab; font: 10px/1.2 system-ui, sans-serif; color: var(--muted);
 }
 .lib-item:hover { background: #e8eaed; border-color: var(--line); }
-.lib-item svg { width: 52px; height: 36px; color: #3c4043; }
+.lib-item svg { width: 52px; max-width: 100%; height: 36px; color: #3c4043; }
 .lib-item svg .body { fill: #fff; stroke: var(--node-stroke); stroke-width: 1.4; }
-.lib-item span { max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas .node .icon { color: #3c4043; }
 .canvas .node .hitbox { fill: transparent; stroke: none; }
 .canvas .node.sel .hitbox { stroke: none; }

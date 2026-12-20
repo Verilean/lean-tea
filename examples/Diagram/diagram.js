@@ -7,6 +7,9 @@
 // made meanwhile elsewhere is never written over.
 
 const SVGNS = 'http://www.w3.org/2000/svg'
+// The namespace of the diagram's text written into an exported SVG.
+const EMBED_NS = 'urn:lean-tea:diagram'
+const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
 const GRID = 20
 const SHAPES = [
   ['rect', 'Box'], ['round', 'Rounded'], ['stadium', 'Pill'], ['decision', 'Decision'],
@@ -220,6 +223,8 @@ function build () {
   tb.innerHTML =
     '<select id="pick" title="Diagram"></select>' +
     '<button id="new" title="New diagram">New</button>' +
+    '<button id="import" title="Open an SVG exported from here (Export SVG) as a diagram again">Open SVG…</button>' +
+    '<input id="import-file" type="file" accept=".svg,image/svg+xml" hidden>' +
     '<span class="sep"></span><span class="palette" id="palette"></span>' +
     '<button id="tool-line" title="Draw a line joining no boxes (a waveform, a mark): click each point, double-click or Enter to end, Esc to stop; Shift for any angle">Line</button>' +
     '<span class="sep"></span>' +
@@ -297,7 +302,12 @@ function build () {
   const main = document.createElement('div')
   main.className = 'main'
   main.innerHTML =
-    '<div class="library" id="library"><input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<div class="library" id="library"><div class="lib-top">' +
+    '<input id="lib-search" type="search" placeholder="Search shapes and icons">' +
+    '<button id="lib-fold" title="Fold the library away">‹</button></div>' +
+    '<div class="lib-add"><input id="lib-pack" value="custom" title="The pack the symbols join" spellcheck="false">' +
+    '<button id="lib-add" title="Add symbols: SVG files, or a pack in Iconify JSON">Add symbols…</button>' +
+    '<input id="lib-files" type="file" multiple accept=".svg,.json,image/svg+xml,application/json" hidden></div>' +
     '<div class="lib-list" id="lib-list"></div></div>' +
     '<div class="canvas-wrap" id="wrap" tabindex="0"><svg class="canvas" id="svg"></svg>' +
     '<div class="notice" id="notice" hidden></div>' +
@@ -324,6 +334,14 @@ function build () {
   for (const [k, t] of ARROWS) $('arrow').add(new Option(t + '  ' + k, k))
   for (const [k, t] of SHAPES.concat(SHAPES11)) $('shape').add(new Option(t, k))
   $('lib-search').addEventListener('input', buildLibrary)
+  $('lib-fold').addEventListener('click', () => foldLibrary(!$('library').classList.contains('folded')))
+  foldLibrary(libPrefs().folded === true)
+  $('lib-add').addEventListener('click', () => $('lib-files').click())
+  $('lib-files').addEventListener('change', async e => {
+    const files = [...e.target.files]
+    e.target.value = ''
+    await addSymbolFiles(files, $('lib-pack').value.trim() || 'custom')
+  })
 
   $('arrow').addEventListener('change', e => { S.arrow = e.target.value })
   $('line').addEventListener('change', e => {
@@ -421,6 +439,12 @@ function build () {
   $('wrap').addEventListener('scroll', drawChrome)
   $('snap').addEventListener('change', e => { S.snap = e.target.checked })
   $('new').addEventListener('click', newDiagram)
+  $('import').addEventListener('click', () => $('import-file').click())
+  $('import-file').addEventListener('change', e => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (f) importSvg(f)
+  })
   $('pick').addEventListener('change', e => open(e.target.value))
   $('keep').addEventListener('click', keepMine)
   $('take').addEventListener('click', takeTheirs)
@@ -522,12 +546,14 @@ function showOthers () {
   }
 }
 
+// False when it was not opened: changes here were kept, or another
+// diagram was opened meanwhile.
 async function open (name) {
   const untouched = S.rev === 0 && S.source === 'flowchart TB\n'
   if (S.source !== S.saved && !untouched && !confirm('This diagram has changes not saved yet. Leave it?')) {
     $('pick').value = S.name
     history.replaceState(null, '', '#' + encodeURIComponent(S.name))
-    return
+    return false
   }
   S.name = name
   // A line half drawn belongs to the diagram it was drawn on.
@@ -536,7 +562,7 @@ async function open (name) {
   history.replaceState(null, '', '#' + encodeURIComponent(name))
   const r = await api('api/get?name=' + encodeURIComponent(name))
   // Another diagram was opened while this one was on its way.
-  if (S.opened !== me) return
+  if (S.opened !== me) return false
   S.rev = r.json.rev || 0
   S.by = r.json.by
   S.source = S.saved = r.json.source || ''
@@ -557,6 +583,7 @@ async function open (name) {
   await loadProposals()
   watch()
   setStatus(S.rev ? 'Saved' : 'New')
+  return S.opened === me
 }
 
 // Nothing typed here that is not saved: a new diagram nobody has
@@ -658,8 +685,46 @@ async function rejectProposal () {
 async function newDiagram () {
   const n = prompt('Name of the new diagram (letters, digits, - _ .)', '')
   if (!n) return
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(n)) { alert('Letters, digits, - _ and . only'); return }
+  if (!NAME_RE.test(n)) { alert('Letters, digits, - _ and . only'); return }
   await open(n)
+}
+
+// The diagram written into an SVG by Export SVG: {name, source}, or
+// null when the file holds none. The file is only parsed, never shown
+// or run, and what it holds is taken as text typed into the page.
+function embeddedDiagram (text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+  if (doc.getElementsByTagName('parsererror').length) return null
+  if (doc.documentElement.namespaceURI !== SVGNS || doc.documentElement.localName !== 'svg') return null
+  const ds = doc.getElementsByTagNameNS(EMBED_NS, 'diagram')
+  if (ds.length !== 1) return null
+  const source = ds[0].textContent
+  if (!source.trim()) return null
+  return { name: ds[0].getAttribute('name') || '', source }
+}
+
+// Open an exported SVG as a diagram again: under a name asked for (the
+// one it was exported from at first), as a new revision when the name
+// is taken, so what was there before stays in History.
+async function importSvg (file) {
+  if (file.size > 8 * 1024 * 1024) { alert('That file is too large to open.'); return }
+  const d = embeddedDiagram(await file.text())
+  if (!d) { alert('This SVG holds no diagram. Only a whole diagram exported from here (Export SVG) can be opened again.'); return }
+  const guess = NAME_RE.test(d.name) ? d.name : iconFileName(file.name)
+  const n = prompt('Open it as (letters, digits, - _ .)', guess)
+  if (!n) return
+  if (!NAME_RE.test(n)) { alert('Letters, digits, - _ and . only'); return }
+  const g = await api('api/get?name=' + encodeURIComponent(n))
+  const seen = g.json.rev || 0
+  if (seen && g.json.source !== d.source &&
+      !confirm('"' + n + '" already exists. Replace it with the drawing in the file? What is there now stays in History.')) return
+  if (!(await open(n))) return
+  // Made or changed elsewhere since it was asked about: asked again about
+  // what is there now. The save is made on the revision opened, so a
+  // change after this one is a conflict, never replaced unasked.
+  if (S.rev !== seen && S.source !== d.source &&
+      !confirm('"' + n + '" was ' + (seen ? 'changed' : 'made') + ' elsewhere just now. Replace it with the drawing in the file? What is there now stays in History.')) return
+  setSource(d.source)
 }
 
 function scheduleSave () {
@@ -749,7 +814,7 @@ async function watch () {
   while (me === S.watching) {
     let r
     try {
-      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props + '&all=' + S.allProps, undefined, stop.signal)
+      r = await api('api/wait?name=' + encodeURIComponent(S.name) + '&rev=' + S.rev + '&props=' + S.props + '&all=' + S.allProps + '&icons=' + S.iconsAt, undefined, stop.signal)
     } catch (_) {
       if (me !== S.watching) return
       await new Promise(res => setTimeout(res, 2000))
@@ -758,6 +823,20 @@ async function watch () {
     if (me !== S.watching) return
     if (r.json.props !== undefined && r.json.props !== S.props) await loadProposals()
     if (r.json.allProps !== undefined && r.json.allProps !== S.allProps) await refreshList()
+    if (r.json.icons !== undefined && r.json.icons !== S.iconsAt) {
+      S.iconsAsked = {}
+      // A pack that did not come leaves the stamp as it was, so the next
+      // wait returns at once and tries again: after a pause that doubles,
+      // up to 30 s, so a server that keeps failing is not asked in a loop.
+      if (await loadIcons()) {
+        S.iconsAt = Math.max(S.iconsAt, r.json.icons)
+        S.iconsBackoff = 0
+      } else {
+        S.iconsBackoff = Math.min(30000, (S.iconsBackoff || 500) * 2)
+        await new Promise(res => setTimeout(res, S.iconsBackoff))
+        if (me !== S.watching) return
+      }
+    }
     if (me !== S.watching) return
     const rev = r.json.rev
     if (rev === undefined || rev === S.rev || S.saving) continue
@@ -993,17 +1072,43 @@ const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width',
   'stroke-miterlimit', 'fill-rule', 'clip-rule', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform'])
 
 S.icons = {}
+S.iconUrls = {}
+S.iconsAt = 0
 
+// The packs, fetched again only when their address changed (a pack
+// people added to has a new one each time). `iconsAt` is the stamp the
+// page waits on to learn of packs added from another page.
+// Gives whether the list and every pack in it came; a pack that came is
+// kept and not fetched again, one that did not is tried on the next call.
+// Only when all came does the page take the stamp they were listed at.
 async function loadIcons () {
+  let all = true
   try {
     const r = await api('api/icons')
+    if (r.status !== 200) throw new Error('icons: ' + r.status)
     for (const p of r.json.packs || []) {
-      const res = await fetch(p.url)
-      S.icons[p.prefix] = await res.json()
+      if (S.iconUrls[p.prefix] === p.url && S.icons[p.prefix]) continue
+      try {
+        const res = await fetch(p.url)
+        if (!res.ok) throw new Error(p.url + ': ' + res.status)
+        S.icons[p.prefix] = await res.json()
+        S.iconUrls[p.prefix] = p.url
+      } catch (_) { all = false }
     }
-  } catch (_) {}
+    if (all && r.json.stamp !== undefined) S.iconsAt = Math.max(S.iconsAt, r.json.stamp)
+  } catch (_) { all = false }
   buildLibrary()
   render()
+  return all
+}
+
+// An icon from a pack this page has not got: look once more, as someone
+// may have added it since the page loaded.
+S.iconsAsked = {}
+function askForPack (pfx) {
+  if (S.iconsAsked[pfx]) return
+  S.iconsAsked[pfx] = true
+  setTimeout(loadIcons, 0)
 }
 
 function safeCopy (src, into) {
@@ -1025,6 +1130,7 @@ function iconInto (parent, ref, x, y, size) {
   const pack = S.icons[pfx]
   const icon = pack && pack.icons && pack.icons[name]
   if (!icon) {
+    if (pfx) askForPack(pfx)
     el('rect', { x, y, width: size, height: size, rx: 6, class: 'missing-icon' }, parent)
     return
   }
@@ -1041,7 +1147,7 @@ function libraryItems () {
   const items = []
   for (const [k, t] of SHAPES) items.push({ group: 'Flowchart', kind: 'shape', value: k, title: t })
   for (const [k, t] of SHAPES11) items.push({ group: 'More shapes', kind: 'shape', value: k, title: t })
-  const names = { infra: 'Infrastructure', circuit: 'Electrical', logic: 'Digital logic' }
+  const names = { infra: 'Infrastructure', cloud: 'Cloud', circuit: 'Electrical', logic: 'Digital logic' }
   for (const [pfx, pack] of Object.entries(S.icons)) {
     for (const name of Object.keys(pack.icons || {})) {
       items.push({ group: names[pfx] || pfx, kind: 'icon', value: pfx + ':' + name, title: name.replace(/-/g, ' ') })
@@ -1057,13 +1163,23 @@ function buildLibrary () {
   const list = $('lib-list')
   list.innerHTML = ''
   let group = null; let box = null
+  const open = libPrefs().open || {}
   for (const it of libraryItems()) {
     if (q && !(it.title.toLowerCase().includes(q) || it.value.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))) continue
     if (it.group !== group) {
       group = it.group
-      const h = document.createElement('div'); h.className = 'lib-head'; h.textContent = group
+      // A group folds away; a search shows what it finds in every group.
+      const shown = q ? true : (group in open ? open[group] : group === 'Flowchart')
+      const h = document.createElement('button'); h.className = 'lib-head' + (shown ? ' open' : '')
+      h.textContent = group; h.dataset.group = group; h.setAttribute('aria-expanded', String(shown))
       list.appendChild(h)
-      box = document.createElement('div'); box.className = 'lib-grid'
+      box = document.createElement('div'); box.className = 'lib-grid'; box.hidden = !shown
+      const g = group; const b0 = box
+      h.addEventListener('click', () => {
+        const now = b0.hidden
+        b0.hidden = !now; h.classList.toggle('open', now); h.setAttribute('aria-expanded', String(now))
+        if (!q) { const p = libPrefs(); p.open = Object.assign(p.open || {}, { [g]: now }); saveLibPrefs(p) }
+      })
       list.appendChild(box)
     }
     const b = document.createElement('button')
@@ -1087,6 +1203,102 @@ function buildLibrary () {
     })
     box.appendChild(b)
   }
+}
+
+// What this browser keeps of the library: the groups open, and whether
+// it is folded away. It works the same when nothing can be kept.
+function libPrefs () {
+  try { return JSON.parse(localStorage.getItem('diagram-library') || '{}') || {} } catch (_) { return {} }
+}
+function saveLibPrefs (p) {
+  try { localStorage.setItem('diagram-library', JSON.stringify(p)) } catch (_) {}
+}
+function foldLibrary (folded) {
+  const lib = $('library')
+  lib.classList.toggle('folded', folded)
+  $('lib-fold').textContent = folded ? '›' : '‹'
+  $('lib-fold').title = folded ? 'Show the library' : 'Fold the library away'
+  const p = libPrefs(); p.folded = folded; saveLibPrefs(p)
+}
+
+// An SVG file as an icon: its plain shape elements, attributes and the
+// properties of their style that an icon may use, in a group carrying
+// what the file's root says (its fill, stroke…) and moving its view box
+// to 0,0. Anything else (text, images, links, scripts) is left out.
+function svgIcon (text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+  const root = doc.documentElement
+  if (!root || root.localName !== 'svg') return null
+  const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0 }
+  let [x0, y0, w, h] = (root.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number)
+  if (!(w > 0 && h > 0)) { x0 = 0; y0 = 0; w = num(root.getAttribute('width')) || 24; h = num(root.getAttribute('height')) || 24 }
+  const esc = v => String(v).replace(/"/g, '&quot;')
+  const attrsOf = n => {
+    const out = []
+    const style = {}
+    for (const d of (n.getAttribute('style') || '').split(';')) {
+      const i = d.indexOf(':')
+      if (i > 0) style[d.slice(0, i).trim()] = d.slice(i + 1).trim()
+    }
+    const seen = new Set()
+    for (const a of n.attributes) {
+      if (ICON_ATTRS.has(a.name) && !/url\(|javascript:|expression|[&<"]/i.test(a.value)) { out.push(a.name + '="' + a.value + '"'); seen.add(a.name) }
+    }
+    for (const [k, v] of Object.entries(style)) {
+      if (ICON_ATTRS.has(k) && !seen.has(k) && !/url\(|javascript:|expression|[&<"]/i.test(v)) out.push(k + '="' + esc(v) + '"')
+    }
+    return out
+  }
+  const ser = n => {
+    let s = ''
+    for (const c of n.childNodes) {
+      if (c.nodeType !== 1 || !ICON_TAGS.has(c.localName)) continue
+      const a = attrsOf(c)
+      const inner = ser(c)
+      s += '<' + c.localName + (a.length ? ' ' + a.join(' ') : '') + (inner ? '>' + inner + '</' + c.localName + '>' : '/>')
+    }
+    return s
+  }
+  const inner = ser(root)
+  if (!inner) return null
+  const ra = attrsOf(root).filter(a => !/^(x|y|width|height)=/.test(a))
+  if (x0 || y0) ra.push('transform="translate(' + (-x0) + ',' + (-y0) + ')"')
+  return { body: '<g' + (ra.length ? ' ' + ra.join(' ') : '') + '>' + inner + '</g>', width: Math.round(w), height: Math.round(h) }
+}
+
+// A name for an icon from its file name, as the server takes it.
+function iconFileName (f) {
+  return f.replace(/\.svg$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'icon'
+}
+
+// Add symbols from files: SVGs join the pack `prefix`, a JSON file is a
+// whole pack (its own prefix). The server keeps them for everyone.
+async function addSymbolFiles (files, prefix) {
+  const icons = {}
+  const said = []
+  for (const f of files) {
+    const text = await f.text()
+    if (/\.json$/i.test(f.name) || f.type === 'application/json') {
+      let pack = null
+      try { pack = JSON.parse(text) } catch (_) {}
+      if (!pack || !pack.icons) { said.push(f.name + ': not a pack'); continue }
+      const r = await api('api/icons', { pack })
+      said.push(r.status === 200 ? 'pack ' + r.json.prefix + ': ' + r.json.icons + ' icons' : f.name + ': ' + (r.json.error || r.status))
+    } else {
+      const ic = svgIcon(text)
+      if (ic) icons[iconFileName(f.name)] = ic
+      else said.push(f.name + ': no shapes in it')
+    }
+  }
+  if (Object.keys(icons).length) {
+    const r = await api('api/icons', { prefix, icons })
+    said.push(r.status === 200 ? prefix + ': ' + Object.keys(icons).length + ' added' : (r.json.error || 'not added (' + r.status + ')'))
+  }
+  await loadIcons()
+  const p = libPrefs(); p.open = Object.assign(p.open || {}, { [prefix]: true }); saveLibPrefs(p)
+  buildLibrary()
+  setStatus(said.join('; '))
+  return said.join('; ')
 }
 
 function addIconAtView (icon, title) {
@@ -1882,6 +2094,16 @@ function standaloneSvg (onlySel) {
   copy.querySelectorAll('.outline').forEach(n => n.remove())
   const bg = el('rect', { x: b.x - pad, y: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2, fill: '#ffffff' })
   copy.insertBefore(bg, copy.firstChild.nextSibling)
+  // The whole diagram carries its text, so the picture can be opened
+  // again (Open SVG…) wherever it was put: viewers of the image ignore it.
+  if (!onlySel) {
+    const md = document.createElementNS(SVGNS, 'metadata')
+    const d = document.createElementNS(EMBED_NS, 'ltd:diagram')
+    d.setAttribute('name', S.name); d.setAttribute('version', '1')
+    d.textContent = S.source
+    md.appendChild(d)
+    copy.insertBefore(md, copy.firstChild)
+  }
   return { text: new XMLSerializer().serializeToString(copy), w: b.w + pad * 2, h: b.h + pad * 2 }
 }
 

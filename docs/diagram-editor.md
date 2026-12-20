@@ -51,6 +51,9 @@ built), **planned**.
 | 3.8 | Format bar: fill colour or no fill (see-through, still picked by a click inside), line colour or no line, width, pattern, opacity, rounded corners, shadow, text colour, size, typeface, bold, italic, underline; Clear removes them all. | done |
 | 3.9 | Turn a quarter clockwise, flip across or down; the picture, a shape and its pins turn with it. Front and back. | done |
 | 3.10 | Line tool: click each point (on the grid, straight across or down; Shift for any angle), double-click or Enter to end, Esc to stop. A line is selected, moved, its points dragged, styled from the format bar and deleted like a box. | done |
+| 3.11 | Cloud symbols in no provider's style (`cloud:`): region, zone, network, subnet and account (also as a frame's title icon), compute, autoscaling, containers, cluster, functions, batch, object, block and file storage, managed and NoSQL databases, data warehouse and lake, cache, queue, topic, event bus, workflow, API gateway, load balancer, CDN, DNS, NAT gateway, VPN, private link, firewall, identity, keys, secrets, certificates, monitoring, logging, alerting, machine learning and a registry. | done |
+| 3.12 | The library folds: each group opens and closes by its header (only the flowchart shapes are open at first), and the whole library folds to a strip; this browser remembers both. A search shows what it finds in every group. | done |
+| 3.13 | Symbols added from the page: "Add symbols…" takes SVG files (they join the pack named beside it, `custom` unless changed, each named by its file) or a pack in Iconify JSON. Only plain shapes are kept (the page strips the rest, and the server refuses anything else); the pack is kept in `DIR/.icons` with `--data` and shows for everyone, on pages already open too (they wait on the packs' stamp). Each icon keeps its own size (its own, else its pack's), so adding to a pack never changes the icons there. A provider's official icon set is not shipped: download it yourself under its terms, then add its SVG files here, or convert it to Iconify JSON and add that here or put it in the `--icons` directory. | done |
 
 ## 4. Connectors
 
@@ -106,6 +109,7 @@ built), **planned**.
 | 7.9 | What became of each proposal is kept: accepted (as which revision), rejected or dropped (past 20 waiting), who proposed it, who decided and when, the latest 50 a diagram. A host reads it from `/api/proposals` after `/api/wait?props=` returns (`props` only goes up), and an AI from `diagram_get` and `diagram_proposals`, so it does not propose again what is waiting or was rejected. With `--data`, proposals and decisions are kept in `.proposals/NAME.json` across restarts: a change to them is written there before it is made (when it cannot be, it is refused and nothing changes), and after a restart a proposal whose diagram still has the text it was made from can still be accepted, while one whose diagram changed meanwhile can only be rejected. | done |
 | 7.10 | Proposals on other diagrams show on every page, in a bar under the proposal bar and in the diagram picker: a name an AI proposed a new diagram under is listed though nothing is saved yet. Picking it opens that diagram (empty, for a new one) with its proposal in the bar, to Show, Accept (which makes a new diagram) or Reject. The page learns of them as they come, by waiting on every diagram's proposals (`/api/wait?all=`). | done |
 | 7.11 | `/api/list` also gives `proposalNames`: every name with proposals or decisions kept, saved or not, with how many wait, how many were decided and its proposals' stamp. A host that keeps an audit of decisions finds one made on a name that was never saved (a new diagram an AI proposed, then rejected while the host was away). | done |
+| 7.12 | Every name's `decidedTotal` (in `proposalNames` and `/api/proposals`) counts all decisions ever made, the ones past the 50 kept included, so a host can tell it missed some; `decidedTotalExact` is false (and `decidedTotal` the fewest there were) for a name whose 50 decisions were saved full before they were counted. A name not in `proposalNames` has no proposal waiting and no decision kept. With `--data`, `props` and `allProps` never go back across a restart either. | done |
 
 ## 8. Output
 
@@ -114,6 +118,26 @@ built), **planned**.
 | 8.1 | Export SVG (styles written in, no grid or handles) and PNG (2×) of the whole diagram or the selection. | done |
 | 8.2 | Copy the Mermaid text. | done |
 | 8.3 | Print: the picture alone. | done |
+| 8.4 | Export SVG of the whole diagram writes its text into the file (`<metadata>`, namespace `urn:lean-tea:diagram`); **Open SVG…** opens such a file as a diagram again, under a name asked for (the one it was exported from at first). A name already taken is replaced only when that is confirmed, as a new revision, so what was there stays in History. A selection's SVG carries no text. A file that holds no diagram is refused, and the text taken from it goes through the same parsing as text typed in. | done |
+
+### Putting a diagram in a README or a wiki page
+
+Pages that show documents (a repository's README, a wiki page) run no
+scripts, so the editor itself cannot be shown there; a picture can.
+Export SVG gives a picture that is also the diagram:
+
+1. Draw the diagram, then **Output… → Export SVG**. The file draws the
+   picture and carries the diagram's text.
+2. Put the file next to the document and show it as an image, for
+   example `![Architecture](docs/architecture.svg)` in Markdown, or
+   attach it to the wiki page as an image.
+3. To change it later, **Open SVG…** in the editor and choose the file:
+   it opens as the diagram it was. Export SVG again and replace the
+   file; a review of the change shows the text that changed in the file.
+
+Icons from a pack added on one server (Add symbols…) are drawn into the
+picture, but opening the file on a server without that pack shows those
+boxes without their icon until the pack is added there too.
 
 ## 9. Quality bar
 

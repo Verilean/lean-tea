@@ -2,6 +2,7 @@ import LeanTea
 import Diagram.Layout
 import Diagram.Mcp
 import Diagram.Guard
+import Diagram.Icons
 
 /-! # diagram_spec — flowchart text, edits on the picture, layout
 
@@ -778,8 +779,9 @@ def elsewhere : IO LSpec := do
         all2 > all1 && (after.map (·.1)) == #["main", "newdiag"] && after.all (fun (_, r, c) => r > 0 && c == 0)),
     it "a rejected new name is not a diagram, but its decision is found among the proposal names"
       ((match rej with | .ok true => true | _ => false) && !(listedAll.any (·.1 == "gone")) &&
-        (names.map fun (n, p, d, _) => (n, p, d)) == #[("gone", 0, 1), ("newdiag", 0, 1)])
-      s!"{names.map fun (n, p, d, st) => s!"{n}:{p}:{d}:{st}"}"
+        (names.map fun (n, ps) => (n, ps.pending.size, ps.decided.size, ps.decidedTotal)) ==
+          #[("gone", 0, 1, 1), ("newdiag", 0, 1, 1)])
+      s!"{names.map fun (n, ps) => s!"{n}:{ps.pending.size}:{ps.decided.size}:{ps.stamp}"}"
   ]
 
 /-- Proposals across a restart, which gives every diagram a new
@@ -935,6 +937,147 @@ def guard : IO LSpec := do
     it "/mcp checks its own token" (mcp.1 == 200)
   ]
 
+/-- Past the 50 decisions kept, the older ones go, but how many were
+    ever made is still told, here and after a restart. -/
+def forgetting : IO LSpec := do
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let st ← Store.open (some dir)
+  for i in [0:52] do
+    match ← st.propose "many" s!"flowchart TB\n  N{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "many" id "page:ann"
+    | .error _ => pure ()
+  let ps ← st.proposalsOf "many"
+  let names ← st.proposalNames
+  let again ← (← Store.open (some dir)).proposalsOf "many"
+  /- Files as a server wrote them before decisions were counted: no
+     `forgotten` or `totalExact`. One with 50 decisions (full: older ones
+     may be gone), one with 3 (none can be). -/
+  let strip (name : String) (keep : Nat) : IO Unit := do
+    let f := dir / ".proposals" / (name ++ ".json")
+    let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile f))
+    let ds := match j.getObjVal? "decided" with | .ok (.arr xs) => xs | _ => #[]
+    let old := Lean.Json.mkObj [("stamp", (j.getObjValD "stamp")), ("pending", Lean.Json.arr #[]),
+      ("decided", Lean.Json.arr (ds.extract (ds.size - min ds.size keep) ds.size))]
+    IO.FS.writeFile f old.compress
+  for i in [0:3] do
+    match ← st.propose "few" s!"flowchart TB\n  F{i}\n" 0 "mcp:bot" with
+    | .ok id => discard <| st.reject "few" id "page:ann"
+    | .error _ => pure ()
+  strip "many" 50
+  strip "few" 3
+  let st2 ← Store.open (some dir)
+  let oldMany ← st2.proposalsOf "many"
+  let oldFew ← st2.proposalsOf "few"
+  /- One more decision on each, then read again. -/
+  for n in ["many", "few"] do
+    match ← st2.propose n "flowchart TB\n  Z\n" 0 "mcp:bot" with
+    | .ok id => discard <| st2.reject n id "page:ann"
+    | .error _ => pure ()
+  let st3 ← Store.open (some dir)
+  let lateMany ← st3.proposalsOf "many"
+  let lateFew ← st3.proposalsOf "few"
+  return group "Decisions past those kept" [
+    it "the latest 50 are kept, and all 52 are counted"
+      (ps.decided.size == 50 && ps.decidedTotal == 52 && (ps.decided[0]?.map (·.id)) == some 3 && ps.totalExact)
+      s!"{ps.decided.size} kept, {ps.decidedTotal} in all",
+    it "the proposal names tell the count too"
+      ((names.find? (·.1 == "many")).map (·.2.decidedTotal) == some 52) "",
+    it "and so does the store read again"
+      (again.decided.size == 50 && again.decidedTotal == 52 && again.totalExact) s!"{again.decidedTotal}",
+    it "an older file with 50 decisions full gives the fewest there were, not exact"
+      (oldMany.decidedTotal == 50 && !oldMany.totalExact) s!"{oldMany.decidedTotal} {oldMany.totalExact}",
+    it "an older file with fewer than 50 is exact"
+      (oldFew.decidedTotal == 3 && oldFew.totalExact) s!"{oldFew.decidedTotal} {oldFew.totalExact}",
+    it "after one more decision and a restart, the count goes on and stays not exact"
+      (lateMany.decidedTotal == 51 && lateMany.decided.size == 50 && !lateMany.totalExact)
+      s!"{lateMany.decidedTotal} {lateMany.totalExact}",
+    it "and the exact one stays exact"
+      (lateFew.decidedTotal == 4 && lateFew.totalExact) s!"{lateFew.decidedTotal} {lateFew.totalExact}"
+  ]
+
+/-- Symbols added from the page: only plain shapes are kept, a pack the
+    server has is not taken over, and with a directory they are there
+    again when the server starts. -/
+def addingIcons : IO LSpec := do
+  let ok (b : String) := match Icons.check b with | .ok () => true | .error _ => false
+  let why (b : String) := match Icons.check b with | .ok () => "" | .error e => e
+  let dir : System.FilePath := s!"/tmp/diagram-spec-{← IO.monoNanosNow}"
+  let a ← Icons.Added.open (some dir)
+  let icon (b : String) : Lean.Json := Lean.Json.mkObj [("body", b)]
+  let good := "<g fill=\"none\" stroke=\"currentColor\"><rect x=\"2\" y=\"2\" width=\"20\" height=\"20\" rx=\"2\"/><path d=\"M4 4l16 16\"/></g>"
+  let ic := Icons.iconsOf (Lean.Json.mkObj [("box", Lean.Json.mkObj [("body", good), ("width", (48 : Nat)), ("height", (32 : Nat))])])
+  let bad := Icons.iconsOf (Lean.Json.mkObj [("x", icon "<script>alert(1)</script>")])
+  let r1 ← match ic with | .ok l => a.add ["infra", "cloud"] "mine" l | .error e => pure (.error e)
+  let taken ← match ic with | .ok l => a.add ["infra", "cloud"] "cloud" l | .error e => pure (.error e)
+  let r2 ← match Icons.iconsOf (Lean.Json.mkObj [("dot", icon "<circle cx=\"12\" cy=\"12\" r=\"3\"/>")]) with
+    | .ok l => a.add [] "mine" l | .error e => pure (.error e)
+  let again ← Icons.Added.open (some dir)
+  let packs ← again.list
+  let mine : Lean.Json := (packs.lookup "mine").getD Lean.Json.null
+  let names : List String := match mine.getObjVal? "icons" with
+    | .ok (.obj kvs) => kvs.toList.map fun (p : String × Lean.Json) => p.1
+    | _ => []
+  /- Sizes: a pack's shared size, an icon's own, a view not at 0,0; and
+     a pack added to with another shared size keeps its icons as they were. -/
+  let pk := Lean.Json.mkObj [("width", (48 : Nat)), ("height", (32 : Nat)), ("left", (2 : Nat)), ("top", (3 : Nat))]
+  let sized := Icons.iconsOf (Lean.Json.mkObj [("a", icon "<path d=\"M0 0\"/>"),
+    ("b", Lean.Json.mkObj [("body", "<path d=\"M0 0\"/>"), ("width", (10 : Nat)), ("height", (20 : Nat)), ("left", (0 : Nat)), ("top", (0 : Nat))])]) pk
+  let sizeOf (j : Lean.Json) : String := s!"{(j.getObjValD "width").compress}x{(j.getObjValD "height").compress}"
+  let bodyOf (j : Lean.Json) : String := match j.getObjVal? "body" with | .ok (.str b) => b | _ => ""
+  let sz := match sized with
+    | .ok l => l.toList.map fun (k, j) => (k, sizeOf j, bodyOf j)
+    | .error e => [("error", e, "")]
+  let r4 ← match sized with | .ok l => a.add [] "sized" l | .error e => pure (.error e)
+  let st1 ← a.stamp.get
+  let r5 ← match Icons.iconsOf (Lean.Json.mkObj [("c", icon "<path d=\"M0 0\"/>")]) (Lean.Json.mkObj [("width", (16 : Nat)), ("height", (16 : Nat))]) with
+    | .ok l => a.add [] "sized" l | .error e => pure (.error e)
+  let st2 ← a.stamp.get
+  let reread ← Icons.Added.open (some dir)
+  let iconsIn (pfx : String) : IO (List (String × String)) := do
+    let p : Lean.Json := ((← reread.list).lookup pfx).getD Lean.Json.null
+    return match p.getObjVal? "icons" with
+      | .ok (.obj kvs) => kvs.toList.map fun (q : String × Lean.Json) => (q.1, sizeOf q.2)
+      | _ => []
+  let sizesAfter ← iconsIn "sized"
+  let stAgain ← reread.stamp.get
+  /- A wait for a change elsewhere wakes when a pack is added to. -/
+  let st0 ← Store.open none
+  let wakeA ← Icons.Added.open none (some st0.changed)
+  let s0 ← wakeA.stamp.get
+  let w ← IO.asTask (st0.waitChange "none" 0 5000 (elsewhere := do pure ((← wakeA.stamp.get) != s0)))
+  IO.sleep 100
+  let t0 ← IO.monoMsNow
+  discard <| match Icons.iconsOf (Lean.Json.mkObj [("d", icon "<path d=\"M0 0\"/>")]) with
+    | .ok l => wakeA.add [] "woke" l | .error e => pure (.error e)
+  discard <| IO.ofExcept w.get
+  let took := (← IO.monoMsNow) - t0
+  let mem ← Icons.Added.open none
+  let r3 ← match ic with | .ok l => mem.add [] "mem" l | .error e => pure (.error e)
+  return group "Symbols added from the page" [
+    it "plain shapes with their attributes are kept" (ok good && ok "<circle cx='1' cy='1' r='1'></circle>") (why good),
+    it "a script, text, a link, an event, an image or a style is not"
+      (!ok "<script>alert(1)</script>" && !ok "<text>hi</text>" && !ok "<a href=\"x\"><path d=\"M0 0\"/></a>" &&
+       !ok "<path d=\"M0 0\" onclick=\"x()\"/>" && !ok "<image href=\"x.png\"/>" && !ok "<path style=\"fill:red\" d=\"M0 0\"/>" &&
+       !ok "<path fill=\"url(#g)\" d=\"M0 0\"/>" && !ok "<path fill=\"javascript:x\" d=\"M0 0\"/>" &&
+       !ok "<!-- c --><path d=\"M0 0\"/>" && !ok "<path d=\"M0 0\">" && !ok "<path d=M0/>" && !ok "<path d=\"&amp;\"/>") "",
+    it "a pack with a bad icon is refused, saying which" (match bad with | .error e => (e.splitOn "x").length > 1 | .ok _ => false) "",
+    it "an icon is added to a new pack, with its size" (match r1 with | .ok 1 => true | _ => false) "",
+    it "a pack the server has already cannot be taken" (match taken with | .error _ => true | .ok _ => false) "",
+    it "a second icon joins the pack" (match r2 with | .ok 2 => true | _ => false) "",
+    it "with a directory, the pack is read again on start" (names.length == 2 && names.contains "box" && names.contains "dot")
+      s!"{names}",
+    it "without one, it is kept while the server runs" (match r3 with | .ok 1 => true | _ => false) "",
+    it "file names become icon names" (Icons.iconName "My Icon (2).SVG" == "my-icon-2") (Icons.iconName "My Icon (2).SVG"),
+    it "each icon keeps its size: the pack's shared one, or its own; a view not at 0,0 is moved"
+      (sz == [("a", "48x32", "<g transform=\"translate(-2,-3)\"><path d=\"M0 0\"/></g>"), ("b", "10x20", "<path d=\"M0 0\"/>")]) s!"{sz}",
+    it "added to with another shared size, the icons there keep theirs, also read again"
+      ((match r4, r5 with | .ok 2, .ok 3 => true | _, _ => false) &&
+        sizesAfter == [("a", "48x32"), ("b", "10x20"), ("c", "16x16")]) s!"{sizesAfter}",
+    it "the stamp goes up on every addition and is the same read again" (st2 > st1 && st1 > 0 && stAgain == st2)
+      s!"{st1} {st2} {stAgain}",
+    it "a wait for changes elsewhere wakes when a pack is added to" (took < 1000) s!"{took} ms"
+  ]
+
 end DiagramSpec
 
 def main : IO Unit := do
@@ -946,7 +1089,9 @@ def main : IO Unit := do
   let dc ← DiagramSpec.deciding
   let ew ← DiagramSpec.elsewhere
   let rs ← DiagramSpec.restarting
+  let fg ← DiagramSpec.forgetting
+  let ai ← DiagramSpec.addingIcons
   let t ← DiagramSpec.guard
   let code ← lspecIO (group "Diagram" [DiagramSpec.reading, DiagramSpec.editing, DiagramSpec.layout,
-    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, t])
+    DiagramSpec.architecture, m, k, rv, wt, pr, dc, ew, rs, fg, ai, t])
   if code != 0 then IO.Process.exit code.toUInt8

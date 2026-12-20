@@ -330,7 +330,19 @@ structure Proposals where
   pending : Array Proposal := #[]
   decided : Array Decision := #[]
   stamp : Nat := 0
+  /-- How many decisions went past `decisionLimit` and are no longer
+      kept: with `decided`, how many were ever made. -/
+  forgotten : Nat := 0
+  /-- Whether `forgotten` is exact. A file written before it was counted
+      holds no count, and one whose 50 decisions were full may have lost
+      older ones uncounted: read from such a file it is false, and stays
+      so (the count is then the fewest decisions there were). -/
+  totalExact : Bool := true
   deriving Inhabited
+
+/-- How many decisions were ever made on these proposals, those no
+    longer kept counted. -/
+def Proposals.decidedTotal (ps : Proposals) : Nat := ps.forgotten + ps.decided.size
 
 /-- How many revisions of each diagram the history keeps. -/
 def historyLimit : Nat := 100
@@ -407,14 +419,21 @@ private def decisionOf? (j : Json) : Option Decision := do
 
 private def proposalsJson (ps : Proposals) : Json :=
   Json.mkObj [("stamp", ps.stamp), ("pending", Json.arr (ps.pending.map proposalFileJson)),
-    ("decided", Json.arr (ps.decided.map decisionJson))]
+    ("decided", Json.arr (ps.decided.map decisionJson)), ("forgotten", ps.forgotten),
+    ("totalExact", ps.totalExact)]
 
 private def proposalsOf? (j : Json) : Option Proposals := do
   let arr (k : String) : Array Json := match j.getObjVal? k with
     | .ok (.arr xs) => xs
     | _ => #[]
   return { stamp := (natOf? j "stamp").getD 0, pending := (arr "pending").filterMap proposalOf?,
-           decided := (arr "decided").filterMap decisionOf? }
+           decided := (arr "decided").filterMap decisionOf?, forgotten := (natOf? j "forgotten").getD 0,
+           totalExact := match j.getObjVal? "totalExact", natOf? j "forgotten" with
+             | .ok (.bool b), _ => b
+             | _, some _ => true
+             /- Written before decisions were counted: exact only if none
+                can have gone, that is fewer than the limit were kept. -/
+             | _, none => (arr "decided").size < decisionLimit }
 
 private def revisionOf? (j : Json) : Option Revision := do
   let .ok (.num rv) := j.getObjVal? "rev" | none
@@ -671,11 +690,9 @@ def Store.pendingCounts (s : Store) : IO (Array (String × Nat)) := do
     an audit of decisions reads it, so a decision on a name that was
     never saved (a new diagram an AI proposed, then rejected) is found
     too, though no diagram lists it. -/
-def Store.proposalNames (s : Store) : IO (Array (String × Nat × Nat × Nat)) := do
+def Store.proposalNames (s : Store) : IO (Array (String × Proposals)) := do
   let m ← s.pending.atomically get
-  return (m.toArray.filterMap fun (n, ps) =>
-    if ps.pending.isEmpty && ps.decided.isEmpty then none
-    else some (n, ps.pending.size, ps.decided.size, ps.stamp)).qsort (·.1 < ·.1)
+  return (m.toArray.filter fun (_, ps) => !(ps.pending.isEmpty && ps.decided.isEmpty)).qsort (·.1 < ·.1)
 
 /-- The diagrams, and the names that only have proposals (revision 0),
     with how many proposals wait on each. -/
@@ -705,8 +722,9 @@ private def Store.changeProposals (s : Store) (name : String)
     match f cur with
     | none => return .ok none
     | some (ps, a) =>
-      let ps := { ps with stamp := ← s.nextRev,
-                          decided := ps.decided.extract (ps.decided.size - min ps.decided.size decisionLimit) ps.decided.size }
+      let over := ps.decided.size - min ps.decided.size decisionLimit
+      let ps := { ps with stamp := ← s.nextRev, forgotten := ps.forgotten + over,
+                          decided := ps.decided.extract over ps.decided.size }
       if let some d := s.dir then
         try
           let pd := d / ".proposals"
@@ -818,7 +836,7 @@ def Store.reject (s : Store) (name : String) (id : Nat) (by_ : String) : IO (Exc
     or its proposals move on from `stamp`, or those of any diagram from
     `all`; the revision then, 0 when there is no such diagram. -/
 def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
-    (stamp : Option Nat := none) (all : Option Nat := none) : IO Nat := do
+    (stamp : Option Nat := none) (all : Option Nat := none) (elsewhere : IO Bool := pure false) : IO Nat := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
     /- What the wake was at before looking: a save after the look wakes
@@ -831,8 +849,9 @@ def Store.waitChange (s : Store) (name : String) (rev : Nat) (ms : Nat := 25000)
     let movedAll : Bool ← match all with
       | some st => do let now ← s.allProposalStamp; pure (now != st)
       | none => pure false
+    let other ← elsewhere
     let t ← IO.monoMsNow
-    if now != rev || moved || movedAll || t ≥ deadline then return now
+    if now != rev || moved || movedAll || other || t ≥ deadline then return now
     LeanTea.Wake.waitAny [(s.changed, seen)] (deadline - t)
   return rev
 
