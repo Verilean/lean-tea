@@ -264,7 +264,7 @@ def cspSpec : LSpec :=
 def csrfSpec : LSpec :=
   let cfg : LeanTea.Form.Csrf.Config := { secure := false }
   let mkReq (cookie body : String) : LeanTea.Net.Http.Request := {
-    method  := "POST", path := "/save", query := "",
+    method  := .post, path := "/save", query := "",
     headers := if cookie.isEmpty then #[] else #[("cookie", cookie)],
     body    := body.toUTF8 }
   let goodReq     := mkReq "csrf=abc123" "_csrf=abc123&other=field"
@@ -331,9 +331,37 @@ def stateMachineSpec : LSpec :=
     ]
   ]
 
+/-! ## HTTP methods are a type -/
+
+open LeanTea.Net.Http in
+def methodSpec : IO LSpec := do
+  let listed : List Method := [.get, .head, .post, .put, .delete, .connect, .options, .trace,
+    .patch, .propfind, .proppatch, .mkcol, .copy, .move, .lock, .unlock]
+  let parsed (line : String) : Option Method :=
+    (parseRequest (line ++ "\r\nHost: x\r\n\r\n").toUTF8 .empty).map (·.method)
+  let cfg : LeanTea.Form.Csrf.Config := { secure := false }
+  let gated := LeanTea.Form.Csrf.gate cfg fun _ => pure (Response.text 200 "ran\n")
+  let status (m : Method) : IO Nat := do
+    return (← gated { method := m, path := "/x", query := "", headers := #[], body := .empty }).status
+  return group "Http.Method" [
+    it "every listed method reads back from its token"
+      (listed.all fun m => Method.ofString m.toString == m),
+    it "a token is taken exactly: get is not GET"
+      (Method.ofString "get" == .other "get" && Method.ofString "GET" == .get),
+    it "a request line gives its method, unlisted ones kept as sent"
+      (parsed "GET / HTTP/1.1" == some .get && parsed "get / HTTP/1.1" == some (.other "get")
+        && parsed "PURGE / HTTP/1.1" == some (.other "PURGE")),
+    it "only reading methods are safe"
+      ([Method.get, .head, .options, .trace, .propfind].all (·.isSafe) &&
+       [Method.post, .put, .patch, .delete, .mkcol, .move, .other "PURGE"].all (!·.isSafe)),
+    it "the CSRF gate lets a safe method through without a token" ((← status .get) == 200),
+    it "and checks every other one, unlisted ones too"
+      ((← status .post) == 403 && (← status .mkcol) == 403 && (← status (.other "PURGE")) == 403)
+  ]
+
 /-! ## MCP HTTP transport access -/
 
-def mcpReq (headers : List (String × String)) (method := "POST") : LeanTea.Net.Http.Request :=
+def mcpReq (headers : List (String × String)) (method : LeanTea.Net.Http.Method := .post) : LeanTea.Net.Http.Request :=
   { method, path := "/mcp", query := "", headers := headers.toArray,
     body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}".toUTF8 }
 
@@ -503,7 +531,7 @@ def wsOriginSpec : IO LSpec := do
   let inner : LeanTea.Net.WebSocketServer.Router := fun _ =>
     pure (some (.error (LeanTea.Net.Http.Response.text 200 "inner")))
   let req := fun (hs : List (String × String)) =>
-    ({ method := "GET", path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
+    ({ method := .get, path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
   let status := fun (r : Option (Except LeanTea.Net.Http.Response LeanTea.Net.WebSocketServer.Session)) =>
     match r with | some (.error resp) => resp.status | _ => 0
   let same := LeanTea.Net.WebSocketServer.Router.sameOrigin inner
@@ -646,12 +674,12 @@ def audit20261214Spec : IO LSpec := do
           !LeanTea.Auth.OAuth2.prefixCoversPath "static" "/static/x")
     ],
     group "HTTP client request heads" [
-      it "CR/LF in a header value is refused" ((hErr "GET" "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
+      it "CR/LF in a header value is refused" ((hErr .get "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
       it "a space or newline in the path is refused"
-        ((hErr "GET" "h" "/a b" #[]).isSome && (hErr "GET" "h" "/a\r\nX: y" #[]).isSome),
-      it "a host with / or @ is refused" ((hErr "GET" "h/x" "/" #[]).isSome && (hErr "GET" "a@b" "/" #[]).isSome),
-      it "a method with a space is refused" ((hErr "GET /x" "h" "/" #[]).isSome),
-      it "an ordinary request passes" ((hErr "POST" "127.0.0.1" "/a?b=c%20d" #[("Content-Type", "x")]).isNone),
+        ((hErr .get "h" "/a b" #[]).isSome && (hErr .get "h" "/a\r\nX: y" #[]).isSome),
+      it "a host with / or @ is refused" ((hErr .get "h/x" "/" #[]).isSome && (hErr .get "a@b" "/" #[]).isSome),
+      it "a method with a space is refused" ((hErr (.other "GET /x") "h" "/" #[]).isSome),
+      it "an ordinary request passes" ((hErr .post "127.0.0.1" "/a?b=c%20d" #[("Content-Type", "x")]).isNone),
       it "queryEncode keeps a name one value"
         (LeanTea.Net.HttpClient.queryEncode "a b&c=d/é" == "a%20b%26c%3Dd%2F%C3%A9")
     ],
@@ -785,7 +813,7 @@ def auditBSpec : IO LSpec := do
   fastStaller.close
   /- D3: a Host the server was not told about gets 421. -/
   let req (host : Option String) : Request :=
-    { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
+    { method := .get, path := "/", query := "", body := .empty, version := "HTTP/1.1",
       headers := match host with | some h => #[("host", h)] | none => #[] }
   let dav := allowHosts loopbackHosts (fun _ => pure (Response.text 200 "dav"))
   let st (h : Option String) : IO Nat := return (← dav (req h)).status
@@ -832,12 +860,13 @@ def allSpecs : LSpec := group "LeanTEA construction-time security" [
 ]
 
 def main : IO Unit := do
+  let methods ← methodSpec
   let mcp ← mcpAccessSpec
   let bridge ← mcpBridgeSpec
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
   let au ← audit20261214Spec
   let ab ← auditBSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au, ab])
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8

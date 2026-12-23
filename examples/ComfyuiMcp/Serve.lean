@@ -63,7 +63,7 @@ private def defaultBaseUrl : IO String := do
 private def httpGet (url : String) : IO ClientResponse := do
   match LeanTea.Net.HttpClient.parseUrl url with
   | none   => throw <| IO.userError s!"comfyui: bad URL: {url}"
-  | some u => LeanTea.Net.HttpClient.request "GET" u
+  | some u => LeanTea.Net.HttpClient.request .get u
 
 private def httpGetJson (url : String) : IO Json := do
   let resp ← httpGet url
