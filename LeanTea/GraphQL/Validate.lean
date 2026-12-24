@@ -430,6 +430,11 @@ def validate (env : Env) (doc : Document) : Except String (List (Operation × Li
     checkVariables env op.vars us
     let (_, n) ← (checkMerge env root op.sel).run merges
     merges := n
+    -- one stream per operation (§5.2.3.1), whatever @skip says
+    if op.kind == .subscription then
+      match ← collect doc.frags (fun _ => true) [root] op.sel with
+      | [f] => if f.name.startsWith "__" then throw s!"A subscription cannot select {f.name}."
+      | _ => throw "A subscription must select one field."
     out := out ++ [(op, us)]
   return out
 

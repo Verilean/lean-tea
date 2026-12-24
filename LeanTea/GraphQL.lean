@@ -1,6 +1,7 @@
 module
 
 public import LeanTea.GraphQL.Exec
+public import LeanTea.GraphQL.WebSocket
 public import LeanTea.Rpc
 
 public section
@@ -25,8 +26,20 @@ def api : GraphQL.Api where
 
 `api.sdl` is the schema in SDL, or why GraphQL cannot express it.
 `GraphQL.execute api query vars` runs a request, and `GraphQL.handler api`
-serves it at `/graphql`. Queries, mutations and
-introspection are supported; subscriptions are not yet.
+serves it at `/graphql`. It also answers
+introspection queries.
+
+A subscription gives a `Source`, usually from a `Topic` that a mutation
+publishes to. `GraphQL.router api` serves it over a WebSocket:
+
+```lean
+def api (messages : Topic Message) : GraphQL.Api where
+  query := [.const "hello" (pure "hi")]
+  mutation := [.typed "say" fun (m : Message) => do messages.publish m; pure m]
+  subscription := [.const "messages" messages.subscribe]
+
+serveConcurrent 8080 "127.0.0.1" (GraphQL.handler api next) (ws := GraphQL.router api)
+```
 
 A request is checked as a whole, down to every argument, before the first
 resolver runs. A structure `Filter` used inside an argument is the type

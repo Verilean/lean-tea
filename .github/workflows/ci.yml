@@ -123,7 +123,7 @@ jobs:
           LEANTEA_TLS: "1"
         # -R: the TLS link args are read when the lakefile is configured,
         # and a restored cache may hold a configuration without them
-        run: lake build -R persist_spec security_spec schema_spec graphql_spec protobuf_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio sheet_serve sheet_browser_spec diagram_spec diagram_serve diagram_browser_spec
+        run: lake build -R persist_spec security_spec schema_spec graphql_spec graphql_ws_spec protobuf_spec pure_spec auth_spec auth_idp_serve auth_proxy valkey_smoke s3_smoke postgres_smoke webdav_serve webdav_smoke leanjs_spec vision_spec s3_serve s3_serve_spec site_spec gen_site tui_spec tui_mouse ws_echo_serve websocket_spec http_framing_serve http_framing_spec http_client_spec breezehollow breezehollow_spec qa_studio sheet_serve sheet_browser_spec diagram_spec diagram_serve diagram_browser_spec
 
       # ──────────────────────────────────────────────────────────────
       # Self-contained smoke binaries. Each one is an LSpec-shaped
@@ -141,6 +141,10 @@ jobs:
 
       - name: GraphQL (parse, validate, execute, HTTP)
         run: ./.lake/build/bin/graphql_spec
+
+      - name: GraphQL subscriptions (graphql-transport-ws, live server)
+        timeout-minutes: 5
+        run: ./.lake/build/bin/graphql_ws_spec
 
       - name: Protobuf (deriving Protobuf, proto3 binary format)
         run: ./.lake/build/bin/protobuf_spec

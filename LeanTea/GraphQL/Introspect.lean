@@ -202,6 +202,7 @@ def Api.schemaVal (api : Api) : Val :=
     | "types" => .list (types.map (named ·.1))
     | "queryType" => named "Query"
     | "mutationType" => if api.mutation.isEmpty then null else named "Mutation"
+    | "subscriptionType" => if api.subscription.isEmpty then null else named "Subscription"
     | "directives" => .list (["skip", "include"].map (directive api.argDecls types))
     | _ => null
 

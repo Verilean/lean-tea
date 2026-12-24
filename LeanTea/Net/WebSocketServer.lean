@@ -35,9 +35,9 @@ serveConcurrent 8080 "127.0.0.1" handler (ws := ws)
 What it handles: text and binary messages, fragmented messages
 (continuations are reassembled), ping → pong, the close handshake,
 masked-frame enforcement, UTF-8 validation of text, and a message size
-cap. Not handled: extensions (permessage-deflate) and subprotocol
-negotiation (the session can read `Sec-WebSocket-Protocol` from the
-request but the 101 does not echo one).
+cap. A router that speaks a subprotocol names it: `.ok session "chat.v1"`,
+after looking for it in `offeredProtocols req`. Not handled: extensions
+(permessage-deflate).
 
 `send*` may be called from several tasks at once (a reader task and a
 pusher task, typically); frames never interleave.
@@ -70,7 +70,17 @@ structure Conn where
   request    : Request
 
 abbrev Session := Conn → IO Unit
-abbrev Router := Request → IO (Option (Except Response Session))
+
+/-- What a router says to an upgrade request. -/
+inductive Upgrade where
+  /-- Refuse with an ordinary response. -/
+  | error (r : Response)
+  /-- Run `session`. `protocol` is the subprotocol it speaks; the `101`
+      names it if the client offered it. A browser that offered some and is
+      told none closes the connection. -/
+  | ok (session : Session) (protocol : Option String := none)
+
+abbrev Router := Request → IO (Option Upgrade)
 
 /-- A router that never upgrades. -/
 def Router.none : Router := fun _ => pure Option.none
@@ -132,26 +142,31 @@ def close (c : Conn) (code : Nat := 1000) (reason : String := "") : IO Unit := d
 def isClosed (c : Conn) : IO Bool := c.closed.get
 
 /-- Next frame, refilling from the socket. `none` = EOF. -/
-private partial def nextFrame (c : Conn) : IO (Except String (Option Frame)) := do
+private partial def nextFrame (c : Conn) (deadline : Nat) : IO (Except String (Option Frame)) := do
   match decode (← c.buf.get) c.maxMessage with
   | .frame f rest => c.buf.set rest; return .ok (some f)
   | .error e => return .error e
   | .needMore =>
-    match ← c.io.recv 0 with
+    match ← c.io.recv deadline with
     | none => return .ok none
-    | some chunk => c.buf.modify (· ++ chunk); nextFrame c
+    | some chunk => c.buf.modify (· ++ chunk); nextFrame c deadline
 
 /-- Receive the next complete message. Answers pings, completes the
     close handshake and returns `none` once the connection is closed
-    (by either side). Protocol violations close with the right code. -/
-partial def recv (c : Conn) : IO (Option Message) := do
+    (by either side). Protocol violations close with the right code.
+
+    With a `deadline` (`IO.monoMsNow`; 0 = none) it also returns `none`
+    once that passes; the connection is then still open (`isClosed`). -/
+partial def recv (c : Conn) (deadline : Nat := 0) : IO (Option Message) := do
   let fail (code : Nat) (why : String) : IO (Option Message) := do
     c.close code why
     return none
   let rec loop (partOp : Option UInt8) (acc : ByteArray) : IO (Option Message) := do
-    match ← c.nextFrame with
+    match ← c.nextFrame deadline with
     | .error e => fail 1002 e
-    | .ok none => c.closed.set true; return none
+    | .ok none =>
+      if deadline == 0 || (← IO.monoMsNow) < deadline then c.closed.set true
+      return none
     | .ok (some f) =>
       if !f.masked then return ← fail 1002 "client frames must be masked"
       if f.opcode == opPing then
@@ -193,8 +208,14 @@ private def headerHas (req : Request) (name token : String) : Bool :=
 def isUpgrade (req : Request) : Bool :=
   req.method == .get && headerHas req "upgrade" "websocket" && headerHas req "connection" "upgrade"
 
-/-- The raw `101 Switching Protocols` head, or why the handshake is invalid. -/
-def handshake (req : Request) : Except String ByteArray := do
+/-- The subprotocols the client offers, in its order of preference. -/
+def offeredProtocols (req : Request) : List String :=
+  (req.headers.toList.filter (·.1.toLower == "sec-websocket-protocol")).flatMap fun (_, v) =>
+    ((v.splitOn ",").map (·.trimAscii.toString)).filter (!·.isEmpty)
+
+/-- The raw `101 Switching Protocols` head, or why the handshake is
+    invalid. It names `protocol` if the client offered it. -/
+def handshake (req : Request) (protocol : Option String := none) : Except String ByteArray := do
   unless req.header? "sec-websocket-version" == some "13" do
     throw "unsupported Sec-WebSocket-Version (need 13)"
   let some key := req.header? "sec-websocket-key" | throw "missing Sec-WebSocket-Key"
@@ -202,17 +223,20 @@ def handshake (req : Request) : Except String ByteArray := do
   match LeanTea.Crypto.Base64.decode key with
   | some bs => unless bs.size == 16 do throw "Sec-WebSocket-Key must be 16 bytes"
   | none => throw "Sec-WebSocket-Key is not base64"
+  let protocol := match protocol.filter (offeredProtocols req).contains with
+    | some p => s!"Sec-WebSocket-Protocol: {p}\r\n"
+    | none => ""
   return ("HTTP/1.1 101 Switching Protocols\r\n" ++
           "Upgrade: websocket\r\n" ++
           "Connection: Upgrade\r\n" ++
-          s!"Sec-WebSocket-Accept: {acceptKey key}\r\n\r\n").toUTF8
+          protocol ++ s!"Sec-WebSocket-Accept: {acceptKey key}\r\n\r\n").toUTF8
 
 /-- Complete the upgrade on `io` and run `session`. `leftover` holds
     bytes that arrived after the request head (early frames). Always
     closes the connection afterwards. -/
 def run (io : Transport) (req : Request) (leftover : ByteArray) (session : Session)
-    (maxMessage : Nat := 16 * 1024 * 1024) : IO Unit := do
-  match handshake req with
+    (maxMessage : Nat := 16 * 1024 * 1024) (protocol : Option String := none) : IO Unit := do
+  match handshake req protocol with
   | .error e =>
     io.send (Response.toBytes (Response.text .badRequest s!"websocket: {e}\n"))
   | .ok head =>

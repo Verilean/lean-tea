@@ -138,11 +138,25 @@ inductive Step where
   | done (key : String) (value : Json)
   | field (key : String) (ty : Ty) (sel : List Selection) (act : IO Json)
 
+/-- The arguments given to a root field, coerced to the types it has. -/
+def rootArgs (env : Env) (root : String) (spec : FieldSpec) (f : CField) (vars : Json) : Except String Json := do
+  let args ← f.args.filterMapM fun (a, v) => do
+    let some d := spec.args.find? (·.name == a) | throw s!"Unknown argument \"{a}\"."
+    -- a variable that was left out leaves its argument out
+    if let .var n := v then if (vars.getObjVal? n).toOption.isNone then return none
+    let j ← (coerce env.inputs d.ty (v.toJson vars)).mapError
+      fun e => s!"Argument \"{a}\" of Field \"{root}.{f.name}\": {e}."
+    return some (a, j)
+  return Json.mkObj args
+
+private def invalidArgs (root name e : String) : String :=
+  s!"Invalid arguments for Field \"{root}.{name}\": {e}"
+
 /-- The root fields with their arguments coerced and decoded. Nothing has
     run yet. -/
 def plan (api : Api) (env : Env) (op : Operation) (vars : Json) : Except String (List Step) := do
   let root := rootName op.kind
-  let roots := (api.roots.lookup root).getD []
+  let roots := if op.kind == .mutation then api.mutation else api.query
   let step (f : CField) : StateT Nat (Except String) Step := do
     if f.name == "__typename" then return .done f.key (.str root)
     -- `validate` has let these two through, so they are allowed here
@@ -152,15 +166,7 @@ def plan (api : Api) (env : Env) (op : Operation) (vars : Json) : Except String 
       return .done f.key (← select env vars f.sel (api.typeVal (name.getStr?.toOption.getD "")))
     let some rf := roots.find? (·.name == f.name)
       | throw s!"Cannot query field \"{f.name}\" on type \"{root}\"."
-    let args ← f.args.filterMapM fun (a, v) => do
-      let some d := rf.args.find? (·.name == a) | throw s!"Unknown argument \"{a}\"."
-      -- a variable that was left out leaves its argument out
-      if let .var n := v then if (vars.getObjVal? n).toOption.isNone then return none
-      let j ← (coerce env.inputs d.ty (v.toJson vars)).mapError
-        fun e => s!"Argument \"{a}\" of Field \"{root}.{f.name}\": {e}."
-      return some (a, j)
-    let act ← (rf.run (Json.mkObj args)).mapError
-      fun e => s!"Invalid arguments for Field \"{root}.{f.name}\": {e}"
+    let act ← (rf.run (← rootArgs env root rf.toFieldSpec f vars)).mapError (invalidArgs root f.name)
     return .field f.key rf.ty f.sel act
   -- one count for the whole request
   return (← ((← collect env.frags (included vars) [root] op.sel).mapM step).run 0).1
@@ -189,25 +195,69 @@ def runSteps (api : Api) (env : Env) (vars : Json) (steps : List Step) : ExecM J
 def errorResponse (msgs : List String) : Json :=
   Json.mkObj [("errors", .arr (msgs.map fun m => Json.mkObj [("message", .str m)]).toArray)]
 
-/-- Execute `query` and give the response object. -/
+/-- A response (§7.1) with what `x` gives as its data. -/
+private def response (x : ExecM Json) : IO Json := do
+  let (data, errs) ← x.run #[]
+  return Json.mkObj ([("data", data)] ++ if errs.isEmpty then [] else [("errors", Json.arr errs)])
+
+/-- The operation that `query` asks for, checked, and its variables. -/
+def prepare (api : Api) (query : String) (vars : Json) (opName : Option String) :
+    Except String (Env × Operation × Json) := do
+  let doc ← parse query
+  let env := Env.of api doc.frags
+  let ops ← validate env doc
+  let (op, used) ← match opName, ops with
+    | some n, _ => match ops.find? (·.1.name == some n) with
+      | some o => pure o
+      | none => throw s!"Unknown operation named \"{n}\"."
+    | none, [o] => pure o
+    | none, _ => throw "Must provide operation name if query contains multiple operations."
+  return (env, op, ← coerceVariables env op used vars)
+
+/-- What a request gives. -/
+inductive Answer where
+  | once (response : Json)
+  /-- A response for each event of a subscription. -/
+  | stream (responses : Source Json)
+
+/-- Run a query or a mutation, or start a subscription (§6.2.3). An error
+    means that nothing has run. -/
+def request (api : Api) (query : String) (vars : Json := Json.mkObj [])
+    (opName : Option String := none) (streams : Bool := true) : IO (Except String Answer) := do
+  match prepare api query vars opName with
+  | .error e => return .error e
+  | .ok (env, op, vars) =>
+    if op.kind != .subscription then
+      match plan api env op vars with
+      | .error e => return .error e
+      | .ok steps => return .ok (.once (← response (runSteps api env vars steps)))
+    unless streams do return .error "Subscriptions are served over a WebSocket only."
+    let start : Except String (CField × FieldSpec × IO (Source Json)) := do
+      let root := rootName op.kind
+      let [f] ← collect env.frags (included vars) [root] op.sel
+        | throw "A subscription must select one field."
+      let some sf := api.subscription.find? (·.name == f.name)
+        | throw s!"Cannot query field \"{f.name}\" on type \"{root}\"."
+      let act ← (sf.start (← rootArgs env root sf.toFieldSpec f vars)).mapError (invalidArgs root f.name)
+      return (f, sf.toFieldSpec, act)
+    match start with
+    | .error e => return .error e
+    | .ok (f, spec, act) =>
+      match ← act.toBaseIO with
+      | .error e => return .error (toString e)
+      | .ok source =>
+        let decls := api.decls
+        return .ok <| .stream <| source.mapM fun j => response do
+          match ← complete env decls vars [.str f.key] spec.ty f.sel j with
+          | some v => return Json.mkObj [(f.key, v)]
+          | none => return .null
+
+/-- Execute a query or a mutation and give the response object. -/
 def execute (api : Api) (query : String) (vars : Json := Json.mkObj [])
     (opName : Option String := none) : IO Json := do
-  let ready : Except String (Env × Json × List Step) := do
-    let doc ← parse query
-    let env := Env.of api doc.frags
-    let ops ← validate env doc
-    let (op, used) ← match opName, ops with
-      | some n, _ => match ops.find? (·.1.name == some n) with
-        | some o => pure o
-        | none => throw s!"Unknown operation named \"{n}\"."
-      | none, [o] => pure o
-      | none, _ => throw "Must provide operation name if query contains multiple operations."
-    let vars ← coerceVariables env op used vars
-    return (env, vars, ← plan api env op vars)
-  match ready with
+  match ← request api query vars opName (streams := false) with
+  | .ok (.once r) => return r
+  | .ok (.stream s) => s.close; return errorResponse ["Subscriptions are served over a WebSocket only."]
   | .error e => return errorResponse [e]
-  | .ok (env, vars, steps) =>
-    let (data, errs) ← (runSteps api env vars steps).run #[]
-    return Json.mkObj ([("data", data)] ++ if errs.isEmpty then [] else [("errors", Json.arr errs)])
 
 end LeanTea.GraphQL

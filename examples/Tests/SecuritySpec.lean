@@ -552,7 +552,7 @@ def wsOriginSpec : IO LSpec := do
     pure (some (.error (LeanTea.Net.Http.Response.text .ok "inner")))
   let req := fun (hs : List (String × String)) =>
     ({ method := .get, path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
-  let status := fun (r : Option (Except LeanTea.Net.Http.Response LeanTea.Net.WebSocketServer.Session)) =>
+  let status := fun (r : Option LeanTea.Net.WebSocketServer.Upgrade) =>
     match r with | some (.error resp) => resp.status.code | _ => 0
   let same := LeanTea.Net.WebSocketServer.Router.sameOrigin inner
   let listed := LeanTea.Net.WebSocketServer.Router.allowOrigins ["https://ui.example"] inner
