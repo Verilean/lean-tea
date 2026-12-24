@@ -675,6 +675,12 @@ lean_exe schema_spec where
   srcDir := "examples"
   root := `Tests.SchemaSpec
 
+/-- GraphQL: parse, validate and execute against derived schemas, and
+    the `/graphql` HTTP handler. -/
+lean_exe graphql_spec where
+  srcDir := "examples"
+  root := `Tests.GraphQLSpec
+
 /-- `deriving Protobuf`: the proto3 binary format, against `protoc`'s bytes. -/
 lean_exe protobuf_spec where
   srcDir := "examples"
