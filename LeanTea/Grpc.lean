@@ -214,6 +214,27 @@ private def textMode? (contentType : String) : Option Bool :=
   else if t == "application/grpc-web-text" || t == "application/grpc-web-text+proto" then some true
   else none
 
+/-- Whether to answer in the text form. A client asks for it with `Accept`,
+    apart from the form of its request; one that names neither form there
+    gets the form it sent. Of two it names, the one with the higher `q`. -/
+def textReply (accept : String) (requestIsText : Bool) : Bool :=
+  -- (text form?, quality in thousandths)
+  let named : List (Bool × Nat) := (accept.splitOn ",").filterMap fun part => do
+    let text ← textMode? part
+    let q := (part.splitOn ";").drop 1 |>.findSome? fun p =>
+      let p := p.trimAscii.toString.toLower
+      if p.startsWith "q=" then some (thousandths (p.drop 2).toString) else none
+    return (text, q.getD 1000)
+  let best (text : Bool) := (named.filter (·.1 == text)).foldl (fun m (_, q) => max m q) 0
+  if best true == best false then requestIsText else best true > best false
+where
+  /-- `0.5` is 500. What is not a number is 0. -/
+  thousandths (s : String) : Nat :=
+    match s.splitOn "." with
+    | [a] => (a.toNat?.getD 0) * 1000
+    | [a, b] => (a.toNat?.getD 0) * 1000 + (((b ++ "000").take 3).toString.toNat?.getD 0)
+    | _ => 0
+
 /-- Run the call in `body`, which has one message. -/
 def call (m : Method) (body : ByteArray) : IO (Except Error ByteArray) := do
   match getFrames body with
@@ -242,6 +263,7 @@ def Service.handler (s : Service) (next : Handler) : Handler := fun req => do
     | _, none => pure (.error ⟨.internal, "The body is not base64."⟩)
     | some m, some body => call m body
   let body := replyBody r
+  let text := textReply (", ".intercalate ((req.headers.filter (·.1 == "accept")).map (·.2)).toList) text
   return {
     status := .ok
     headers := #[("content-type", if text then "application/grpc-web-text+proto" else "application/grpc-web+proto"),

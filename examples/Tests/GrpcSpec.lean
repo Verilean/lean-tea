@@ -1,5 +1,7 @@
 import LeanTea.Grpc
 import LeanTea.Protobuf.Deriving
+import LeanTea.Net.Server
+import LeanTea.Net.HttpClient
 import LeanTea.LSpec
 
 /-! # gRPC services over gRPC-Web
@@ -107,6 +109,16 @@ def reply (body : ByteArray) : List (List UInt8) × String :=
       String.join ((fs.filter (·.trailer)).map fun f => String.fromUTF8! f.data))
   | .error e => ([], s!"bad frames: {e.message}")
 
+/-- Serve the greeter on a free port of 127.0.0.1 and give its address. The
+    socket listens before this returns, so a client can connect at once. -/
+def startServer : IO Net.HttpClient.Url := do
+  let server ← Std.Async.TCP.Socket.Server.mk
+  server.bind (.v4 { addr := .ofParts 127 0 0 1, port := 0 })
+  server.listen 16
+  let handler := (greeter (← IO.mkRef 0)).handler fun _ => pure Response.notFound
+  let _ ← IO.asTask (prio := .dedicated) (Net.Server.serveLoopConcurrent server handler)
+  return { host := "127.0.0.1", port := (← server.getSockName).port, path := "/demo.v1.Greeter/SayHello" }
+
 def refused (r : Except String α) (why : String) : Bool :=
   match r with
   | .error e => (e.splitOn why).length > 1
@@ -145,6 +157,24 @@ def spec : IO LSpec := do
     let r ← http hello s.toUTF8 "application/grpc-web-text"
     return !(reply ((Grpc.decodeText r.2.2.1).getD .empty)).2.startsWith "grpc-status:13"
   let done := "grpc-status:0\r\n"
+  -- over a socket: every form of request with every form of answer
+  let url ← startServer
+  let bin := "application/grpc-web+proto"
+  let txt := "application/grpc-web-text"
+  let wrongForm ← [(bin, none, false), (txt, none, true), (bin, some txt, true), (bin, some (txt ++ "+proto"), true),
+      (txt, some bin, false), (txt, some txt, true), (bin, some "*/*", false), (txt, some "*/*", true),
+      (bin, some s!"application/json, {txt};q=0.9, */*;q=0.1", true), (bin, some s!"{bin};q=0.5, {txt}", true),
+      (bin, some s!"{bin}, {txt};q=0.5", false), (bin, some s!"{txt};q=0", false)].filterMapM
+    fun (ct, accept, wantText) => do
+      let body := if ct == bin then frame ada else text
+      let r ← Net.HttpClient.request .post url body
+        (#[("Content-Type", ct)] ++ (accept.map fun a => ("Accept", a)).toList.toArray)
+      let got := if wantText then Grpc.decodeText r.body else some r.body
+      let type := if wantText then "application/grpc-web-text+proto" else bin
+      return if r.status == 200 && r.header? "content-type" == some type &&
+          got.map reply == some ([(0x0a : UInt8) :: 10 :: "Hello, ada".toUTF8.toList], done)
+        then none else some s!"{ct}, Accept {accept}: {r.header? "content-type"}"
+  let failedText ← Net.HttpClient.request .post url (frame .empty) #[("Content-Type", bin), ("Accept", txt)]
   return group "gRPC" [
     it "the .proto file has the messages and the service" (svc.proto.toOption == some protoFile) (svc.proto.toOption.getD ""),
     it "a bad service is refused when the file is rendered"
@@ -157,6 +187,9 @@ def spec : IO LSpec := do
       (toString r.2.2.1),
     it "the content type may leave out +proto" (plain.1 == 200 && plain.2.2.1 == r.2.2.1),
     it "the text form, padded inside" (t.1 == 200 && t.2.1 == "application/grpc-web-text+proto" && tBody == r.2.2.1),
+    it "Accept picks the form of the answer, apart from the request's (over HTTP)" wrongForm.isEmpty (toString wrongForm),
+    it "an error is answered in that form too"
+      (((Grpc.decodeText failedText.body).map fun b => (reply b).2.startsWith "grpc-status:3") == some true),
     it "a oneof as a whole message, both ways"
       (reply shape.2.2.1 == ([(ok (Protobuf.encode ({ shape := .circle 1.5, size := 1 } : Area))).toList], done)),
     it "an error a method throws keeps its code; its message cannot add a header"
@@ -181,4 +214,5 @@ def main (args : List String) : IO UInt32 := do
   if let [dir] := args then
     IO.FS.writeFile s!"{dir}/greeter.proto" (← IO.ofExcept (GrpcSpec.greeter (← IO.mkRef 0)).proto)
     return 0
-  lspecIO (← GrpcSpec.spec)
+  -- the server's thread is still accepting, so returning would not end the process
+  IO.Process.exit (← lspecIO (← GrpcSpec.spec)).toUInt8
