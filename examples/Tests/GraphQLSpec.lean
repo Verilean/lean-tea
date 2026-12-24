@@ -111,7 +111,7 @@ def http (a : Api) (head : String) (body : String := "") : IO (Nat × String) :=
   let some req := Net.Http.parseRequest raw.toUTF8 body.toUTF8 | return (0, "unparsed")
   let h := handler a "/graphql" fun _ => pure Net.Http.Response.notFound
   let r ← h req
-  return (r.status, String.fromUTF8! r.body)
+  return (r.status.code, String.fromUTF8! r.body)
 
 def spec : IO LSpec := do
   let added ← IO.mkRef 0

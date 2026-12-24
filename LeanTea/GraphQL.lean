@@ -60,18 +60,17 @@ private def queryParams (qs : String) : List (String × String) :=
     The answer is always `application/json`; errors are in its `errors`. -/
 def handler (api : Api) (path : String := "/graphql") (next : Handler) : Handler := fun req => do
   if req.path != path then return ← next req
-  let method := toString req.method
-  let reply (j : Json) := Response.json 200 j
-  let bad (msg : String) := Response.json 400 (errorResponse [msg])
-  if method == "POST" then
+  let reply (j : Json) := Response.json .ok j
+  let bad (msg : String) := Response.json .badRequest (errorResponse [msg])
+  if req.method == .post then
     let ct := (req.header? "content-type").getD ""
     unless ct.startsWith "application/json" do
-      return Response.json 415 (errorResponse ["Send the request as application/json."])
+      return Response.json .unsupportedMediaType (errorResponse ["Send the request as application/json."])
     let some body := String.fromUTF8? req.body | return bad "The body is not UTF-8."
     let .ok j := Json.parse body | return bad "The body is not JSON."
     let some (q, vars, op) := params j | return bad "No query in the body."
     return reply (← execute api q vars op)
-  else if method == "GET" then
+  else if req.method == .get then
     let ps := queryParams req.query
     let some q := ps.lookup "query" | return bad "No query parameter."
     let vars ← match ps.lookup "variables" with
@@ -85,9 +84,9 @@ def handler (api : Api) (path : String := "/graphql") (next : Handler) : Handler
         | some n => doc.ops.find? (fun (o : Operation) => o.name == some n)
         | none => doc.ops.head?
       if picked.any (·.kind != .query) then
-        return (Response.json 405 (errorResponse ["Only queries can be sent with GET."])).setHeader! "allow" "GET, POST"
+        return (Response.json .methodNotAllowed (errorResponse ["Only queries can be sent with GET."])).setHeader! "allow" "GET, POST"
     return reply (← execute api q vars op)
   else
-    return (Response.json 405 (errorResponse ["Use GET or POST."])).setHeader! "allow" "GET, POST"
+    return (Response.json .methodNotAllowed (errorResponse ["Use GET or POST."])).setHeader! "allow" "GET, POST"
 
 end LeanTea.GraphQL
