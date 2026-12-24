@@ -675,6 +675,11 @@ lean_exe schema_spec where
   srcDir := "examples"
   root := `Tests.SchemaSpec
 
+/-- `deriving Protobuf`: the proto3 binary format, against `protoc`'s bytes. -/
+lean_exe protobuf_spec where
+  srcDir := "examples"
+  root := `Tests.ProtobufSpec
+
 /-- Aggregated LSpec runner for the SQLite-backed integration tests
     (Store roundtrips + Persist.Query DSL + Migration runner +
     Auth.Proof dispatch + SafeQuery typed SQL). One binary, one CI
