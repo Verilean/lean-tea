@@ -18,11 +18,11 @@ open Lean Elab Command Meta Term
 
 /-- `x✝`-style binder names are not field names. `«type»` is `type`: the
     quotes are Lean syntax, not part of the name. -/
-private meta def fieldName (n : Name) (i : Nat) : String :=
+meta def fieldName (n : Name) (i : Nat) : String :=
   if n.hasMacroScopes || n.isAnonymous then s!"field{i}" else n.toString (escape := false)
 
 /-- `(name, type)` for each argument of a constructor, after the parameters. -/
-private meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (String × Term)) := do
+meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (String × Term)) := do
   let info ← getConstInfoCtor ctor
   forallTelescopeReducing info.type fun xs _ => do
     let mut out := []
@@ -34,7 +34,7 @@ private meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (S
 
 /-- The fields of a structure, those of the structures it extends among
     them, as `ToJson` writes them. -/
-private meta def structFields (declName : Name) : TermElabM (List (String × Term)) := do
+meta def structFields (declName : Name) : TermElabM (List (String × Term)) := do
   let env ← getEnv
   withLocalDeclD `s (mkConst declName) fun s => do
     let mut out := []
