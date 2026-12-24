@@ -24,6 +24,12 @@ private def isTokenChar (c : Char) : Bool :=
 
 private def isToken (s : String) : Bool := !s.isEmpty && s.toList.all isTokenChar
 
+/-- A character that may stand in quotes, with a backslash or without
+    (§5.6.4): a tab, or anything that is not a control character. -/
+private def isQuotable (c : Char) : Bool := c == '\t' || (c.toNat ≥ 0x20 && c.toNat != 0x7F)
+
+private def isBlank (c : Char) : Bool := c == ' ' || c == '\t'
+
 /-- A parameter value that is not a token is written in quotes. -/
 private def value (s : String) : String :=
   if isToken s then s
@@ -40,11 +46,10 @@ instance : ToString MediaType := ⟨MediaType.toString⟩
 /-- `;` and a parameter, over and over. -/
 private partial def parseParams (cs : List Char) (acc : List (String × String)) :
     Option (List (String × String)) :=
-  let blank (c : Char) := c == ' ' || c == '\t'
-  match cs.dropWhile blank with
+  match cs.dropWhile isBlank with
   | [] => some acc.reverse
   | ';' :: cs =>
-    let cs := cs.dropWhile blank
+    let cs := cs.dropWhile isBlank
     let name := String.ofList (cs.takeWhile isTokenChar)
     match cs.dropWhile isTokenChar with
     | '=' :: '"' :: rest => do
@@ -61,13 +66,13 @@ private partial def parseParams (cs : List Char) (acc : List (String × String))
 where
   quoted : List Char → List Char → Option (String × List Char)
     | '"' :: cs, buf => some (String.ofList buf.reverse, cs)
-    | '\\' :: c :: cs, buf => quoted cs (c :: buf)
-    | c :: cs, buf => quoted cs (c :: buf)
+    | '\\' :: c :: cs, buf => if isQuotable c then quoted cs (c :: buf) else none
+    | c :: cs, buf => if isQuotable c then quoted cs (c :: buf) else none
     | [], _ => none
 
 /-- The media type a header value says, if it is one. -/
 def parse? (s : String) : Option MediaType := do
-  let cs := s.trimAscii.toString.toList
+  let cs := s.toList.dropWhile isBlank
   let type := String.ofList (cs.takeWhile isTokenChar)
   let '/' :: cs := cs.dropWhile isTokenChar | none
   let subtype := String.ofList (cs.takeWhile isTokenChar)
