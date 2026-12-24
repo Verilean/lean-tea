@@ -28,6 +28,11 @@ def api : GraphQL.Api where
 serves it at `/graphql`. Queries and mutations are supported;
 subscriptions and introspection are not yet.
 
+A request is checked as a whole, down to every argument, before the first
+resolver runs. A structure `Filter` used inside an argument is the type
+`input FilterInput` in the schema, since GraphQL keeps the types of
+arguments and results apart.
+
 Response fields come back in key order, not in the order the query asked
 for them: `Lean.Json` objects are sorted maps. -/
 

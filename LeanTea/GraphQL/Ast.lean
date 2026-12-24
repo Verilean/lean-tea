@@ -26,6 +26,20 @@ inductive Value where
   | obj (fields : List (String × Value))
   deriving Inhabited, Repr, BEq
 
+/-- A type as a document or a schema refers to it: `[Int!]!`. -/
+inductive TypeRef where
+  | named (name : String)
+  | list (t : TypeRef)
+  | nonNull (t : TypeRef)
+  deriving Inhabited, Repr, BEq
+
+protected def TypeRef.toString : TypeRef → String
+  | .named n => n
+  | .list t => "[" ++ t.toString ++ "]"
+  | .nonNull t => t.toString ++ "!"
+
+instance : ToString TypeRef := ⟨TypeRef.toString⟩
+
 structure Directive where
   name : String
   args : List (String × Value) := []
@@ -42,23 +56,26 @@ inductive OpKind where
   | query | mutation | subscription
   deriving Inhabited, Repr, BEq, DecidableEq
 
-/-- A variable definition: `$id: Int! = 1`. The type is kept as written. -/
+/-- A variable definition: `$id: Int! = 1`. -/
 structure VarDef where
   name : String
-  type : String
+  type : TypeRef
   default : Option Value := none
+  directives : List Directive := []
   deriving Inhabited, Repr, BEq
 
 structure Operation where
   kind : OpKind
   name : Option String := none
   vars : List VarDef := []
+  directives : List Directive := []
   sel  : List Selection
   deriving Inhabited, Repr, BEq
 
 structure Fragment where
   name : String
   typeCond : String
+  directives : List Directive := []
   sel : List Selection
   deriving Inhabited, Repr, BEq
 

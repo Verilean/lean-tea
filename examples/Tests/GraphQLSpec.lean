@@ -44,6 +44,38 @@ structure BadArgs where
 structure Nothing where
   deriving ToJson, Schema
 
+/-- Also a result, so it needs two names in the schema. -/
+structure Filter where
+  term : String
+  role : Option Role
+  deriving ToJson, FromJson, Schema
+
+structure SearchArgs where
+  filter : Filter
+  tags   : List String
+  limit  : Option Nat
+  deriving FromJson, Schema
+
+structure ShapeArgs where
+  shape : Shape
+  deriving FromJson, Schema
+
+structure CountArgs where
+  n : Nat
+  deriving FromJson, Schema
+
+/-- Refuses what its schema cannot say. -/
+structure Even where
+  n : Nat
+  deriving Schema
+
+instance : FromJson Even where
+  fromJson? j := do
+    let n ← j.getObjValAs? Nat "n"
+    if n % 2 == 0 then return { n } else throw "n is odd"
+
+def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
+
 def users : List User := [
   { id := 1, name := "ada", email := some "ada@example.com", role := .admin },
   { id := 2, name := "bob", email := none, role := .member } ]
@@ -53,9 +85,9 @@ def api (added : IO.Ref Nat) : Api where
     .const "users" (pure users),
     .typed "user" fun (a : UserArgs) => pure (users.find? (·.id == a.id)),
     .const "shapes" (pure [Shape.circle 1.5, .rect 2 3]),
-    { name := "broken", ty := .optional (.scalar .string), run := fun _ => pure (.error "disk on fire") },
+    { name := "broken", ty := .optional (.scalar .string), run := fun _ => .ok (throw (IO.userError "disk on fire") : IO Json) },
     { name := "mustName", ty := Schema.ty User, decls := Schema.decls User,
-      run := fun _ => pure (.ok (Json.mkObj [("id", 3), ("name", .null), ("role", "admin")])) } ]
+      run := fun _ => .ok (pure (Json.mkObj [("id", 3), ("name", .null), ("role", "admin")])) } ]
   mutation := [
     .typed "addUser" fun (a : AddArgs) => do
       added.modify (· + 1)
@@ -64,6 +96,27 @@ def api (added : IO.Ref Nat) : Api where
 def run (q : String) (vars : Json := Json.mkObj []) (op : Option String := none) : IO String := do
   let added ← IO.mkRef 0
   return (← execute (api added) q vars op).compress
+
+/-- `set` counts its calls. -/
+def counting (calls : IO.Ref Nat) : Api where
+  query := [
+    .const "user" (pure (users.head?)),
+    .typed "search" fun (a : SearchArgs) => pure s!"{a.filter.term}/{a.tags}/{a.limit}",
+    .typed "echo" fun (a : SearchArgs) => pure a.filter ]
+  mutation := [
+    .typed "set" fun (a : CountArgs) => do calls.modify (· + 1); pure a.n,
+    .typed "even" fun (a : Even) => do calls.modify (· + 1); pure a.n ]
+
+/-- Every request is refused with an error that has `why`, there is no
+    `data`, and no resolver has run. -/
+def refusedAll (cases : List (String × Json × String)) : IO (List String) := do
+  let mut wrong := []
+  for (q, vars, why) in cases do
+    let calls ← IO.mkRef 0
+    let r := (← execute (counting calls) q vars).compress
+    unless hasSub r why && !hasSub r "\"data\"" && (← calls.get) == 0 do
+      wrong := wrong ++ [s!"{q}: calls={← calls.get} {r}"]
+  return wrong
 
 def apiSdl : String := "type Query {
   users: [User!]!
@@ -107,8 +160,6 @@ def bomb : String :=
     s!" fragment f{i} on User \{" ++ String.join (List.replicate 10 s!" ...f{i + 1}") ++ " }")
     ++ " fragment f9 on User { id }"
 
-def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
-
 /-- Send a raw request through the handler; give status and body. -/
 def http (a : Api) (head : String) (body : String := "") : IO (Nat × String) := do
   let raw := head ++ s!"Host: x\r\nContent-Length: {body.utf8ByteSize}\r\n\r\n"
@@ -127,7 +178,78 @@ def spec : IO LSpec := do
   let get ← http a "GET /graphql?query=%7Busers%7Bid%7D%7D HTTP/1.1\r\n"
   let getMutation ← http a "GET /graphql?query=mutation%7BaddUser(name%3A%22x%22)%7Bid%7D%7D HTTP/1.1\r\n"
   let badMutation ← execute a "mutation { addUser(name: \"x\") { nosuch } }"
+  let none' := Json.mkObj []
+  let vn (j : Json) := Json.mkObj [("n", j)]
+  let badValues ← refusedAll [
+    ("mutation { a: set(n: 1) b: set(n: \"bad\") }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set(n: -1) }", none', "is negative"),
+    ("mutation { a: set(n: 1) b: set(n: 1.5) }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set(n: 2147483648) }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set(n: null) }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set }", none', "is required"),
+    ("mutation { a: set(n: 1) b: set(n: 1, n: 2) }", none', "given twice"),
+    ("mutation { a: set(n: 1) b: even(n: 3) }", none', "n is odd"),
+    ("mutation { a: set(n: 1) b: set(n: \"bad\") @skip(if: true) }", none', "not a value of type"),
+    ("{ search(filter: {term: 1}, tags: []) }", none', "not a value of type"),
+    ("{ search(filter: {}, tags: []) }", none', "is required"),
+    ("{ search(filter: {term: \"x\", nosuch: 1}, tags: []) }", none', "no field"),
+    ("{ search(filter: {term: \"x\", role: \"admin\"}, tags: []) }", none', "not a value of type"),
+    ("{ search(filter: {term: \"x\", role: owner}, tags: []) }", none', "not a value of type")]
+  let badVars ← refusedAll [
+    ("mutation M($n: String!) { set(n: $n) }", vn 1, "is used where"),
+    ("mutation M($n: Int!) { a: set(n: 1) b: set(n: $n) }", vn "bad", "not a value of type"),
+    ("mutation M($n: Int!) { set(n: $n) }", none', "was not provided"),
+    ("mutation M($n: Int) { set(n: $n) }", vn 1, "is used where"),
+    ("mutation M($n: Int = 1) { set(n: $n) }", vn .null, "is null"),
+    ("mutation M($n: Int = \"x\") { set(n: $n) }", none', "The default"),
+    ("mutation M { set(n: $n) }", vn 1, "is not defined"),
+    ("mutation M($n: Int!) { set(n: 1) }", vn 1, "is never used"),
+    ("mutation M($n: Int!, $n: Int!) { set(n: $n) }", vn 1, "defined twice"),
+    ("query Q($n: User) { user { id } search(filter: $n, tags: []) }", none', "is not an input type")]
+  let badDirectives ← refusedAll [
+    ("mutation { set(n: 1) @skpi(if: true) }", none', "Unknown directive"),
+    ("mutation @skip(if: true) { set(n: 1) }", none', "may only be on"),
+    ("mutation { set(n: 1) @skip }", none', "is required"),
+    ("mutation { set(n: 1) @skip(if: 1) }", none', "not a value of type"),
+    ("mutation { set(n: 1) @skip(unless: true) }", none', "Unknown argument"),
+    ("mutation { set(n: 1) @skip(if: false) @skip(if: false) }", none', "given twice"),
+    ("mutation { set(n: 1) ...f } fragment f on Mutation @nosuch { x: set(n: 1) }", none', "Unknown directive")]
+  let badFields ← refusedAll [
+    ("{ user { name(bogus: 1) } }", none', "Unknown argument"),
+    ("mutation { set(n: 1) t: __typename(bogus: 1) }", none', "Unknown argument"),
+    ("mutation { set(n: 1) t: __typename { x } }", none', "must not have a selection"),
+    ("{ user }", none', "must have a selection"),
+    ("{ user { nosuch @skip(if: true) } }", none', "Cannot query field"),
+    ("{ user { ...f } } fragment f on Nosuch { id }", none', "cannot be on"),
+    ("{ user { ... on Filter { term } } }", none', "can never apply"),
+    ("{ user { id } } fragment f on User { id }", none', "never used"),
+    ("mutation A { set(n: 1) } query B { user { nosuch } }", none', "Cannot query field")]
+  let calls ← IO.mkRef 0
+  let c := counting calls
+  let one (q : String) (vars : Json := none') : IO String := return (← execute c q vars).compress
+  let twice ← one "mutation($n: Int = 5) { a: set(n: $n) b: set(n: 2.0) }"
+  let csdl := c.sdl.toOption.getD ""
   return group "GraphQL" [
+    it "a bad argument anywhere is refused before the first resolver runs"
+      (badValues.isEmpty) (toString badValues),
+    it "variables are checked where they are defined, given and used" (badVars.isEmpty) (toString badVars),
+    it "a directive that is unknown, misplaced or misused is refused" (badDirectives.isEmpty) (toString badDirectives),
+    it "arguments, selections and fragments are checked at every depth" (badFields.isEmpty) (toString badFields),
+    it "a mutation's fields all run when the request is right"
+      (twice == "{\"data\":{\"a\":5,\"b\":2}}" && (← calls.get) == 2) twice,
+    it "a structure in an argument is an input type, apart from the result of that name"
+      (hasSub csdl "search(filter: FilterInput!, tags: [String!]!, limit: Int): String!"
+        && hasSub csdl "input FilterInput {\n  term: String!\n  role: Role\n}"
+        && hasSub csdl "type Filter {\n  term: String!\n  role: Role\n}") csdl,
+    it "a union in an argument is refused"
+      (match ({ query := [.typed "s" fun (_ : ShapeArgs) => pure 1] } : Api).sdl with
+       | .error e => hasSub e "Shape is a union" | .ok _ => false),
+    it "nested arguments, from literals and from variables; one value stands for a list of one"
+      ((← one "{ search(filter: {term: \"x\", role: admin}, tags: \"t\", limit: 3) }") ==
+          "{\"data\":{\"search\":\"x/[t]/(some 3)\"}}"
+        && (← one "query($f: FilterInput!, $t: [String!]!) { echo(filter: $f, tags: $t) { term role } }"
+            (Json.mkObj [("f", Json.mkObj [("term", "y"), ("role", "member")]), ("t", .arr #["a"])])) ==
+          "{\"data\":{\"echo\":{\"role\":\"member\",\"term\":\"y\"}}}"),
     it "the schema in SDL comes from the Lean types" (a.sdl.toOption == some apiSdl),
     it "a type named like a root type is refused"
       (match ({ query := [.const "q" (pure ({ x := 1 } : Query))] } : Api).sdl with

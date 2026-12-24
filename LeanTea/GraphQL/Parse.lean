@@ -204,12 +204,12 @@ def directives (const : Bool) : P (List Directive) := do
     out := out.push { name := ← name, args := ← arguments const }
   return out.toList
 
-/-- A type reference, kept as written: `[Int!]!`. -/
-partial def typeRef : P String := do
+/-- A type reference: `[Int!]!`. -/
+partial def typeRef : P TypeRef := do
   let base ← if ← opt "[" then do
-      let t ← typeRef; punct "]"; pure s!"[{t}]"
-    else name
-  return if ← opt "!" then base ++ "!" else base
+      let t ← typeRef; punct "]"; pure (.list t)
+    else .named <$> name
+  return if ← opt "!" then .nonNull base else base
 
 mutual
 partial def selectionSet : P (List Selection) := do
@@ -246,8 +246,7 @@ def varDefs : P (List VarDef) := do
       punct ":"
       let t ← typeRef
       let d ← if ← opt "=" then some <$> value true else pure none
-      let _ ← directives true
-      return { name := n, type := t, default := d }
+      return { name := n, type := t, default := d, directives := ← directives true }
   else return []
 
 inductive Def where
@@ -264,8 +263,7 @@ def definition : P Def := do
     unless ← isName "on" do fail "expected on"
     modify (· + 1)
     let t ← name
-    let _ ← directives false
-    return .frag { name := n, typeCond := t, sel := ← selectionSet }
+    return .frag { name := n, typeCond := t, directives := ← directives false, sel := ← selectionSet }
   | .name k =>
     let kind ← match k with
       | "query" => pure OpKind.query
@@ -274,8 +272,7 @@ def definition : P Def := do
       | _ => modify (· - 1); fail s!"unexpected {k}"
     let n ← if (← peek).any (fun t => match t.tok with | .name _ => true | _ => false) then some <$> name else pure none
     let vs ← varDefs
-    let _ ← directives false
-    return .op { kind, name := n, vars := vs, sel := ← selectionSet }
+    return .op { kind, name := n, vars := vs, directives := ← directives false, sel := ← selectionSet }
   | _ => modify (· - 1); fail "expected an operation or a fragment"
 
 partial def document : P Document := do
