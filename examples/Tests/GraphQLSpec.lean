@@ -33,6 +33,13 @@ structure AddArgs where
   name : String
   deriving FromJson, Schema
 
+structure Query where
+  x : Nat
+  deriving ToJson, Schema
+
+structure Nothing where
+  deriving ToJson, Schema
+
 def users : List User := [
   { id := 1, name := "ada", email := some "ada@example.com", role := .admin },
   { id := 2, name := "bob", email := none, role := .member } ]
@@ -117,7 +124,13 @@ def spec : IO LSpec := do
   let getMutation ← http a "GET /graphql?query=mutation%7BaddUser(name%3A%22x%22)%7Bid%7D%7D HTTP/1.1\r\n"
   let badMutation ← execute a "mutation { addUser(name: \"x\") { nosuch } }"
   return group "GraphQL" [
-    it "the schema in SDL comes from the Lean types" (a.sdl == apiSdl) a.sdl,
+    it "the schema in SDL comes from the Lean types" (a.sdl.toOption == some apiSdl),
+    it "a type named like a root type is refused"
+      (match ({ query := [.const "q" (pure ({ x := 1 } : Query))] } : Api).sdl with
+       | .error e => hasSub e "reserved" | .ok _ => false),
+    it "the null field of a type without fields can be asked for"
+      ((← (execute { query := [.const "n" (pure ({} : Nothing))] } "{ n { _ __typename } }")).compress ==
+        "{\"data\":{\"n\":{\"_\":null,\"__typename\":\"Nothing\"}}}"),
     it "only the selected fields come back"
       ((← run "{ users { name } }") == "{\"data\":{\"users\":[{\"name\":\"ada\"},{\"name\":\"bob\"}]}}"),
     it "arguments, aliases and variables"

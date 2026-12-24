@@ -82,11 +82,15 @@ private def rootType (name : String) (fs : List RootField) : String :=
     s!"  {f.name}{args}: {Schema.GraphQL.ty f.ty}\n"
   s!"type {name} \{\n{String.join (fs.map field)}}\n"
 
-/-- The schema in SDL: the root types, then every type they use. -/
-def sdl (api : Api) : String :=
+/-- The schema in SDL: the root types, then every type they use. An error
+    when GraphQL cannot say it (`Schema.GraphQL.check`): two types of one
+    name, say. Render it once at start-up to find out then. -/
+def sdl (api : Api) : Except String String := do
+  let ds := api.decls
+  Schema.GraphQL.check ds ["Query", "Mutation", "Subscription"]
   let roots := [rootType "Query" api.query] ++
     (if api.mutation.isEmpty then [] else [rootType "Mutation" api.mutation])
-  "\n".intercalate (roots ++ api.decls.map Schema.GraphQL.decl)
+  return "\n".intercalate (roots ++ ds.map Schema.GraphQL.decl)
 
 end Api
 
@@ -209,8 +213,8 @@ partial def validate (decls : List Decl) (frags : List Fragment) (vars : Json)
   let d ← findDecl decls n
   let fieldsOf : String → Except String (List Field) := fun tn => do
     match d with
-    | .record _ fs => pure fs
-    | .union u cs => pure ((cs.find? (Schema.caseTypeName u ·.1 == tn)).map (·.2) |>.getD [])
+    | .record _ fs => pure (Schema.GraphQL.objectFields fs)
+    | .union u cs => pure ((cs.find? (Schema.caseTypeName u ·.1 == tn)).map (fun c => Schema.GraphQL.objectFields c.2) |>.getD [])
     | .enum .. => pure []
   for tn in (match d with | .union .. => (caseTypes d).drop 1 | _ => [n]) do
     let types := match d with | .union u _ => [u, tn] | _ => [tn]
@@ -253,7 +257,7 @@ partial def complete (decls : List Decl) (frags : List Fragment) (vars : Json)
   | .named n, _ =>
     match decls.find? (·.name == n) with
     | some (.enum ..) => return some j
-    | some (.record _ fs) => object path [n] n (fs.map fun f => (f.name, f.ty)) j
+    | some (.record _ fs) => object path [n] n ((Schema.GraphQL.objectFields fs).map fun f => (f.name, f.ty)) j
     | some (.union u cs) =>
       -- `"case"` for a case without arguments, `{"case": payload}` otherwise
       let (c, payload) := match j with
@@ -269,7 +273,7 @@ partial def complete (decls : List Decl) (frags : List Fragment) (vars : Json)
       let payload := match payload with
         | .arr xs => Json.mkObj ((fs.zip xs.toList).map fun (f, x) => (f.name, x))
         | p => p
-      object path [u, tn] tn (fs.map fun f => (f.name, f.ty)) payload
+      object path [u, tn] tn ((Schema.GraphQL.objectFields fs).map fun f => (f.name, f.ty)) payload
     | none =>
       addError s!"Unknown type {n}." path
       return none

@@ -23,9 +23,10 @@ def api : GraphQL.Api where
     .typed "user" fun (a : UserArgs) => findUser a.id ]
 ```
 
-`api.sdl` is the schema in SDL and `GraphQL.execute api query vars` runs a
-request, and `GraphQL.handler api` serves it at `/graphql`. Queries and
-mutations are supported; subscriptions and introspection are not yet.
+`api.sdl` is the schema in SDL, or why GraphQL cannot express it.
+`GraphQL.execute api query vars` runs a request, and `GraphQL.handler api`
+serves it at `/graphql`. Queries and mutations are supported;
+subscriptions and introspection are not yet.
 
 Response fields come back in key order, not in the order the query asked
 for them: `Lean.Json` objects are sorted maps. -/
