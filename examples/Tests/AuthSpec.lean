@@ -439,7 +439,7 @@ def inProcess : IO LSpec := do
     pure (some (.error (Response.text .ok s!"ws for {u.login}")))
   let wsr := gateRouter g sessions wsInner
   let wsOutcome := fun (r : Option (Except Response LeanTea.Net.WebSocketServer.Session)) =>
-    match r with | some (.error resp) => resp.status | some (.ok _) => 101 | none => 0
+    match r with | some (.error resp) => resp.status.code | some (.ok _) => 101 | none => 0
   let wsHost : Array (String × String) := #[("host", "app.test"), ("origin", "https://app.test")]
   let wsOk ← wsr (request "/ws" "" [("session", s)] (headers := wsHost))
   let wsAnon ← wsr (request "/ws" (headers := wsHost))
@@ -555,7 +555,7 @@ def binary (idpPort : UInt16) : IO LSpec := do
     let cb ← httpGet s!"/oauth2/callback?{q}" [("session_login", st)]
     let s := setCookieOf cb "session"
     let echoed ← httpGet "/api/x" [("session", s)] spoofed
-    let r : Response := { status := echoed.status, headers := echoed.headers, body := echoed.body }
+    let r : Response := { status := ⟨echoed.status⟩, headers := echoed.headers, body := echoed.body }
     let out ← httpGet "/oauth2/sign_out" [("session", s)]
     let after ← httpGet "/api/x" [("session", s)]
     let _ ← child.kill

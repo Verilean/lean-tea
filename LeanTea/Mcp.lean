@@ -33,7 +33,7 @@ def main : IO Unit := do
 namespace LeanTea.Mcp
 
 open Lean (Json)
-open LeanTea.Net.Http (Request Response)
+open LeanTea.Net.Http (Request Response Status)
 open LeanTea.Net.Server (serve)
 
 /-- Type alias for the HTTP handler type (Request → IO Response). -/

@@ -116,7 +116,7 @@ def forward (up : Upstream) (g : GateConfig) (user : Option User) (req : Request
     let headers := r.headers.filter fun (k, _) =>
       let n := k.toLower
       !hopByHop.contains n && n != "content-length"
-    return { status := r.status, headers, body }
+    return { status := ⟨r.status⟩, headers, body }
   catch e =>
     IO.eprintln s!"auth proxy: upstream {up.host}:{up.port}: {e}"
     return Response.text .badGateway "upstream unavailable\n"

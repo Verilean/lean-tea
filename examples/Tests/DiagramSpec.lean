@@ -915,7 +915,7 @@ def guard : IO LSpec := do
   let g := requireToken "s3cret-token" h
   let st (r : LeanTea.Net.Http.Request) : IO (Nat × String) := do
     let resp ← g r
-    return (resp.status, String.fromUTF8! resp.body)
+    return (resp.status.code, String.fromUTF8! resp.body)
   let page ← st (req "/" none)
   let script ← st (req "/diagram.js" none)
   let api ← st (req "/api/list" none)

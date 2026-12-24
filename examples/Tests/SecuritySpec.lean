@@ -342,7 +342,7 @@ def methodSpec : IO LSpec := do
   let cfg : LeanTea.Form.Csrf.Config := { secure := false }
   let gated := LeanTea.Form.Csrf.gate cfg fun _ => pure (Response.text .ok "ran\n")
   let status (m : Method) : IO Nat := do
-    return (← gated { method := m, path := "/x", query := "", headers := #[], body := .empty }).status
+    return (← gated { method := m, path := "/x", query := "", headers := #[], body := .empty }).status.code
   return group "Http.Method" [
     it "every listed method reads back from its token"
       (listed.all fun m => Method.ofString m.toString == m),
@@ -364,6 +364,19 @@ def methodSpec : IO LSpec := do
       ((← status .post) == 403 && (← status .mkcol) == 403 && (← status (.other "PURGE")) == 403),
     it "an idempotent method that writes still needs a token"
       ((← status .put) == 403 && (← status .delete) == 403 && (← status .move) == 403)
+  ]
+
+open LeanTea.Net.Http in
+def statusSpec : LSpec :=
+  let line (s : Status) : String :=
+    ((String.fromUTF8? (Response.text s "").toBytes).getD "").splitOn "\r\n" |>.headD ""
+  group "Http.Status" [
+    it "a literal and a name are the same status" ((404 : Status) == .notFound && (⟨200⟩ : Status) == .ok),
+    it "the status line has the code and its own phrase"
+      (line .notFound == "HTTP/1.1 404 Not Found" && line .tooManyRequests == "HTTP/1.1 429 Too Many Requests"
+        && line .multiStatus == "HTTP/1.1 207 Multi-Status") (line .tooManyRequests),
+    it "a code without a phrase is not called OK"
+      (line 418 == "HTTP/1.1 418 Client Error" && line 599 == "HTTP/1.1 599 Server Error") (line 418)
   ]
 
 /-! ## MCP HTTP transport access -/
@@ -540,7 +553,7 @@ def wsOriginSpec : IO LSpec := do
   let req := fun (hs : List (String × String)) =>
     ({ method := .get, path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
   let status := fun (r : Option (Except LeanTea.Net.Http.Response LeanTea.Net.WebSocketServer.Session)) =>
-    match r with | some (.error resp) => resp.status | _ => 0
+    match r with | some (.error resp) => resp.status.code | _ => 0
   let same := LeanTea.Net.WebSocketServer.Router.sameOrigin inner
   let listed := LeanTea.Net.WebSocketServer.Router.allowOrigins ["https://ui.example"] inner
   let s1 ← same (req [("host", "app.example:8443"), ("origin", "https://app.example:8443")])
@@ -828,7 +841,7 @@ def auditBSpec : IO LSpec := do
     { method := .get, path := "/", query := "", body := .empty, version := "HTTP/1.1",
       headers := match host with | some h => #[("host", h)] | none => #[] }
   let dav := allowHosts loopbackHosts (fun _ => pure (Response.text .ok "dav"))
-  let st (h : Option String) : IO Nat := return (← dav (req h)).status
+  let st (h : Option String) : IO Nat := return (← dav (req h)).status.code
   let hosts ← [some "127.0.0.1:8021", some "LOCALHOST", some "[::1]:80", some "evil.test:8021",
                some "127.0.0.1.evil.test", none].mapM st
   /- D2: an address the provider did not say it checked is not passed on. -/
@@ -879,6 +892,6 @@ def main : IO Unit := do
   let pf ← privateFileSpec
   let au ← audit20261214Spec
   let ab ← auditBSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, mcp, bridge, ws, pf, au, ab])
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, statusSpec, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8
