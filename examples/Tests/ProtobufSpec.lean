@@ -42,6 +42,10 @@ structure User where
   roles   : List Role
   deriving BEq, Repr, Schema, Protobuf
 
+structure Basic where
+  n : Nat
+  deriving Schema, Protobuf, BEq
+
 /-- `User` as an older program knows it. -/
 structure OldUser where
   id   : Nat
@@ -114,6 +118,18 @@ def spec : LSpec := group "Protobuf" [
     (match Protobuf.encode full >>= Protobuf.decode (α := OldUser) with
      | .ok u => u == { id := 300, name := "é😀" }
      | .error _ => false),
+  it "an unknown group is skipped, with whatever is in it"
+    ([[0x08, 1, 0x13, 0x18, 7, 0x14], [0x08, 1, 0x13, 0x1b, 0x20, 9, 0x1c, 0x14], [0x13, 0x14, 0x08, 1],
+      [0x13, 0x08, 9, 0x14, 0x08, 1], [0x08, 1, 0x13, 0x0a, 1, 0x14, 0x11, 1, 2, 3, 4, 5, 6, 7, 8, 0x1d, 1, 2, 3, 4, 0x14],
+      List.replicate 100 0x13 ++ List.replicate 100 0x14 ++ [0x08, 1]].all fun l => decodes l ({ n := 1 } : Basic)),
+  it "a group that is not closed, closes as another, or nests too deep is an error"
+    ([([0x08, 1, 0x13], "inside group 2"), ([0x13, 0x1b, 0x1c], "inside group 2"), ([0x13, 0x1c], "ends as 3"),
+      ([0x13, 0x1b, 0x14, 0x1c], "ends as 2"), ([0x14], "not open"), ([0x13, 0x14, 0x14], "not open"),
+      ([0x13, 0x08, 0x80], "inside a number"), ([0x13, 0x0a, 9, 0x14], "longer than its message"),
+      ([0x13, 0x00, 1, 0x14], "not a field number"), ([0x0b, 0x0c], "another wire type"), ([0x16], "no wire type 6"),
+      (List.replicate 101 0x13 ++ List.replicate 101 0x14, "nested deeper"),
+      (List.replicate 1000000 0x13, "nested deeper")].all fun (l, why) =>
+        refused (Protobuf.decode (α := Basic) (bytes l)) why),
   it "numbers of a list may come one by one or packed"
     (decodes [0x50, 1, 0x52, 2, 2, 3, 0x50, 4] { empty with counts := [1, 2, 3, 4] }),
   it "the last of a repeated plain field counts" (decodes [0x08, 1, 0x08, 2] ({ id := 2, name := "" } : OldUser)),

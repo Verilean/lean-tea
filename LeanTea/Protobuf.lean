@@ -37,6 +37,9 @@ inductive Wire where
   | i64 (n : UInt64)
   | len (b : ByteArray)
   | i32 (n : UInt32)
+  /-- A group, which proto3 cannot declare but the wire format still has.
+      No Lean type reads one, so its fields are not kept. -/
+  | group
   deriving Inhabited
 
 partial def putVarint (n : UInt64) (out : ByteArray) : ByteArray :=
@@ -69,23 +72,42 @@ def getFixed (bytes : Nat) (b : ByteArray) (pos : Nat) : Except String (UInt64 �
     (fun (n : UInt64) i => n ||| (b[pos + i]!.toUInt64 <<< (8 * i).toUInt64)) 0
   return (n, pos + bytes)
 
-/-- The fields of a message, in the order they came. -/
+/-- How deep groups may nest, as protoc has it. -/
+def maxGroupDepth : Nat := 100
+
+/-- The fields of a message, in the order they came. What is inside a
+    group is checked and left out. -/
 def getFields (b : ByteArray) : Except String (Array (Nat × Wire)) := do
   let mut out := #[]
   let mut pos := 0
+  -- the field numbers of the groups that are open, innermost first
+  let mut groups : List Nat := []
+  let mut depth := 0
   while pos < b.size do
     let (tag, p) ← getVarint b pos
     let field := (tag >>> 3).toNat
     if field == 0 || field ≥ 2 ^ 29 then throw s!"protobuf: {field} is not a field number"
+    let mut wire := Wire.group
     match tag &&& 7 with
-    | 0 => let (n, p) ← getVarint b p; out := out.push (field, .varint n); pos := p
-    | 1 => let (n, p) ← getFixed 8 b p; out := out.push (field, .i64 n); pos := p
+    | 0 => let (n, p) ← getVarint b p; wire := .varint n; pos := p
+    | 1 => let (n, p) ← getFixed 8 b p; wire := .i64 n; pos := p
     | 2 =>
       let (n, p) ← getVarint b p
       if n.toNat > b.size - p then throw "protobuf: a field is longer than its message"
-      out := out.push (field, .len (b.extract p (p + n.toNat))); pos := p + n.toNat
-    | 5 => let (n, p) ← getFixed 4 b p; out := out.push (field, .i32 n.toUInt32); pos := p
-    | t => throw s!"protobuf: wire type {t} is not in proto3"
+      if groups.isEmpty then wire := .len (b.extract p (p + n.toNat))
+      pos := p + n.toNat
+    | 5 => let (n, p) ← getFixed 4 b p; wire := .i32 n.toUInt32; pos := p
+    | 3 =>
+      if depth == maxGroupDepth then throw s!"protobuf: groups nested deeper than {maxGroupDepth}"
+      groups := field :: groups; depth := depth + 1; pos := p
+    | 4 =>
+      let open_ :: rest := groups | throw s!"protobuf: the end of group {field}, which is not open"
+      if open_ != field then throw s!"protobuf: group {open_} ends as {field}"
+      groups := rest; depth := depth - 1; pos := p
+    | t => throw s!"protobuf: there is no wire type {t}"
+    -- a group counts as one field, once it is closed
+    if groups.isEmpty then out := out.push (field, wire)
+  if let g :: _ := groups then throw s!"protobuf: the message ends inside group {g}"
   return out
 
 /-! ## Values -/
