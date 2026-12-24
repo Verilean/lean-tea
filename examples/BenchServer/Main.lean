@@ -41,7 +41,7 @@ private def handler (req : Request) : IO Response := do
   | "/json",   .get  => return Response.json .ok jsonPayload
   | "/echo",   .post =>
     return { status := .ok,
-             headers := #[("content-type", "application/octet-stream")],
+             headers := #[MediaType.bytes.header],
              body := req.body }
   | _, _ => return Response.notFound
 

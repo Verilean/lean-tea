@@ -44,7 +44,7 @@ def hasToken (token : String) (req : Request) : Bool :=
 def requireToken (token : String) (h : Request → IO Response) (req : Request) : IO Response :=
   if req.path == "/mcp" || hasToken token req then h req
   else
-    return { status := .unauthorized, headers := #[("content-type", "text/plain; charset=utf-8"),
+    return { status := .unauthorized, headers := #[MediaType.text.header,
       ("www-authenticate", "Bearer")], body := "unauthorized\n".toUTF8 }
 
 end Diagram
