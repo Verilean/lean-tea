@@ -201,7 +201,7 @@ def verify (cfg : Config) (req : Request) (now : Int) : Option Response := Id.ru
     if at_ > now + maxClockSkewSec || at_ < now - maxClockSkewSec then
       return some (s3Error 403 "RequestTimeTooSkewed" "x-amz-date is too far from the server time")
     let headers := names.map (fun n => (n, (req.header? n).getD ""))
-    let canon := S3.canonicalRequest req.method req.path (canonicalQuery req.query) headers payloadHash
+    let canon := S3.canonicalRequest req.method.toString req.path (canonicalQuery req.query) headers payloadHash
     let scope := s!"{date}/{region}/{service}/aws4_request"
     let key := S3.signingKey cfg.secretKey date region service
     let want := Hmac.sha256Hex key (S3.stringToSign amzDate scope canon).toUTF8
@@ -253,7 +253,7 @@ def handler (cfg : Config) : Handler := fun req => do
   let bdir := bucketDir cfg bucket
   -- ListBuckets
   if bucket.isEmpty then
-    unless req.method == "GET" do return s3Error 405 "MethodNotAllowed" req.method
+    unless req.method == .get do return s3Error 405 "MethodNotAllowed" req.method.toString
     IO.FS.createDirAll cfg.dataDir
     let mut xs := ""
     for e in ← cfg.dataDir.readDir do
@@ -265,16 +265,16 @@ def handler (cfg : Config) : Handler := fun req => do
   -- Bucket-level
   if key.isEmpty && segs.length ≤ 2 then
     match req.method with
-    | "PUT" =>
+    | .put =>
       IO.FS.createDirAll bdir
       return { status := .ok, headers := #[("location", s!"/{bucket}")] }
-    | "HEAD" => return { status := if exists_ then 200 else 404 }
-    | "DELETE" =>
+    | .head => return { status := if exists_ then 200 else 404 }
+    | .delete =>
       unless exists_ do return s3Error 404 "NoSuchBucket" bucket bucket
       unless (← bdir.readDir).isEmpty do return s3Error 409 "BucketNotEmpty" bucket bucket
       IO.FS.removeDirAll bdir
       return { status := .noContent }
-    | "GET" =>
+    | .get =>
       unless exists_ do return s3Error 404 "NoSuchBucket" bucket bucket
       let q (k : String) : String :=
         ((req.query.splitOn "&").findSome? (fun p =>
@@ -285,34 +285,34 @@ def handler (cfg : Config) : Handler := fun req => do
         acc ++ s!"<Contents><Key>{xmlEscape o.key}</Key><LastModified>{iso8601 o.mtime}</LastModified><ETag>{xmlEscape o.etag}</ETag><Size>{o.size}</Size><StorageClass>STANDARD</StorageClass></Contents>") ""
       return xmlResp 200 (s!"<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>{bucket}</Name><Prefix>{xmlEscape pfx}</Prefix>" ++
         s!"<KeyCount>{objs.size}</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{contents}</ListBucketResult>")
-    | m => return s3Error 405 "MethodNotAllowed" m
+    | m => return s3Error 405 "MethodNotAllowed" m.toString
   -- Object-level
   unless exists_ do return s3Error 404 "NoSuchBucket" bucket bucket
   let path := objPath cfg bucket key
   match req.method with
-  | "PUT" =>
+  | .put =>
     let etag := etagOf req.body
     IO.FS.writeBinFile path req.body
     IO.FS.writeFile (metaPath cfg bucket key) (Json.mkObj [
       ("contentType", .str ((req.header? "content-type").getD "application/octet-stream")),
       ("etag", .str etag)]).compress
     return { status := .ok, headers := #[("etag", etag)] }
-  | "GET" | "HEAD" =>
+  | .get | .head =>
     unless ← path.pathExists do
-      return if req.method == "HEAD" then { status := .notFound } else s3Error 404 "NoSuchKey" key s!"/{bucket}/{key}"
+      return if req.method == .head then { status := .notFound } else s3Error 404 "NoSuchKey" key s!"/{bucket}/{key}"
     let j ← readMeta cfg bucket key
     let md ← path.metadata
     let hdrs := #[("content-type", (j.getObjValD "contentType").getStr?.toOption.getD "application/octet-stream"),
                   ("etag", (j.getObjValD "etag").getStr?.toOption.getD "\"\""),
                   ("last-modified-iso", iso8601 md.modified.sec),
                   ("x-amz-meta-size", toString md.byteSize)]
-    if req.method == "HEAD" then return { status := .ok, headers := hdrs }
+    if req.method == .head then return { status := .ok, headers := hdrs }
     return { status := .ok, headers := hdrs, body := ← IO.FS.readBinFile path }
-  | "DELETE" =>
+  | .delete =>
     if ← path.pathExists then
       IO.FS.removeFile path
       try IO.FS.removeFile (metaPath cfg bucket key) catch _ => pure ()
     return { status := .noContent }
-  | m => return s3Error 405 "MethodNotAllowed" m
+  | m => return s3Error 405 "MethodNotAllowed" m.toString
 
 end LeanTea.Net.S3Server

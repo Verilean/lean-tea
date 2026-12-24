@@ -199,14 +199,14 @@ where
 /-- The signed result. The caller passes `headers` to curl via `-H`
     flags; `payload` is what curl writes as the body (`--data-binary`). -/
 structure SignedRequest where
-  method  : String
+  method  : LeanTea.Net.Http.Method
   url     : String
   headers : Array String                  -- in `-H "k: v"` form for curl
   payload : ByteArray
   deriving Inhabited
 
 /-- Sign an S3 request. Returns the curl-ready URL + headers. -/
-def signRequest (cfg : Config) (method key : String)
+def signRequest (cfg : Config) (method : LeanTea.Net.Http.Method) (key : String)
     (query : String := "") (payload : ByteArray := .empty)
     (extraHeaders : List (String × String) := []) : IO SignedRequest := do
   let (iso, date) ← utcNow
@@ -220,7 +220,7 @@ def signRequest (cfg : Config) (method key : String)
     ("x-amz-date",           iso)
   ] ++ extraHeaders
   /- Sort + lowercase happens inside canonicalRequest. -/
-  let canon := canonicalRequest method path query headers payloadHash
+  let canon := canonicalRequest method.toString path query headers payloadHash
   let scope := s!"{date}/{cfg.region}/{cfg.service}/aws4_request"
   let toSign := stringToSign iso scope canon
   let sk := signingKey cfg.secretKey date cfg.region cfg.service
@@ -260,7 +260,7 @@ private def curlSigned (r : SignedRequest) : IO HttpResp :=
     /- Keys may contain `..` segments; curl would normalise them away
        and the server would see a different path than we signed. -/
     "--path-as-is",
-    "-X", r.method,
+    "-X", r.method.toString,
     "-w", "\n___STATUS:%{http_code}",
     "-o", outFile, r.url ]
   for h in r.headers do args := args ++ #["-H", h]
@@ -288,7 +288,7 @@ private def curlSigned (r : SignedRequest) : IO HttpResp :=
 def putObject (cfg : Config) (key : String) (data : ByteArray)
     (contentType : String := "application/octet-stream") : IO Nat := do
   let extra : List (String × String) := [("content-type", contentType)]
-  let req ← signRequest cfg "PUT" key (payload := data) (extraHeaders := extra)
+  let req ← signRequest cfg .put key (payload := data) (extraHeaders := extra)
   let resp ← curlSigned req
   if resp.status < 200 || resp.status >= 300 then
     throw <| IO.userError s!"S3 putObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
@@ -296,7 +296,7 @@ def putObject (cfg : Config) (key : String) (data : ByteArray)
 
 /-- `GET /bucket/key`. Returns the raw bytes. -/
 def getObject (cfg : Config) (key : String) : IO ByteArray := do
-  let req ← signRequest cfg "GET" key
+  let req ← signRequest cfg .get key
   let resp ← curlSigned req
   if resp.status != 200 then
     throw <| IO.userError s!"S3 getObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
@@ -304,7 +304,7 @@ def getObject (cfg : Config) (key : String) : IO ByteArray := do
 
 /-- `DELETE /bucket/key`. Returns the HTTP status. -/
 def deleteObject (cfg : Config) (key : String) : IO Nat := do
-  let req ← signRequest cfg "DELETE" key
+  let req ← signRequest cfg .delete key
   let resp ← curlSigned req
   if resp.status < 200 || resp.status >= 300 then
     throw <| IO.userError s!"S3 deleteObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
@@ -313,7 +313,7 @@ def deleteObject (cfg : Config) (key : String) : IO Nat := do
 /-- `HEAD /bucket/key`. Returns `some status` on 2xx, `none` on 404,
     throws on other errors. Useful for "does this object exist?". -/
 def headObject (cfg : Config) (key : String) : IO (Option Nat) := do
-  let req ← signRequest cfg "HEAD" key
+  let req ← signRequest cfg .head key
   let resp ← curlSigned req
   if resp.status == 404 then return none
   if resp.status < 200 || resp.status >= 300 then
@@ -328,7 +328,7 @@ def headObject (cfg : Config) (key : String) : IO (Option Nat) := do
     `extractKeys` extracts just `<Key>…</Key>` for the common case. -/
 def listObjectsRaw (cfg : Config) (keyPrefix : String := "") : IO String := do
   let query := s!"list-type=2&prefix={urlEncode keyPrefix}"
-  let req ← signRequest cfg "GET" "" query
+  let req ← signRequest cfg .get "" query
   let resp ← curlSigned req
   if resp.status != 200 then
     throw <| IO.userError s!"S3 listObjects: HTTP {resp.status}\n{String.fromUTF8! resp.body}"

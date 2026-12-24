@@ -45,10 +45,10 @@ def defaultCfg : S3.Config := {
     bucket-list endpoint; we cheat by hand-constructing a request
     that signs an empty key against the bucket root. -/
 def ensureBucket (cfg : S3.Config) : IO Unit := do
-  let req ← S3.signRequest cfg "PUT" ""
+  let req ← S3.signRequest cfg .put ""
   /- We don't need to inspect the response — the round-trip below
      fails loudly if creation didn't take. -/
-  let _ ← S3.signRequest cfg "PUT" ""
+  let _ ← S3.signRequest cfg .put ""
   let _ := req
   /- Best-effort: shell to curl directly so we can ignore failures
      (the bucket may already exist; MinIO returns 200 vs S3 returns

@@ -245,7 +245,7 @@ def fetchUserInfo (cfg : Config) (accessToken : String)
   -- GitHub refuses `/user` calls without a User-Agent.
   let headers := #[("Authorization", s!"Bearer {accessToken}"),
                    ("Accept", "application/json"), ("User-Agent", "LeanTea-OAuth2")]
-  let resp ← providerCall "GET" cfg.provider.userInfoEndpoint headers
+  let resp ← providerCall .get cfg.provider.userInfoEndpoint headers
   if resp.status != 200 then
     return .error s!"{cfg.provider.name} userinfo: HTTP {resp.status}: {resp.body}"
   match Json.parse resp.body with
@@ -667,8 +667,8 @@ private def logoutRoute (g : GateConfig) (sessions : Sessions) (req : Request) :
     (`.ok`; `none` only on a public path without a session). -/
 def gateCheck (g : GateConfig) (sessions : Sessions) (req : Request)
     : IO (Except Response (Option User)) := do
-  if req.path == g.loginPath && req.method == "GET" then return .error (← loginRoute g sessions req)
-  else if req.path == g.callbackPath && req.method == "GET" then
+  if req.path == g.loginPath && req.method == .get then return .error (← loginRoute g sessions req)
+  else if req.path == g.callbackPath && req.method == .get then
     return .error (← callbackRoute g sessions req)
   else if req.path == g.logoutPath then return .error (← logoutRoute g sessions req)
   else

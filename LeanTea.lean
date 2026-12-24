@@ -18,6 +18,7 @@ public import LeanTea.Persist.Migrate
 public import LeanTea.Persist.Mysql
 public import LeanTea.Persist.Postgres
 public import LeanTea.Persist.SafeQuery
+public import LeanTea.Net.Method
 public import LeanTea.Net.Http
 public import LeanTea.Net.Status
 public import LeanTea.Net.HttpClient

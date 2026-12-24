@@ -4,6 +4,7 @@ public import Std.Async.TCP
 public import Std.Async.DNS
 public import Std.Net
 public import LeanTea.Net.Transport
+public import LeanTea.Net.Method
 
 public section
 
@@ -34,6 +35,8 @@ If you need HTTPS, the runtime still has `IO.Process.output { cmd :=
 on the target URL's scheme. -/
 
 namespace LeanTea.Net.HttpClient
+
+export LeanTea.Net.Http (Method)
 
 open Std.Async
 open Std.Net
@@ -200,7 +203,8 @@ def queryEncode (s : String) : String := Id.run do
     those or `/ ? # @`, or a header name or value with CR, LF or NUL.
     Each of these would let a value taken from elsewhere (a file name, a
     login) split the request line or add headers or a second request. -/
-def requestHeadError? (method host path : String) (headers : Array (String × String)) : Option String :=
+def requestHeadError? (method : Method) (host path : String) (headers : Array (String × String)) : Option String :=
+  let method := method.toString
   let bad (c : Char) := c.toNat ≤ 0x20 || c.toNat == 0x7F
   let breaks (s : String) := s.contains '\r' || s.contains '\n' || s.contains '\u0000'
   if method.isEmpty || method.any bad then some s!"bad request method {repr method}"
@@ -210,7 +214,7 @@ def requestHeadError? (method host path : String) (headers : Array (String × St
     fun (k, _) => s!"bad header {repr k}"
 
 /-- `requestHeadError?` as an exception. -/
-def checkRequestHead (method host path : String) (headers : Array (String × String)) : IO Unit :=
+def checkRequestHead (method : Method) (host path : String) (headers : Array (String × String)) : IO Unit :=
   match requestHeadError? method host path headers with
   | some e => throw <| IO.userError s!"http client: {e}"
   | none => pure ()
@@ -218,7 +222,7 @@ def checkRequestHead (method host path : String) (headers : Array (String × Str
 /-- Build the raw HTTP/1.1 request bytes: request line + `Host` +
     `Connection: close` + `Content-Length` (when a body is present) +
     the caller's headers. `host` is used verbatim as the `Host:` value. -/
-def buildRequest (method host path : String)
+def buildRequest (method : Method) (host path : String)
     (body : ByteArray := .empty) (headers : Array (String × String) := #[]) : ByteArray := Id.run do
   let mut head : String :=
     s!"{method} {path} HTTP/1.1\r\n" ++
@@ -314,7 +318,7 @@ partial def drainResponse (recv : IO (Option ByteArray)) (acc : ByteArray := .em
 /-- Send one request and return the parsed response. Closes the
     connection. Headers default to `Connection: close` + a
     `Host:` header derived from the URL; callers can add more. -/
-def request (method : String) (url : Url)
+def request (method : Method) (url : Url)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[]) : IO Response := do
   checkRequestHead method url.host url.path headers
@@ -344,7 +348,7 @@ def request (method : String) (url : Url)
     `socketPath` (for example one started with
     `LeanTea.Net.Server.serveUnix`). `Host:` is `localhost`; a chunked
     body is decoded. -/
-def requestUnix (socketPath method path : String)
+def requestUnix (socketPath : String) (method : Method) (path : String)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[]) : IO Response := do
   checkRequestHead method "localhost" path headers
@@ -361,7 +365,7 @@ def requestUnix (socketPath method path : String)
 def postJson (url : Url) (body : ByteArray)
     (extraHeaders : Array (String × String) := #[]) : IO Response := do
   let headers := #[("Content-Type", "application/json")] ++ extraHeaders
-  request "POST" url body headers
+  request .post url body headers
 
 /-- Same but takes the URL as a raw string for the common case. -/
 def postJsonUrl (rawUrl : String) (body : ByteArray)

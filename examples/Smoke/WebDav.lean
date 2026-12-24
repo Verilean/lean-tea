@@ -32,7 +32,7 @@ private def headerVal (r : Response) (name : String) : Option String :=
 private def probeReady : IO Bool := do
   try
     let u ← parsedUrl "/dav/"
-    let r ← request "OPTIONS" u
+    let r ← request .options u
     return r.status != 0
   catch _ => return false
 
@@ -73,21 +73,21 @@ def boundarySpec (workspace outside : String) : IO LSpec := do
   ln s!"{outside}/outdir" s!"{workspace}/link-dir"
   ln s!"{outside}/new.txt" s!"{workspace}/dangling"
   ln s!"{workspace}/inner-dir" s!"{workspace}/inner-link"
-  let req := fun (m path body : String) => do
+  let req := fun (m : Method) (path body : String) => do
     request m (← parsedUrl path) (body := body.toUTF8)
-  let getLink ← req "GET" "/dav/link-file" ""
-  let listing ← request "PROPFIND" (← parsedUrl "/dav/") (headers := #[("Depth", "1")])
+  let getLink ← req .get "/dav/link-file" ""
+  let listing ← request .propfind (← parsedUrl "/dav/") (headers := #[("Depth", "1")])
   let listText := (String.fromUTF8? listing.body).getD ""
-  let putNoParent ← req "PUT" "/dav/missing/x.txt" "x"
-  let getNoParent ← req "GET" "/dav/missing/x.txt" ""
-  let putDangling ← req "PUT" "/dav/dangling" "planted"
-  let putThroughDir ← req "PUT" "/dav/link-dir/x.txt" "planted"
-  let delLinkDir ← req "DELETE" "/dav/link-dir" ""
-  let delRoot ← req "DELETE" "/dav/" ""
-  let delInnerLink ← req "DELETE" "/dav/inner-link" ""
-  let delOutLink ← req "DELETE" "/dav/link-file" ""
-  let _ ← req "PUT" "/dav/page.html" "<script>alert(1)</script>"
-  let page ← req "GET" "/dav/page.html" ""
+  let putNoParent ← req .put "/dav/missing/x.txt" "x"
+  let getNoParent ← req .get "/dav/missing/x.txt" ""
+  let putDangling ← req .put "/dav/dangling" "planted"
+  let putThroughDir ← req .put "/dav/link-dir/x.txt" "planted"
+  let delLinkDir ← req .delete "/dav/link-dir" ""
+  let delRoot ← req .delete "/dav/" ""
+  let delInnerLink ← req .delete "/dav/inner-link" ""
+  let delOutLink ← req .delete "/dav/link-file" ""
+  let _ ← req .put "/dav/page.html" "<script>alert(1)</script>"
+  let page ← req .get "/dav/page.html" ""
   return group "workspace boundary" [
     it "GET through a symlink to a file outside is 403" (getLink.status == 403),
     it "PUT to a dangling symlink pointing outside is 403 and creates nothing"
@@ -115,29 +115,29 @@ def boundarySpec (workspace outside : String) : IO LSpec := do
 def spec : IO LSpec := do
   /- 1. OPTIONS → 200 with DAV header. -/
   let u ← parsedUrl "/dav/"
-  let opts ← request "OPTIONS" u
+  let opts ← request .options u
   let davHdr := (headerVal opts "dav").getD ""
   /- 2. MKCOL /dav/sub. -/
   let mkU ← parsedUrl "/dav/sub"
-  let mk ← request "MKCOL" mkU
+  let mk ← request .mkcol mkU
   /- 3. PUT a file. -/
   let putU ← parsedUrl "/dav/sub/file.txt"
-  let put ← request "PUT" putU (body := "hello-from-webdav-smoke".toUTF8)
+  let put ← request .put putU (body := "hello-from-webdav-smoke".toUTF8)
   /- 4. GET it back. -/
   let getU ← parsedUrl "/dav/sub/file.txt"
-  let get ← request "GET" getU
+  let get ← request .get getU
   let getBody := match String.fromUTF8? get.body with | some s => s | none => ""
   /- 5. PROPFIND /dav/sub with Depth: 1 → multistatus mentioning file.txt. -/
   let pfU ← parsedUrl "/dav/sub"
-  let pf ← request "PROPFIND" pfU (headers := #[("Depth", "1")])
+  let pf ← request .propfind pfU (headers := #[("Depth", "1")])
   let pfBody := match String.fromUTF8? pf.body with | some s => s | none => ""
   /- 6. DELETE the file. -/
-  let del ← request "DELETE" getU
+  let del ← request .delete getU
   /- 7. GET after delete → 404. -/
-  let getAfter ← request "GET" getU
+  let getAfter ← request .get getU
   /- 8. Path-traversal block → 403. -/
   let badU ← parsedUrl "/dav/../etc/passwd"
-  let bad ← request "GET" badU
+  let bad ← request .get badU
   return group "WebDAV round-trip" [
     it "OPTIONS returns 200" (opts.status == 200),
     it "DAV header advertises level 1" (davHdr == "1"),

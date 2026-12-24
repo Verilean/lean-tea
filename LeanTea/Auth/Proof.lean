@@ -142,7 +142,7 @@ calls the handler on success. -/
     error rather than a silent miss. -/
 structure AuthRoute (c : Capability) where
   path    : String
-  method  : String := "GET"
+  method  : Net.Http.Method := .get
   /- The handler takes the proof. Demand the proof argument in the
      type and the compiler enforces it at every call site. -/
   handler : Proof c → Request → IO Response
@@ -199,12 +199,12 @@ inductive SecureRoute where
   | needs   : (c : Capability) → AuthRoute c → SecureRoute
   /-- Deliberately public. No proof, but the openness is explicit in the
       source and greppable in review — not an accident of omission. -/
-  | anyone  : (path : String) → (method : String) →
+  | anyone  : (path : String) → (method : Net.Http.Method) →
               (Request → IO Response) → SecureRoute
 
 /-- Build an always-open route with the method defaulting to GET. -/
 def SecureRoute.get (path : String) (h : Request → IO Response) : SecureRoute :=
-  .anyone path "GET" h
+  .anyone path .get h
 
 /-- Dispatch a `List SecureRoute`. Protected entries run `Proof.issue`
     and 403 on failure; public entries run directly. Because every

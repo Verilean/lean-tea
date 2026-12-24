@@ -11,7 +11,7 @@ namespace LeanTea.Net.Http
     means, and a typo does not compile. A code with no name here is
     `⟨code⟩`.
 
-    A numeric literal still works (`Response.text 404 "…"`), so code
+    A numeric literal still works (`Response.text .notFound "…"`), so code
     written before this type compiles unchanged.
 
     The status is the number, not a constructor per code, so one code has

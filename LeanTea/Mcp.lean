@@ -331,10 +331,10 @@ private def jsonPost? (req : Request) : Bool :=
 def httpHandler (h : Handler) (access : Access := {}) : HttpHandler := fun req => do
   if let some refusal := access.check req then return refusal
   match req.path, req.method with
-  | "/mcp", "POST" =>
+  | "/mcp", .post =>
     if jsonPost? req then handleMcp h req
     else return Response.text .unsupportedMediaType "mcp: Content-Type must be application/json\n"
-  | "/mcp", "GET"  => return Response.html .ok "<h1>mcp</h1>"
+  | "/mcp", .get  => return Response.html .ok "<h1>mcp</h1>"
   | _, _           => return Response.notFound
 
 /-! ## stdio transport -/

@@ -31,8 +31,7 @@ structure Endpoint where
   /-- Used as the JS client function name. -/
   name    : String
   path    : String
-  /-- HTTP method, upper-case. -/
-  method  : String := "GET"
+  method  : Net.Http.Method := .get
   /-- Parameter names, in declaration order. -/
   params  : List String := []
   carrier : Carrier := .query
@@ -155,7 +154,7 @@ def clientFn (ep : Endpoint) : Stmt :=
     | .query => call (i "fetch") [queryUrl ep]
     | .form =>
       let opts := obj [
-        ("method", s ep.method),
+        ("method", s ep.method.toString),
         ("body", formBody ep.params),
         ("headers", obj [("content-type", s "application/x-www-form-urlencoded")])
       ]

@@ -186,7 +186,7 @@ structure HttpsResp where
 
     No subprocess is involved, so the client secret, the code, the PKCE
     verifier and the access token never appear on a command line. -/
-def providerCall (method url : String) (headers : Array (String × String))
+def providerCall (method : LeanTea.Net.Http.Method) (url : String) (headers : Array (String × String))
     (body : String := "") (timeoutMs : Nat := 10000) : IO HttpsResp := do
   try
     let r ←
@@ -201,7 +201,7 @@ def providerCall (method url : String) (headers : Array (String × String))
 
 /-- POST a form (`application/x-www-form-urlencoded`). -/
 def postForm (url form : String) (headers : Array (String × String) := #[]) : IO HttpsResp :=
-  providerCall "POST" url
+  providerCall .post url
     (#[("Content-Type", "application/x-www-form-urlencoded")] ++ headers) form
 
 /-! ## Google OAuth config + flow -/
@@ -268,7 +268,7 @@ structure UserInfo where
   picture : String
 
 def fetchUserInfo (accessToken : String) : IO (Except String UserInfo) := do
-  let resp ← providerCall "GET" "https://www.googleapis.com/oauth2/v3/userinfo"
+  let resp ← providerCall .get "https://www.googleapis.com/oauth2/v3/userinfo"
     #[("Authorization", s!"Bearer {accessToken}")]
   if resp.status != 200 then
     return .error s!"userinfo returned {resp.status}: {resp.body}"
@@ -367,8 +367,8 @@ def currentUser (store : AuthStore) (req : Request) : IO (Option Session) := do
 def gate (cfg : Config) (store : AuthStore)
     (publicPaths : List String) (inner : Session → Handler) : Handler := fun req => do
   match req.path, req.method with
-  | "/auth/google/login", "GET" => loginHandler cfg store
-  | "/auth/google/callback", "GET" => callbackHandler cfg store req
+  | "/auth/google/login", .get => loginHandler cfg store
+  | "/auth/google/callback", .get => callbackHandler cfg store req
   | "/auth/logout", _ => logoutHandler store req cfg.cookieSecure
   | _, _ =>
     if publicPaths.contains req.path then

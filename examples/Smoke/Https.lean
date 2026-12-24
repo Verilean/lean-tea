@@ -20,7 +20,7 @@ open LeanTea.Net
 def main (args : List String) : IO Unit := do
   let url := args.headD "https://example.com/"
   IO.println s!"── HTTPS GET {url} ──────────────────────"
-  let resp ← TlsClient.requestUrl "GET" url
+  let resp ← TlsClient.requestUrl .get url
   IO.println s!"  status : {resp.status}"
   IO.println s!"  server : {resp.header? "server" |>.getD "(none)"}"
   IO.println s!"  bytes  : {resp.body.size}"

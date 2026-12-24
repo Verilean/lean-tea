@@ -222,23 +222,23 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     | none => return Response.text .forbidden "mcp: not served on this address without a token\n"
   let isJson := (req.header? "content-type").any (·.startsWith "application/json")
   let body : Json :=
-    if req.method == "POST" && isJson then
+    if req.method == .post && isJson then
       ((String.fromUTF8? req.body).bind (Json.parse · |>.toOption)).getD Json.null
     else Json.null
   let param (k : String) := (LeanTea.Rpc.lookupParam req.query k).getD ""
-  if req.method == "POST" && !isJson then
+  if req.method == .post && !isJson then
     return Response.jsonError .unsupportedMediaType "send application/json"
   match req.method, req.path with
-  | "GET", "/" => return Response.html .ok indexHtml
-  | "GET", "/diagram.js" => return asset "application/javascript" script
-  | "GET", "/diagram.css" => return asset "text/css" styles
-  | "GET", "/api/icons" =>
+  | .get, "/" => return Response.html .ok indexHtml
+  | .get, "/diagram.js" => return asset "application/javascript" script
+  | .get, "/diagram.css" => return asset "text/css" styles
+  | .get, "/api/icons" =>
     let mine ← added.list
     return Response.json .ok (Json.mkObj [("stamp", ← added.stamp.get), ("packs", Json.arr (
       packs.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]) ++
       mine.toArray.map (fun (p, j) => Json.mkObj [("prefix", p),
         ("url", s!"icons/{p}.json?v={Diagram.Icons.packStamp j}"), ("added", true)])))])
-  | "POST", "/api/icons" =>
+  | .post, "/api/icons" =>
     /- Symbols a person adds: `{prefix, icons: {name: {body, width?, height?}}}`,
        or a whole pack in Iconify's JSON as `{pack}`. -/
     let (pfx, icons, pack) := match body.getObjVal? "pack" with
@@ -251,21 +251,21 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
       | .error e => return Response.jsonError .badRequest e
       | .ok n => return Response.json .ok (Json.mkObj [("prefix", pfx), ("icons", n),
           ("url", s!"icons/{pfx}.json?v={← added.stamp.get}"), ("stamp", ← added.stamp.get)])
-  | "GET", "/api/list" =>
+  | .get, "/api/list" =>
     let ds ← store.listAll
     return Response.json .ok (Json.mkObj [("allProps", ← store.allProposalStamp),
       ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)])),
       ("proposalNames", Json.arr ((← store.proposalNames).map fun (n, ps) =>
         Json.mkObj [("name", n), ("pending", ps.pending.size), ("decided", ps.decided.size),
           ("decidedTotal", ps.decidedTotal), ("decidedTotalExact", ps.totalExact), ("props", ps.stamp)]))])
-  | "GET", "/api/get" =>
+  | .get, "/api/get" =>
     let name := param "name"
     match ← store.get? name with
     | some e => return Response.json .ok (Json.mkObj [("name", name), ("source", e.source),
         ("rev", e.rev), ("by", e.by_), ("scene", scene e.source)])
     | none => return Response.json .ok (Json.mkObj [("name", name), ("source", ""), ("rev", 0),
         ("by", Json.null), ("scene", Json.null)])
-  | "GET", "/api/history" =>
+  | .get, "/api/history" =>
     let revs ← store.revisions (param "name")
     match (param "rev").toNat? with
     | some r =>
@@ -274,7 +274,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
       | none => return Response.jsonError .notFound "no such revision"
     | none => return Response.json .ok (Json.mkObj [("revisions", Json.arr (revs.map fun v =>
         Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_)]))])
-  | "GET", "/api/wait" =>
+  | .get, "/api/wait" =>
     let name := param "name"
     let icons := (param "icons").toNat?
     let rev ← store.waitChange name ((param "rev").toNat?.getD 0) (stamp := (param "props").toNat?)
@@ -284,7 +284,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
         | none => pure false)
     return Response.json .ok (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name),
       ("allProps", ← store.allProposalStamp), ("icons", ← added.stamp.get)])
-  | "GET", "/api/proposals" =>
+  | .get, "/api/proposals" =>
     let name := param "name"
     let ps ← store.proposalsOf name
     return Response.json .ok (Json.mkObj [("props", ps.stamp),
@@ -292,7 +292,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
         ("at", p.at_), ("source", p.source), ("scene", scene p.source)])),
       ("decided", Json.arr (ps.decided.map decisionJson)), ("decidedTotal", ps.decidedTotal),
         ("decidedTotalExact", ps.totalExact)])
-  | "POST", "/api/proposal/accept" =>
+  | .post, "/api/proposal/accept" =>
     match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
     | .accepted rev => return Response.json .ok (Json.mkObj [("rev", rev)])
     | .notSaved (.conflict now) => return Response.json .conflict (conflictJson now)
@@ -301,22 +301,22 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     | .unrecorded rev why =>
       return Response.json .internalServerError (Json.mkObj [("rev", rev),
         ("error", s!"saved as revision {rev}, but the decision was not kept: {why}")])
-  | "POST", "/api/proposal/reject" =>
+  | .post, "/api/proposal/reject" =>
     match ← store.reject (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
     | .ok true => return Response.json .ok (Json.mkObj [("rejected", true)])
     | .ok false => return Response.jsonError .notFound "no such proposal"
     | .error why => return Response.jsonError .internalServerError why
-  | "POST", "/api/save" =>
+  | .post, "/api/save" =>
     let source := jStr body "source"
     return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev")
       (authorBy "page" (req.header? "x-diagram-author"))) source
-  | "POST", "/api/remove" =>
+  | .post, "/api/remove" =>
     match ← store.remove (jStr body "name") (jNat body "baseRev") with
     | .saved _ => return Response.json .ok (Json.mkObj [("removed", true)])
     | .conflict now => return Response.json .conflict (conflictJson now)
     | .refused why => return Response.jsonError .badRequest why
-  | "POST", "/api/scene" => return Response.json .ok (scene (jStr body "source"))
-  | "POST", "/api/op" =>
+  | .post, "/api/scene" => return Response.json .ok (scene (jStr body "source"))
+  | .post, "/api/op" =>
     let source := jStr body "source"
     let ops := match body.getObjVal? "ops" with
       | .ok (.arr xs) => xs
@@ -326,7 +326,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
         ("id", match made.back? with | some (_, i) => Json.str i | none => Json.null),
         ("made", Json.arr (made.map fun (k, i) => Json.mkObj [("op", k), ("id", i)]))])
     | .error e => return Response.jsonError .badRequest e
-  | "POST", "/api/layout" =>
+  | .post, "/api/layout" =>
     let fresh := match body.getObjVal? "fresh" with | .ok (.bool b) => b | _ => false
     let ids := match body.getObjVal? "ids" with
       | .ok (.arr xs) => xs.filterMap fun x => match x with | .str s => some s | _ => none
@@ -334,7 +334,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     match (if ids.isEmpty then layoutAll (jStr body "source") fresh else layoutSome (jStr body "source") ids) with
     | .ok out => return Response.json .ok (Json.mkObj [("source", out), ("scene", scene out)])
     | .error e => return Response.jsonError .badRequest e
-  | "GET", path =>
+  | .get, path =>
     if path.startsWith "/icons/" && path.endsWith ".json" then
       let name := ((path.drop 7).dropEnd 5).toString
       match packs.find? (·.1 == name) with

@@ -121,7 +121,7 @@ def liveSpecs : IO LSpec := do
   let reply := response "HTTP/1.1 200 OK\r\nX-Live: yes\r\n" "live body"
   let task ← IO.asTask (prio := .dedicated) (serveOnce server reply)
   let url : Url := { host := "127.0.0.1", port, path := "/" }
-  let resp ← try request "GET" url catch e => pure { status := 0, body := (toString e).toUTF8 }
+  let resp ← try request .get url catch e => pure { status := 0, body := (toString e).toUTF8 }
   let served := match ← IO.wait task with | .ok _ => true | .error _ => false
   let literal ← resolveHost "127.0.0.1" 80
   let short ← resolveHost "localhost" 80

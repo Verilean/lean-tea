@@ -824,28 +824,28 @@ private def handler (ctx : Ctx) : Handler := fun req => do
   match req.path, req.method with
   | "/", _ => return Response.html .ok pageHtml
   | "/favicon.ico", _ => return { status := .noContent, headers := #[], body := .empty }
-  | "/api/state",    "GET" =>
+  | "/api/state",    .get =>
     let body := (← stateJson ctx).compress
     return Response.text .ok body
-  | "/api/sessions", "GET" =>
+  | "/api/sessions", .get =>
     let body := (← sessionsListJson ctx).compress
     return Response.text .ok body
-  | "/api/sessions/new", "POST" => handleNewSession ctx
-  | "/api/pending", "GET" =>
+  | "/api/sessions/new", .post => handleNewSession ctx
+  | "/api/pending", .get =>
     let body := (← pendingJson ctx).compress
     return Response.text .ok body
-  | "/api/decision", "POST" => handleDecision ctx req
-  | "/api/policy", "GET" =>
+  | "/api/decision", .post => handleDecision ctx req
+  | "/api/policy", .get =>
     let body := (← policyListJson ctx).compress
     return Response.text .ok body
   | p, m =>
     match matchSessionPath p, m with
-    | some (id, none), "GET"     => handleGetSession ctx id
-    | some (id, none), "DELETE"  => handleDeleteSession ctx id
-    | some (id, some "send"), "POST" => handleSend ctx id req
+    | some (id, none), .get     => handleGetSession ctx id
+    | some (id, none), .delete  => handleDeleteSession ctx id
+    | some (id, some "send"), .post => handleSend ctx id req
     | _, _ =>
       match matchPolicyDeletePath p, m with
-      | some idx, "DELETE" => handlePolicyDelete ctx idx
+      | some idx, .delete => handlePolicyDelete ctx idx
       | _, _ => return Response.notFound
 
 /-! ## CLI -/

@@ -226,7 +226,7 @@ def dispatch (s : Server) (req : Json) : IO (Option Json) := do
 def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
   fun req => do
     if req.path != path then return Net.Http.Response.notFound
-    if req.method != "POST" then
+    if req.method != .post then
       return Net.Http.Response.notFound
     let body := match String.fromUTF8? req.body with
       | some b => b | none => ""

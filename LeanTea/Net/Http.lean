@@ -4,6 +4,7 @@ public import Std.Async.TCP
 public import Std.Net
 public import Lean.Data.Json
 public import Lean.Data.Json.FromToJson
+public import LeanTea.Net.Method
 public import LeanTea.Net.Status
 
 public section
@@ -30,7 +31,7 @@ open Std.Async Std.Net
 /-! ## Types -/
 
 structure Request where
-  method  : String
+  method  : Method
   path    : String        -- URL path, no query
   query   : String        -- raw query string, no `?`
   headers : Array (String × String)   -- header names are lowercased
@@ -299,9 +300,9 @@ def requestBodyLength (head : String) : Except Status Nat :=
 
 /-- The answer to a request that `requestBodyLength` refused. -/
 def Response.framingError (status : Status) : Response :=
-  if status == .notImplemented then .text status "transfer-encoding not supported\n"
-  else if status == .contentTooLarge then .text status "request too large\n"
-  else if status == .requestHeaderFieldsTooLarge then .text status "request headers too large\n"
+  if status == 501 then .text .notImplemented "transfer-encoding not supported\n"
+  else if status == 413 then .text .contentTooLarge "request too large\n"
+  else if status == 431 then .text .requestHeaderFieldsTooLarge "request headers too large\n"
   else .badRequest
 
 /-- Parse the complete request given the raw bytes that include both
@@ -318,7 +319,7 @@ def parseRequest (raw : ByteArray) (body : ByteArray) : Option Request := do
     let (method, path, query, version) ← parseRequestLine reqLine
     let headers ← rest.mapM (m := Option) parseHeaderLine
     some {
-      method := method,
+      method := Method.ofString method,
       path := path,
       query := query,
       version := version,
