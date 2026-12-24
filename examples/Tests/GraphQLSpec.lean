@@ -37,6 +37,10 @@ structure Query where
   x : Nat
   deriving ToJson, Schema
 
+structure BadArgs where
+  __n : Nat
+  deriving FromJson, Schema
+
 structure Nothing where
   deriving ToJson, Schema
 
@@ -128,6 +132,13 @@ def spec : IO LSpec := do
     it "a type named like a root type is refused"
       (match ({ query := [.const "q" (pure ({ x := 1 } : Query))] } : Api).sdl with
        | .error e => hasSub e "reserved" | .ok _ => false),
+    it "a root field or an argument with a bad name is refused, and so is an empty Query"
+      (let bad (fs : List RootField) (why : String) := match ({ query := fs } : Api).sdl with
+         | .error e => hasSub e why | .ok _ => false
+       bad [.const "a b" (pure 1)] "not a valid name" && bad [.const "__x" (pure 1)] "__x"
+         && bad [.const "x" (pure 1), .const "x" (pure 2)] "there twice"
+         && bad [.typed "x" fun (a : BadArgs) => pure a.__n] "arguments of Query.x"
+         && bad [] "at least one"),
     it "the null field of a type without fields can be asked for"
       ((← (execute { query := [.const "n" (pure ({} : Nothing))] } "{ n { _ __typename } }")).compress ==
         "{\"data\":{\"n\":{\"_\":null,\"__typename\":\"Nothing\"}}}"),

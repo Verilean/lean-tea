@@ -88,6 +88,11 @@ private def rootType (name : String) (fs : List RootField) : String :=
 def sdl (api : Api) : Except String String := do
   let ds := api.decls
   Schema.GraphQL.check ds ["Query", "Mutation", "Subscription"]
+  if api.query.isEmpty then throw "GraphQL needs at least one query field"
+  for (root, fs) in [("Query", api.query), ("Mutation", api.mutation)] do
+    Schema.GraphQL.checkNames s!"fields of {root}" (fs.map (·.name))
+    for f in fs do
+      Schema.GraphQL.checkNames s!"arguments of {root}.{f.name}" (f.args.map (·.name))
   let roots := [rootType "Query" api.query] ++
     (if api.mutation.isEmpty then [] else [rootType "Mutation" api.mutation])
   return "\n".intercalate (roots ++ ds.map Schema.GraphQL.decl)
