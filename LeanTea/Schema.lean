@@ -174,22 +174,25 @@ def decl : Decl → String
     String.intercalate "\n" types ++ "\n" ++
       s!"union {n} = {" | ".intercalate (cs.map (caseTypeName n ·.1))}\n"
 
+/-- Names of one kind in a GraphQL schema: valid, each there once, and not
+    starting with `__`, which belongs to introspection (§2.1.9). Every
+    name in a schema goes through this. -/
+def checkNames (what : String) (names : List String) (reserved : List String := []) :
+    Except String Unit := do
+  Schema.checkNames s!"GraphQL {what}" names reserved
+  if let some n := names.find? (·.startsWith "__") then
+    throw s!"GraphQL {what}: \"{n}\" is reserved (names with __ belong to GraphQL)"
+
 /-- The rules of the October 2021 spec (§3) that a Lean type can break.
     `taken` are type names used elsewhere in the schema. -/
 def check (ds : List Decl) (taken : List String := []) : Except String Unit := do
-  let notReserved (what : String) (names : List String) : Except String Unit := do
-    if let some n := names.find? (·.startsWith "__") then
-      throw s!"{what}: \"{n}\" is reserved (names with __ belong to GraphQL)"
   ds.forM checkNotEmpty
-  let types := ds.flatMap (·.typeNames)
-  checkNames "GraphQL types" types (["Int", "Float", "String", "Boolean", "ID"] ++ taken)
-  notReserved "GraphQL types" types
+  checkNames "types" (ds.flatMap (·.typeNames)) (["Int", "Float", "String", "Boolean", "ID"] ++ taken)
   for d in ds do
     for (n, fs) in d.objects do
-      checkNames s!"GraphQL fields of {n}" (fs.map (·.name))
-      notReserved s!"GraphQL fields of {n}" (fs.map (·.name))
+      checkNames s!"fields of {n}" (fs.map (·.name))
     if let .enum n cs := d then
-      checkNames s!"GraphQL values of {n}" cs ["true", "false", "null"]
+      checkNames s!"values of {n}" cs ["true", "false", "null"]
 
 /-- The SDL for `α` and every type it refers to, or why GraphQL cannot
     say it. -/

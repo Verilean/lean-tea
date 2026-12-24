@@ -72,6 +72,22 @@ inductive Answer where
   | yes | null
   deriving Schema
 
+inductive ReservedEnum where
+  | normal | __hidden
+  deriving Schema
+
+inductive ReservedCase where
+  | __x (n : Nat)
+  deriving Schema
+
+structure __Type where
+  n : Nat
+  deriving Schema
+
+structure ReservedField where
+  __typename : String
+  deriving Schema
+
 namespace Other
 structure Address where
   street : String
@@ -226,6 +242,12 @@ def spec : LSpec := group "Schema" [
   it "fields that share a JSON name are refused by proto3"
     (refused (Schema.Proto.file JsonClash "test") "fooBar" && (Schema.GraphQL.sdl JsonClash).toOption.isSome),
   it "null is not a GraphQL enum value" (refused (Schema.GraphQL.sdl Answer) "reserved"),
+  it "GraphQL keeps names with __ for itself: types, fields and enum values are refused"
+    (refused (Schema.GraphQL.sdl ReservedEnum) "__hidden" && refused (Schema.GraphQL.sdl __Type) "__Type" &&
+      refused (Schema.GraphQL.sdl ReservedField) "__typename"),
+  it "but a name that only has __ inside is fine, and proto3 takes them all"
+    ((Schema.GraphQL.sdl ReservedCase).toOption.isSome && (Schema.Proto.file ReservedEnum "test").toOption.isSome &&
+      (Schema.Proto.file ReservedField "test").toOption.isSome),
   it "two types of one name from different namespaces are refused"
     (refused (Schema.GraphQL.sdl TwoAddresses) "\"Address\" is there twice" &&
       refused (Schema.Proto.file TwoAddresses "test") "\"Address\" is there twice"),
