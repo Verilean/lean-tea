@@ -117,7 +117,7 @@ private def firstDup : List String → Option String
   | x :: xs => if xs.contains x then some x else firstDup xs
 
 /-- Every name is an identifier, not `reserved`, and there once. -/
-private def checkNames (what : String) (names : List String) (reserved : List String := []) :
+def checkNames (what : String) (names : List String) (reserved : List String := []) :
     Except String Unit := do
   for n in names do
     unless isIdent n do throw s!"{what}: {repr n} is not a valid name (letters, digits and _ only)"
@@ -251,12 +251,13 @@ private def reservedTypes : List String :=
    "fixed64", "sfixed32", "sfixed64", "bool", "string", "bytes", "message", "enum", "option",
    "optional", "required", "repeated", "oneof", "map", "group", "reserved", "extend", "extensions"]
 
-/-- What `protoc` refuses and a Lean type can cause. -/
-def check (ds : List Decl) : Except String Unit := do
+/-- What `protoc` refuses and a Lean type can cause. `taken` are names of
+    services, which are in the same scope. -/
+def check (ds : List Decl) (taken : List String := []) : Except String Unit := do
   ds.forM checkNotEmpty
   -- enum values are in the same scope as the types
   checkNames "proto3 types" (ds.flatMap (·.typeNames)) reservedTypes
-  checkNames "proto3 types and enum values" <| ds.flatMap fun d => d.typeNames ++ match d with
+  checkNames "proto3 types and enum values" <| taken ++ ds.flatMap fun d => d.typeNames ++ match d with
     | .enum n cs => cs.map (enumValue n)
     | _ => []
   let messageFields (n : String) (names : List String) : Except String Unit := do
@@ -288,13 +289,18 @@ def decl : Decl → Except String String
       alts := alts ++ s!"    {caseTypeName n c} {c} = {i};\n"
     return msgs ++ s!"message {n} \{\n  oneof case \{\n{alts}  }\n}\n"
 
+/-- The `.proto` file with `decls`. `taken` are the names of services that
+    will be put after them. -/
+def render (package : String) (decls : List Decl) (taken : List String := []) : Except String String := do
+  unless (package.splitOn ".").all isIdent do throw s!"{repr package} is not a package name"
+  check decls taken
+  let ds ← decls.mapM decl
+  return s!"syntax = \"proto3\";\n\npackage {package};\n\n" ++ "\n".intercalate ds
+
 /-- The `.proto` file for `α` and every type it refers to, or why proto3
     cannot say it. -/
-def file (α : Type) [Schema α] (package : String) : Except String String := do
-  unless (package.splitOn ".").all isIdent do throw s!"{repr package} is not a package name"
-  check (declsOf α)
-  let ds ← (declsOf α).mapM decl
-  return s!"syntax = \"proto3\";\n\npackage {package};\n\n" ++ "\n".intercalate ds
+def file (α : Type) [Schema α] (package : String) : Except String String :=
+  render package (declsOf α)
 
 end Proto
 
