@@ -41,6 +41,66 @@ structure Nested where
   grid : List (List Nat)
   deriving Schema
 
+/-! Lean types whose names do not carry over, or have nothing to say. -/
+
+inductive EnumClash where
+  | ok | OK
+  deriving Schema
+
+inductive SumClash where
+  | foo (n : Nat)
+  | Foo (s : String)
+  deriving Schema
+
+structure UnicodeField where
+  «名前» : String
+  deriving Schema
+
+structure Quoted where
+  «type» : String
+  deriving Schema
+
+structure Empty where
+  deriving Schema
+
+structure JsonClash where
+  foo_bar : Nat
+  fooBar  : Nat
+  deriving Schema
+
+inductive Answer where
+  | yes | null
+  deriving Schema
+
+namespace Other
+structure Address where
+  street : String
+  deriving Schema
+end Other
+
+structure TwoAddresses where
+  a : Address
+  b : Other.Address
+  deriving Schema
+
+structure Employee extends Address where
+  salary : Nat
+  deriving Schema
+
+/-- What an inductive without constructors would describe; `deriving`
+    refuses one. -/
+def noCase : List Schema.Decl := [.enum "NoCase" []]
+
+/-- error: deriving Schema: SchemaSpec.NoCase has no constructors, so no value to describe -/
+#guard_msgs in
+inductive NoCase where
+  deriving Schema
+
+def refused (r : Except String α) (why : String) : Bool :=
+  match r with
+  | .error e => (e.splitOn why).length > 1
+  | .ok _ => false
+
 def userSdl : String := "type User {
   id: Int!
   name: String!
@@ -134,11 +194,11 @@ message Shape {
 
 def spec : LSpec := group "Schema" [
   it "a structure's SDL lists its fields, then the types they use"
-    (Schema.GraphQL.sdl User == userSdl),
+    ((Schema.GraphQL.sdl User).toOption == some userSdl),
   it "the same structure as proto3, numbered in declaration order"
     ((Schema.Proto.file User "test").toOption == some userProto),
   it "a union with arguments becomes one type per case"
-    (Schema.GraphQL.sdl Shape == shapeSdl),
+    ((Schema.GraphQL.sdl Shape).toOption == some shapeSdl),
   it "and a oneof in proto3"
     ((Schema.Proto.file Shape "test").toOption == some shapeProto),
   it "each type is declared once"
@@ -147,7 +207,31 @@ def spec : LSpec := group "Schema" [
     (match Schema.Proto.file Nested "test" with
      | .error e => (e.splitOn "grid").length > 1
      | .ok _ => false),
-  it "and is fine in GraphQL" (Schema.GraphQL.sdl Nested == "type Nested {\n  grid: [[Int!]!]!\n}\n")
+  it "and is fine in GraphQL" ((Schema.GraphQL.sdl Nested).toOption == some "type Nested {\n  grid: [[Int!]!]!\n}\n"),
+  it "ok and OK are one proto3 enum value: refused; GraphQL tells them apart"
+    (refused (Schema.Proto.file EnumClash "test") "ENUMCLASH_OK" &&
+      (Schema.GraphQL.sdl EnumClash).toOption == some "enum EnumClash {\n  ok\n  OK\n}\n"),
+  it "foo and Foo give a union two cases of one name: refused by both"
+    (refused (Schema.GraphQL.sdl SumClash) "SumClashFoo" && refused (Schema.Proto.file SumClash "test") "SumClashFoo"),
+  it "a name outside ASCII is refused by both"
+    (refused (Schema.GraphQL.sdl UnicodeField) "not a valid name" &&
+      refused (Schema.Proto.file UnicodeField "test") "not a valid name"),
+  it "a quoted Lean keyword is a plain name"
+    ((Schema.GraphQL.sdl Quoted).toOption == some "type Quoted {\n  type: String!\n}\n"),
+  it "an empty structure gets a null field in GraphQL and is an empty message in proto3"
+    ((Schema.GraphQL.sdl Empty).toOption == some "type Empty {\n  _: Boolean\n}\n" &&
+      (Schema.Proto.file Empty "test").toOption == some "syntax = \"proto3\";\n\npackage test;\n\nmessage Empty {\n}\n"),
+  it "an enum without values is refused by both"
+    (refused (Schema.GraphQL.check noCase) "no constructors" && refused (Schema.Proto.check noCase) "no constructors"),
+  it "fields that share a JSON name are refused by proto3"
+    (refused (Schema.Proto.file JsonClash "test") "fooBar" && (Schema.GraphQL.sdl JsonClash).toOption.isSome),
+  it "null is not a GraphQL enum value" (refused (Schema.GraphQL.sdl Answer) "reserved"),
+  it "two types of one name from different namespaces are refused"
+    (refused (Schema.GraphQL.sdl TwoAddresses) "\"Address\" is there twice" &&
+      refused (Schema.Proto.file TwoAddresses "test") "\"Address\" is there twice"),
+  it "a structure has the fields of the one it extends"
+    ((Schema.GraphQL.sdl Employee).toOption == some "type Employee {\n  city: String!\n  zip: String\n  salary: Int!\n}\n"),
+  it "a package name is checked" (refused (Schema.Proto.file User "a b") "package")
 ]
 
 end SchemaSpec
