@@ -910,7 +910,7 @@ def guard : IO LSpec := do
   let h : LeanTea.Net.Http.Request → IO LeanTea.Net.Http.Response := fun _ => do
     reached.modify (· + 1); return LeanTea.Net.Http.Response.text 200 "ok"
   let req (path : String) (auth : Option String) : LeanTea.Net.Http.Request :=
-    { method := "GET", path, query := "", body := .empty,
+    { method := .get, path, query := "", body := .empty,
       headers := match auth with | some a => #[("authorization", a)] | none => #[] }
   let g := requireToken "s3cret-token" h
   let st (r : LeanTea.Net.Http.Request) : IO (Nat × String) := do

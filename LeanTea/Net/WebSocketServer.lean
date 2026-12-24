@@ -191,7 +191,7 @@ private def headerHas (req : Request) (name token : String) : Bool :=
 
 /-- Does this request ask for a WebSocket upgrade? -/
 def isUpgrade (req : Request) : Bool :=
-  req.method == "GET" && headerHas req "upgrade" "websocket" && headerHas req "connection" "upgrade"
+  req.method == .get && headerHas req "upgrade" "websocket" && headerHas req "connection" "upgrade"
 
 /-- The raw `101 Switching Protocols` head, or why the handshake is invalid. -/
 def handshake (req : Request) : Except String ByteArray := do

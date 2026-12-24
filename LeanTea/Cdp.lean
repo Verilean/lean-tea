@@ -26,7 +26,7 @@ open Lean (Json)
 /-! ## REST + WebSocket plumbing -/
 
 /-- Send `method` to the URL and parse the body as JSON. -/
-def httpJson (method : String) (url : String) : IO Json := do
+def httpJson (method : LeanTea.Net.Http.Method) (url : String) : IO Json := do
   let parsed ← match LeanTea.Net.HttpClient.parseUrl url with
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
@@ -38,7 +38,7 @@ def httpJson (method : String) (url : String) : IO Json := do
   | .error e => throw <| IO.userError s!"cdp: bad JSON from {url}: {e}"
 
 /-- GET the URL and parse the body as JSON. -/
-def httpGetJson (url : String) : IO Json := httpJson "GET" url
+def httpGetJson (url : String) : IO Json := httpJson .get url
 
 /-- Look up the `webSocketDebuggerUrl` for `targetId` by hitting
     `/json` and finding the matching record. -/
@@ -113,7 +113,7 @@ def findTargetByUrl (base : String) (substr : String) : IO TargetInfo := do
 /-- Open a new tab via the `/json/new?url=…` REST endpoint. Current
     Chrome accepts only PUT there; older versions only GET. -/
 def newTarget (base : String) (url : String) : IO TargetInfo := do
-  let j ← try httpJson "PUT" s!"{base}/json/new?{url}"
+  let j ← try httpJson .put s!"{base}/json/new?{url}"
     catch _ => httpGetJson s!"{base}/json/new?{url}"
   return targetOfJson j
 
@@ -124,7 +124,7 @@ def closeTarget (base : String) (targetId : String) : IO Unit := do
   let parsed ← match LeanTea.Net.HttpClient.parseUrl url with
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
-  let resp ← LeanTea.Net.HttpClient.request "GET" parsed
+  let resp ← LeanTea.Net.HttpClient.request .get parsed
   if resp.status >= 400 then
     throw <| IO.userError s!"cdp GET {url}: {resp.status}\n{resp.bodyText}"
 

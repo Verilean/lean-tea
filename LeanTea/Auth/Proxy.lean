@@ -327,8 +327,8 @@ def originOk (cfg : Config) (g : GateConfig) (req : Request) : Bool :=
       (!g.cookieSecure || o.toLower.startsWith "https://") && !auth.isEmpty &&
         auth == ((req.header? "host").getD "").toLower
 
-private def unsafeMethod (m : String) : Bool :=
-  !(m == "GET" || m == "HEAD" || m == "OPTIONS")
+private def unsafeMethod (m : Net.Http.Method) : Bool :=
+  !(m == .get || m == .head || m == .options)
 
 /-- The upstream's response head: status line and header lines, and the
     bytes read past it. -/
@@ -501,7 +501,7 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
       let length := h.lines.findSome? fun l =>
         if name l == "content-length" then ((l.splitOn ":").getD 1 "").trimAscii.toString.toNat?
         else none
-      let noBody := req.method == "HEAD" || h.status == 204 || h.status == 304
+      let noBody := req.method == .head || h.status == 204 || h.status == 304
       let limit := if noBody then some 0 else length
       let first := match limit with
         | some n => h.rest.extract 0 n

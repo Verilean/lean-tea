@@ -27,7 +27,7 @@ def hasSubstr (h n : String) : Bool := (h.splitOn n).length > 1
 def sendRaw (r : S3.SignedRequest) (bodyOverride? : Option ByteArray := none) : IO (Nat × String) := do
   let body := bodyOverride?.getD r.payload
   let tmp := s!"/tmp/s3spec-{← IO.rand 0 0xffffff}.bin"
-  let mut args := #["-sS", "--path-as-is", "-X", r.method, "-w", "\n___%{http_code}", r.url]
+  let mut args := #["-sS", "--path-as-is", "-X", r.method.toString, "-w", "\n___%{http_code}", r.url]
   for h in r.headers do args := args ++ #["-H", h]
   if !body.isEmpty then
     IO.FS.writeBinFile tmp body
@@ -55,14 +55,14 @@ def signRoot (at_ : Option (String × String) := none) (signDate := true) : IO S
   let signedNames := ";".intercalate (hs.map (·.1))
   let auth := s!"AWS4-HMAC-SHA256 Credential={cfg.accessKey}/{scope}, SignedHeaders={signedNames}, Signature={sig}"
   let sent := if signDate then hs else hs ++ [("x-amz-date", iso)]
-  return { method := "GET", url := s!"http://{host}/", payload := .empty,
+  return { method := .get, url := s!"http://{host}/", payload := .empty,
            headers := (sent.map (fun (k, v) => s!"{k}: {v}")).toArray.push s!"Authorization: {auth}" }
 
 def errOf (act : IO α) : IO String := do
   try let _ ← act; return "" catch e => return toString e
 
 def spec (dataDir : System.FilePath) : IO LSpec := do
-  let mk ← S3.signRequest cfg "PUT" ""
+  let mk ← S3.signRequest cfg .put ""
   let (mkStatus, _) ← sendRaw mk
   let _ ← S3.putObject cfg "docs/a.txt" "alpha".toUTF8 (contentType := "text/plain")
   let _ ← S3.putObject cfg "docs/b.txt" "beta".toUTF8
@@ -82,10 +82,10 @@ def spec (dataDir : System.FilePath) : IO LSpec := do
   let badKeyErr ← errOf (S3.getObject { cfg with accessKey := "intruder" } "docs/a.txt")
   let unsigned ← IO.Process.output { cmd := "curl", args := #["-sS", "-o", "/dev/null", "-w", "%{http_code}",
     s!"http://127.0.0.1:{port}/spec-bucket/docs/a.txt"] }
-  let signedA ← S3.signRequest cfg "PUT" "docs/a.txt" (payload := "alpha".toUTF8)
+  let signedA ← S3.signRequest cfg .put "docs/a.txt" (payload := "alpha".toUTF8)
   let (tamperStatus, tamperBody) ← sendRaw signedA (some "EVIL!".toUTF8)
   let afterTamper ← S3.getObject cfg "docs/a.txt"
-  let notEmptyDel ← S3.signRequest cfg "DELETE" ""
+  let notEmptyDel ← S3.signRequest cfg .delete ""
   let (delBucketStatus, delBucketBody) ← sendRaw notEmptyDel
   let (_, bucketsXml) ← sendRaw (← signRoot)
   -- A correctly signed request from long ago (a captured request

@@ -42,7 +42,7 @@ def app : LeanTea.Net.Http.Handler :=
   dispatch [ serve setCell handleSetCell ]
 
 private def post (path body : String) : LeanTea.Net.Http.Request :=
-  { method := "POST", path, query := "", headers := #[],
+  { method := .post, path, query := "", headers := #[],
     body := body.toUTF8, version := "HTTP/1.1" }
 
 /-- Client type-check harness prelude: `import` the shared types (one

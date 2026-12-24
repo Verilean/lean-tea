@@ -4,6 +4,7 @@ public import Std.Async.TCP
 public import Std.Net
 public import Lean.Data.Json
 public import Lean.Data.Json.FromToJson
+public import LeanTea.Net.Method
 
 public section
 
@@ -29,7 +30,7 @@ open Std.Async Std.Net
 /-! ## Types -/
 
 structure Request where
-  method  : String
+  method  : Method
   path    : String        -- URL path, no query
   query   : String        -- raw query string, no `?`
   headers : Array (String × String)   -- header names are lowercased
@@ -330,7 +331,7 @@ def parseRequest (raw : ByteArray) (body : ByteArray) : Option Request := do
     let (method, path, query, version) ← parseRequestLine reqLine
     let headers ← rest.mapM (m := Option) parseHeaderLine
     some {
-      method := method,
+      method := Method.ofString method,
       path := path,
       query := query,
       version := version,

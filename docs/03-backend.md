@@ -57,18 +57,29 @@ def handler (pageProv : Template.Provider) (store : Store) (devMode : Bool)
     (startedAt : Nat) : Handler :=
   LeanTea.Rpc.chainWith (SheetRpc.routes store) fun req => do
     match req.path, req.method with
-    | "/", "GET"             => homePage pageProv store devMode req
-    | "/_dev/ping", "GET"    => handleDevPing startedAt req
-    | "/api/version", "GET"  => handleVersion store req
-    | "/cells", "GET"       => respondSvg store req
-    | "/mcp", "POST"         => handleMcp store req
-    | "/mcp", "GET"          => return Response.html 200 "<h1>MCP endpoint</h1>"
+    | "/", .get              => homePage pageProv store devMode req
+    | "/_dev/ping", .get     => handleDevPing startedAt req
+    | "/api/version", .get   => handleVersion store req
+    | "/cells", .get         => respondSvg store req
+    | "/mcp", .post          => handleMcp store req
+    | "/mcp", .get           => return Response.html 200 "<h1>MCP endpoint</h1>"
     | "/favicon.ico", _      => return { status := 204, headers := #[], body := .empty }
     | _, _                   => return Response.notFound
 ```
 
 Every clause is one function from a `Request` to a `Response` — no
-middleware stack, no implicit context. The MCP endpoint shares the
+middleware stack, no implicit context.
+
+`req.method` is a `LeanTea.Net.Http.Method` (`.get`, `.post`, … and the
+WebDAV methods), not a string: a route for `"Get"` or `"post"` would
+compile and never match, while `.gett` does not compile. A method the type
+does not list arrives as `.other "TOKEN"`, exactly as sent (methods are
+case-sensitive). `Method.isSafe` says whether a method only reads; the
+CSRF gate checks every request whose method is not safe.
+`Method.isIdempotent` says whether a request may be sent again after a lost
+response (the safe methods, `.put`, `.delete` and the WebDAV writes except
+`.lock`); it is about retrying, so the CSRF gate never uses it. Client calls
+take one too: `HttpClient.request .get url`. The MCP endpoint shares the
 same port as the SPA (Chapter 8 explains the `LeanTea.Mcp.Handler`).
 
 ## Where Net.Server fits

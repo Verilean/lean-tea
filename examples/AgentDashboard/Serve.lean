@@ -525,11 +525,11 @@ private def handler (ctx : Ctx) : Handler := fun req => do
   match req.path, req.method with
   | "/", _ => return Response.html 200 pageHtml
   | "/favicon.ico", _ => return { status := 204, headers := #[], body := .empty }
-  | "/api/state",     "GET"  => handleState ctx
-  | "/api/playbooks", "GET"  => handlePlaybooks ctx
-  | "/api/playbooks/toggle", "POST" => handleToggle ctx req
-  | "/api/live",      "GET"  => handleLive ctx
-  | "/api/control",   "POST" => handleControl ctx req
+  | "/api/state",     .get  => handleState ctx
+  | "/api/playbooks", .get  => handlePlaybooks ctx
+  | "/api/playbooks/toggle", .post => handleToggle ctx req
+  | "/api/live",      .get  => handleLive ctx
+  | "/api/control",   .post => handleControl ctx req
   | _, _ => return Response.notFound
 
 /-! ## CLI -/

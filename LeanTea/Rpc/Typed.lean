@@ -74,7 +74,7 @@ structure Endpoint (α β : Type) where
   path     : String
   reqType  : String
   respType : String
-  method   : String := "POST"
+  method   : Net.Http.Method := .post
   carrier  : Carrier := .jsonBody
   deriving Inhabited, Repr
 
@@ -88,7 +88,7 @@ fully type-checked. -/
 /-- A dispatch-ready, type-erased route. -/
 structure Route where
   path   : String
-  method : String
+  method : Net.Http.Method
   run    : Net.Http.Handler
 
 /-- Decode the request body as `α`. For `jsonBody`, parse the body as
@@ -163,7 +163,7 @@ open LeanTea.Js.E LeanTea.Js.S in
     request value as a JSON body and parses the JSON response. -/
 def Endpoint.clientFn (ep : Endpoint α β) : LeanTea.Js.Stmt :=
   let opts := obj [
-    ("method",  s ep.method),
+    ("method",  s ep.method.toString),
     ("body",    mcall (i "JSON") "stringify" [i "req"]),
     ("headers", obj [("content-type", s "application/json")])
   ]

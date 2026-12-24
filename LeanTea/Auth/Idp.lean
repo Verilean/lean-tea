@@ -226,9 +226,9 @@ private def handleUserInfo (st : State) (req : Request) : IO Response := do
 /-- Compose the three endpoints into a single `Handler`. -/
 def handler (st : State) : Handler := fun req =>
   match req.path, req.method with
-  | "/authorize", "GET" => handleAuthorize st req
-  | "/token",     "POST" => handleToken st req
-  | "/userinfo",  "GET"  => handleUserInfo st req
+  | "/authorize", .get => handleAuthorize st req
+  | "/token",     .post => handleToken st req
+  | "/userinfo",  .get  => handleUserInfo st req
   | _,            _      => pure Response.notFound
 
 /-- Spawn the IdP on `port`. Returns a handle once the listener has

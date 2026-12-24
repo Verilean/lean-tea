@@ -48,7 +48,7 @@ namespace Ch04
 
 /-- A no-arg health check that returns JSON `{ok: true}`. -/
 def ping : Endpoint := {
-  name := "apiPing", path := "/api/ping", method := "GET",
+  name := "apiPing", path := "/api/ping", method := .get,
   params := [], output := .json
 }
 
@@ -56,7 +56,7 @@ def ping : Endpoint := {
     is the right call for write-shaped endpoints; for a pure read,
     `Carrier.query` would put the arg in the URL. -/
 def double : Endpoint := {
-  name := "apiDouble", path := "/api/double", method := "POST",
+  name := "apiDouble", path := "/api/double", method := .post,
   params := ["n"], carrier := .form, output := .text
 }
 

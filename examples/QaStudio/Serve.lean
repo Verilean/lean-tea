@@ -594,11 +594,11 @@ def sanitize (name : String) : String :=
 
 def handler (s : Studio) (page : Template.Provider) (demos : List (String × String)) : Handler := fun req => do
   match req.method, req.path with
-  | "GET", "/" =>
+  | .get, "/" =>
     let st ← s.state.get
     -- `{{model}}` / `{{url}}` are HTML-escaped by the template.
     return Response.html 200 (← (← page).renderFlat [("model", s.vlm.model), ("url", st.startUrl)])
-  | "GET", "/live.png" =>
+  | .get, "/live.png" =>
     let st ← s.state.get
     -- borrow the browser only when no job runs and nobody else holds it;
     -- otherwise show the last evidence screenshot
@@ -611,7 +611,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
     match st.lastShot with
     | some p => return png (← IO.FS.readBinFile p)
     | none => return err 503 "no screenshot yet"
-  | "GET", path =>
+  | .get, path =>
     if let some (_, file) := demos.find? (·.1 == path) then return Response.html 200 (← IO.FS.readFile file)
     if path.startsWith "/shot/" then
       let name := (path.drop 6).toString
@@ -646,7 +646,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
           | some (p, c) => Json.mkObj [("path", .str p), ("command", .str c)]
           | none => .null)])
     else return Response.notFound
-  | "POST", "/api/chat" =>
+  | .post, "/api/chat" =>
     let text := (str (jsonBody req) "text").trimAscii.toString
     if text.isEmpty then return err 400 "empty message"
     s.push [("kind", "user"), ("text", .str text)]
@@ -662,7 +662,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       return ok
     if ← s.background (s.explore text) then return ok
     else return busyErr
-  | "POST", "/api/point" =>
+  | .post, "/api/point" =>
     let j := jsonBody req
     let num := fun k => match j.getObjValD k with
       | .num n => some (n.mantissa.toNat / 10 ^ n.exponent)
@@ -675,11 +675,11 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.push [("kind", "note"), ("text", .str "the running attempt clicks there next")]
       return ok
     return if ← s.background (do let _ ← s.pointClick x y) then ok else busyErr
-  | "POST", "/api/read" =>
+  | .post, "/api/read" =>
     let mode := str (jsonBody req) "mode"
     if ["ocr", "grid2", "grid3"].contains mode then s.readMode.set mode
     return if ← s.background s.readScreen then ok else busyErr
-  | "POST", "/api/pick" =>
+  | .post, "/api/pick" =>
     let j := jsonBody req
     let some i := (j.getObjValD "index").getNat?.toOption | return err 400 "index needed"
     let some e := (← s.state.get).elements[i]? | return err 400 "no such element — read the screen again"
@@ -690,8 +690,8 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.persist
       return ok
     return if ← s.background (s.pickClick e) then ok else busyErr
-  | "POST", "/api/stop" => s.stopReq.set true; return ok
-  | "POST", "/api/scenario" =>
+  | .post, "/api/stop" => s.stopReq.set true; return ok
+  | .post, "/api/scenario" =>
     -- new / open / rename / delete; the open one is saved first
     if (← s.state.get).busy then return busyErr
     let j := jsonBody req
@@ -727,7 +727,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
         s.persist
       return ok
     | a => return err 400 s!"unknown action {a}"
-  | "POST", "/api/navigate" =>
+  | .post, "/api/navigate" =>
     let url := str (jsonBody req) "url"
     if url.isEmpty then return err 400 "no url"
     let started ← s.background do
@@ -735,14 +735,14 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.state.modify fun st => { st with startUrl := url, steps := [], goals := [], verified := none, saved? := none }
       s.push [("kind", "note"), ("text", .str s!"opened {url} — recorded steps cleared")]
     return if started then ok else busyErr
-  | "POST", "/api/reset" =>
+  | .post, "/api/reset" =>
     let started ← s.background do
       let st ← s.state.get
       s.goto st.startUrl
       s.state.modify fun st => { st with steps := [], goals := [], verified := none, saved? := none }
       s.push [("kind", "note"), ("text", .str "reset: start page reloaded, recorded steps cleared")]
     return if started then ok else busyErr
-  | "POST", "/api/plan" =>
+  | .post, "/api/plan" =>
     let text := (str (jsonBody req) "text").trimAscii.toString
     if text.isEmpty then return err 400 "empty instruction"
     s.push [("kind", "user"), ("text", .str s!"plan: {text}")]
@@ -759,13 +759,13 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.push [("kind", "note"), ("text", .str "that is already a plan — taken as written (press Run plan)")]
       return ok
     | none => return if ← s.background (s.makePlan text) then ok else busyErr
-  | "POST", "/api/runplan" =>
+  | .post, "/api/runplan" =>
     let text := str (jsonBody req) "plan"
     match Plan.parse text with
     | .error e => return err 400 s!"plan: {e}"
     | .ok [] => return err 400 "the plan is empty"
     | .ok _ => return if ← s.background (s.runPlan text) then ok else busyErr
-  | "POST", "/api/script" =>
+  | .post, "/api/script" =>
     if (← s.state.get).busy then return busyErr
     match Script.fromJson ((jsonBody req).getObjValD "script") with
     | .error e => return err 400 s!"script: {e}"
@@ -774,7 +774,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.push [("kind", "note"), ("text", .str s!"test edited: {sc.steps.length} steps")]
       s.persist
       return ok
-  | "POST", "/api/scripttext" =>
+  | .post, "/api/scripttext" =>
     if (← s.state.get).busy then return busyErr
     match parseText (str (jsonBody req) "text") with
     | .error e => return err 400 e
@@ -783,7 +783,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
       s.push [("kind", "note"), ("text", .str s!"test edited: {steps.length} steps")]
       s.persist
       return ok
-  | "POST", "/api/delete" =>
+  | .post, "/api/delete" =>
     if (← s.state.get).busy then return busyErr
     let j := jsonBody req
     -- {"index": i} or {"indices": [i, …]}
@@ -797,15 +797,15 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
     s.push [("kind", "note"), ("text", .str s!"deleted {indices.filter (· < n) |>.length} step(s)")]
     s.persist
     return ok
-  | "POST", "/api/undo" =>
+  | .post, "/api/undo" =>
     s.state.modify fun st => { st with steps := st.steps.dropLast, verified := none }
     s.persist
     return ok
-  | "POST", "/api/replay" =>
+  | .post, "/api/replay" =>
     if (← s.state.get).steps.isEmpty then return err 400 "nothing recorded yet"
     let start := ((jsonBody req).getObjValD "from").getNat?.toOption.getD 0
     return if ← s.background (s.replay start) then ok else busyErr
-  | "POST", "/api/save" =>
+  | .post, "/api/save" =>
     let st ← s.state.get
     if st.steps.isEmpty then return err 400 "nothing recorded yet"
     let asked := str (jsonBody req) "name"
