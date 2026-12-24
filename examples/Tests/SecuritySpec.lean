@@ -354,9 +354,16 @@ def methodSpec : IO LSpec := do
     it "only reading methods are safe"
       ([Method.get, .head, .options, .trace, .propfind].all (·.isSafe) &&
        [Method.post, .put, .patch, .delete, .mkcol, .move, .other "PURGE"].all (!·.isSafe)),
+    it "idempotent methods are the safe ones, put, delete and the WebDAV writes but lock"
+      ([Method.get, .head, .options, .trace, .propfind, .put, .delete, .proppatch, .mkcol,
+          .copy, .move, .unlock].all (·.isIdempotent) &&
+       [Method.post, .patch, .connect, .lock, .other "PURGE", .other "get"].all (!·.isIdempotent)),
+    it "every safe method is idempotent" (listed.all fun m => !m.isSafe || m.isIdempotent),
     it "the CSRF gate lets a safe method through without a token" ((← status .get) == 200),
     it "and checks every other one, unlisted ones too"
-      ((← status .post) == 403 && (← status .mkcol) == 403 && (← status (.other "PURGE")) == 403)
+      ((← status .post) == 403 && (← status .mkcol) == 403 && (← status (.other "PURGE")) == 403),
+    it "an idempotent method that writes still needs a token"
+      ((← status .put) == 403 && (← status .delete) == 403 && (← status .move) == 403)
   ]
 
 /-! ## MCP HTTP transport access -/

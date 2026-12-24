@@ -50,6 +50,19 @@ def isSafe : Method → Bool
   | get | head | options | trace | propfind => true
   | _ => false
 
+/-- Idempotent: sending the request twice has the same intended effect as
+    sending it once, so a client may retry it after a lost response
+    (RFC 9110 §9.2.2; the WebDAV methods as RFC 4918 defines them). Every
+    safe method is idempotent; so are `put`, `delete`, `proppatch`,
+    `mkcol`, `copy`, `move` and `unlock`. `post`, `patch`, `connect` and
+    `lock` are not, and neither is an `other` method.
+
+    This is about retrying, not about trust: an idempotent method still
+    changes something, so the CSRF gate goes by `isSafe`, never by this. -/
+def isIdempotent : Method → Bool
+  | put | delete | proppatch | mkcol | copy | move | unlock => true
+  | m => m.isSafe
+
 end Method
 
 end LeanTea.Net.Http

@@ -75,7 +75,10 @@ WebDAV methods), not a string: a route for `"Get"` or `"post"` would
 compile and never match, while `.gett` does not compile. A method the type
 does not list arrives as `.other "TOKEN"`, exactly as sent (methods are
 case-sensitive). `Method.isSafe` says whether a method only reads; the
-CSRF gate checks every request whose method is not safe. Client calls
+CSRF gate checks every request whose method is not safe.
+`Method.isIdempotent` says whether a request may be sent again after a lost
+response (the safe methods, `.put`, `.delete` and the WebDAV writes except
+`.lock`); it is about retrying, so the CSRF gate never uses it. Client calls
 take one too: `HttpClient.request .get url`. The MCP endpoint shares the
 same port as the SPA (Chapter 8 explains the `LeanTea.Mcp.Handler`).
 
