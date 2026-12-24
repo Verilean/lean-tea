@@ -728,10 +728,15 @@ def auditBSpec : IO LSpec := do
   let slow ← Transport.connectTcp "127.0.0.1" slowPort
   slow.send "GET / HTTP/1.1\r\nHost: a\r\n\r\n".toUTF8
   let mut got := 0
+  -- head and body: known once the first chunk shows where the head ends
+  let mut want := body4.size + 1
   let start ← IO.monoMsNow
-  while got < body4.size do
+  while got < want do
     match ← slow.recv ((← IO.monoMsNow) + 5000) with
-    | some b => got := got + b.size; IO.sleep 5
+    | some b =>
+      if got == 0 then
+        if let some i := baFindSeq b CRLFCRLF then want := i + 4 + body4.size
+      got := got + b.size; IO.sleep 5
     | none => break
   let slowMs := (← IO.monoMsNow) - start
   slow.send "GET /again HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".toUTF8
@@ -803,7 +808,7 @@ def auditBSpec : IO LSpec := do
     it "a connection over the limit gets 503" (status busy == "503") busy,
     it "a client that reads nothing frees its place after the send timeout" (status freed == "200") freed,
     it s!"a slow but steady reader gets a whole 32 MiB body from a libuv server ({got} bytes in {slowMs} ms)"
-      (got > 32 * 1024 * 1024 && slowMs > 600),
+      (got == want && got > body4.size && slowMs > 600),
     it "…and its keep-alive connection still answers the next request"
       ((tail.splitOn "again").length > 1) (tail.take 60).toString,
     it "libuv: a client that reads nothing holds its place, then loses it after the send limit"
