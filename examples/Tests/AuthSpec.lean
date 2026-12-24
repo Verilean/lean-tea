@@ -214,8 +214,8 @@ def body (r : Response) : String := (String.fromUTF8? r.body).getD ""
 
 /-- Shows who `inner` saw, so the tests can read it back. -/
 private def inner : Option User → Handler
-  | some u, _ => pure (Response.text 200 s!"{u.provider}|{u.login}|{u.sub}|{u.email}|{u.name}")
-  | none, _ => pure (Response.text 200 "guest")
+  | some u, _ => pure (Response.text .ok s!"{u.provider}|{u.login}|{u.sub}|{u.email}|{u.name}")
+  | none, _ => pure (Response.text .ok "guest")
 
 /-- A browser's sign-in through `h`: the login route, the IdP's
     `/authorize`, then the callback at `callback`. `editQuery` changes
@@ -392,7 +392,7 @@ def proxyPort : UInt16 := 18768
 /-- Answers with the request it got: method, path, query, body and headers. -/
 def echo : Handler := fun req => do
   let hs := Json.mkObj (req.headers.toList.map fun (k, v) => (k.toLower, Json.str v))
-  return Response.json 200 <| Json.mkObj [
+  return Response.json .ok <| Json.mkObj [
     ("method", Json.str req.method), ("path", Json.str req.path),
     ("query", Json.str req.query), ("body", Json.str ((String.fromUTF8? req.body).getD "")),
     ("headers", hs)]
@@ -436,7 +436,7 @@ def inProcess : IO LSpec := do
                 "/static/%252e%252e/api/items", "/static/a;x=1/../../api/items"].mapM fun p => h (request p)
   -- WebSocket upgrades behind the same sign-in.
   let wsInner : User → LeanTea.Net.WebSocketServer.Router := fun u _ =>
-    pure (some (.error (Response.text 200 s!"ws for {u.login}")))
+    pure (some (.error (Response.text .ok s!"ws for {u.login}")))
   let wsr := gateRouter g sessions wsInner
   let wsOutcome := fun (r : Option (Except Response LeanTea.Net.WebSocketServer.Session)) =>
     match r with | some (.error resp) => resp.status | some (.ok _) => 101 | none => 0
@@ -578,7 +578,7 @@ def binary (idpPort : UInt16) : IO LSpec := do
     for the rest, so it never says anything. -/
 def tlsTimeout : IO LSpec := do
   let _ ← IO.asTask (prio := .dedicated)
-    (LeanTea.Net.Server.serve 18769 "127.0.0.1" fun _ => pure (Response.text 200 "never"))
+    (LeanTea.Net.Server.serve 18769 "127.0.0.1" fun _ => pure (Response.text .ok "never"))
   IO.sleep 200
   let t0 ← IO.monoMsNow
   let msg ← try
@@ -620,7 +620,7 @@ def dir : System.FilePath := ".lake/build/relay_test"
 
 /-- Answers who it is and what it was sent. -/
 def echoAs (name : String) : Handler := fun req =>
-  pure <| Response.text 200
+  pure <| Response.text .ok
     (s!"{name}|{req.path}|{(req.header? "x-forwarded-user").getD ""}|{(req.header? "host").getD ""}|{(req.header? "cookie").getD ""}" ++
       ((req.header? "x-forwarded-prefix").map (s!"|prefix={·}")).getD "")
 
@@ -1178,7 +1178,7 @@ def emailLogin : IO LSpec := do
   let sessions ← signedSessions "relay-test-secret-0123456789abcdef".toUTF8
   let base : GateConfig := { client := cfg, allowedLogins := ["alice@example.com", "bob@example.com"] }
   let as (id : String) : GateConfig := { base with client := { cfg with clientId := id } }
-  let inner : Option User → Handler := fun u _ => pure (Response.text 200 ((u.map (·.login)).getD ""))
+  let inner : Option User → Handler := fun u _ => pure (Response.text .ok ((u.map (·.login)).getD ""))
   let (_, bobCb) ← signIn (gate (as "verified-client") sessions inner)
   let (_, eveCb) ← signIn (gate (as "unverified-client") sessions inner)
   return group "e-mail as the login" [

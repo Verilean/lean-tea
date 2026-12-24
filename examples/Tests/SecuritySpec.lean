@@ -143,7 +143,7 @@ def safeCmdSpec : LSpec := group "SafeCmd (Primitive 6)" [
 /-! ## 4 · SafeHeader — HTTP header injection + clickjacking baseline -/
 
 def safeHeaderSpec : LSpec :=
-  let r0 : Response := .text 200 "ok"
+  let r0 : Response := .text .ok "ok"
   let serialised (r : Response) : String := String.fromUTF8! r.toBytes
   let defaultHas (needle : String) : Bool :=
     hasSubstr (serialised r0.defaultSecurityHeaders) needle
@@ -253,7 +253,7 @@ def cspSpec : LSpec :=
     ],
     group "Response.csp attaches via setHeader! (CR/LF still refused)" [
       it "header lands in toBytes" (
-        let resp : Response := (Response.text 200 "ok").csp Csp.strict
+        let resp : Response := (Response.text .ok "ok").csp Csp.strict
         let s := String.fromUTF8! resp.toBytes
         hasSubstr s "content-security-policy: default-src 'none'")
     ]
@@ -456,10 +456,10 @@ def mcpBridgeSpec : IO LSpec := do
   /- Stubs that answer the wrong way for the message: output follows the
      message (request or notification), not the server's answer. -/
   let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve chattyPort "127.0.0.1"
-    (fun _ => pure { status := 200, headers := #[("content-type", "application/json")],
+    (fun _ => pure { status := .ok, headers := #[("content-type", "application/json")],
                      body := "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}".toUTF8 }))
   let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve silentPort "127.0.0.1"
-    (fun _ => pure { status := 204 }))
+    (fun _ => pure { status := .noContent }))
   IO.sleep 200
   let chatty := s!"http://127.0.0.1:{chattyPort}/mcp"
   let silent := s!"http://127.0.0.1:{silentPort}/mcp"
@@ -501,7 +501,7 @@ def mcpBridgeSpec : IO LSpec := do
 
 def wsOriginSpec : IO LSpec := do
   let inner : LeanTea.Net.WebSocketServer.Router := fun _ =>
-    pure (some (.error (LeanTea.Net.Http.Response.text 200 "inner")))
+    pure (some (.error (LeanTea.Net.Http.Response.text .ok "inner")))
   let req := fun (hs : List (String × String)) =>
     ({ method := "GET", path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
   let status := fun (r : Option (Except LeanTea.Net.Http.Response LeanTea.Net.WebSocketServer.Session)) =>
@@ -615,12 +615,12 @@ def audit20261214Spec : IO LSpec := do
     (String.fromUTF8? r.toBytes).getD "" |>.splitOn "\r\n\r\n" |>.headD ""
   let count (s sub : String) : Nat := (s.splitOn sub).length - 1
   let withBody : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "999"), ("transfer-encoding", "chunked"),
+    { status := .ok, headers := #[("content-length", "999"), ("transfer-encoding", "chunked"),
                                    ("x-bad", "a\r\nSet-Cookie: s=1")], body := "hello".toUTF8 }
   let headLike : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "10"), ("Content-Length", "11")] }
+    { status := .ok, headers := #[("content-length", "10"), ("Content-Length", "11")] }
   let badOwn : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "1\r\nX: y"), ("content-length", "abc")] }
+    { status := .ok, headers := #[("content-length", "1\r\nX: y"), ("content-length", "abc")] }
   let hErr := LeanTea.Net.HttpClient.requestHeadError?
   /- An `Image` whose buffer is shorter than its size says: crop and
      resize read nothing past it and see transparent black. -/
@@ -687,7 +687,7 @@ def auditBSpec : IO LSpec := do
   let port : UInt16 := 18796
   let big := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 120)
   let handler : Handler := fun req =>
-    pure (if req.path == "/big" then { status := 200, body := big } else Response.text 200 "ok")
+    pure (if req.path == "/big" then { status := .ok, body := big } else Response.text .ok "ok")
   let _ ← IO.asTask (prio := .dedicated) (Server.serveThreads port "127.0.0.1" handler
     (limits := { maxConnections := 1, sendTimeoutMs := 400, maxRequestBytes := 2000 }))
   IO.sleep 300
@@ -721,8 +721,8 @@ def auditBSpec : IO LSpec := do
   let slowPort : UInt16 := 18798
   let body4 := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 121)
   let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent slowPort "127.0.0.1"
-    (fun req => pure (if req.path == "/again" then Response.text 200 "again"
-                      else { status := 200, body := body4 }))
+    (fun req => pure (if req.path == "/again" then Response.text .ok "again"
+                      else { status := .ok, body := body4 }))
     (limits := { sendTimeoutMs := 300 }))
   IO.sleep 300
   let slow ← Transport.connectTcp "127.0.0.1" slowPort
@@ -746,8 +746,8 @@ def auditBSpec : IO LSpec := do
      and the server still answers. -/
   let stallPort : UInt16 := 18799
   let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent stallPort "127.0.0.1"
-    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
-                      else Response.text 200 "ok"))
+    (fun req => pure (if req.path == "/big" then { status := .ok, body := body4 }
+                      else Response.text .ok "ok"))
     (limits := { sendTimeoutMs := 1000, maxConnections := 1 }))
   IO.sleep 300
   let staller ← Transport.connectTcp "127.0.0.1" stallPort
@@ -770,8 +770,8 @@ def auditBSpec : IO LSpec := do
      gets 503), then loses it, and the server answers again. -/
   let fastPort : UInt16 := 18801
   let _ ← IO.asTask (prio := .dedicated) (FastServer.serve fastPort 1
-    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
-                      else Response.text 200 "ok"))
+    (fun req => pure (if req.path == "/big" then { status := .ok, body := body4 }
+                      else Response.text .ok "ok"))
     (maxConnections := 1) (sendTimeoutMs := 1000))
   IO.sleep 300
   let fastStaller ← Transport.connectTcp "127.0.0.1" fastPort
@@ -787,7 +787,7 @@ def auditBSpec : IO LSpec := do
   let req (host : Option String) : Request :=
     { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
       headers := match host with | some h => #[("host", h)] | none => #[] }
-  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text 200 "dav"))
+  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text .ok "dav"))
   let st (h : Option String) : IO Nat := return (← dav (req h)).status
   let hosts ← [some "127.0.0.1:8021", some "LOCALHOST", some "[::1]:80", some "evil.test:8021",
                some "127.0.0.1.evil.test", none].mapM st

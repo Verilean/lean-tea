@@ -24,7 +24,7 @@ open LeanTea LeanTea.Net.Http LeanTea.Net.Server
 namespace BreezehollowServe
 
 def jsResponse (js : String) : Response := {
-  status := 200,
+  status := .ok,
   headers := #[("content-type", "application/javascript; charset=utf-8"), ("cache-control", "no-store")],
   body := js.toUTF8 }
 
@@ -35,14 +35,14 @@ def handler (pageProv : Template.Provider) (world : IO (String × Bool)) : Handl
     let banner :=
       if isError then "<pre style=\"position:fixed;top:0;left:0;right:0;z-index:9;margin:0;padding:8px;background:#b42318;color:#fff\">LeanJs compile error — see /world.js</pre>"
       else ""
-    return Response.html 200 (← (← pageProv).renderFlat [("errorBanner", banner)])
+    return Response.html .ok (← (← pageProv).renderFlat [("errorBanner", banner)])
   | "/world.js" => return jsResponse (← world).1
   | "/heroine.glb" =>
     let bytes ← IO.FS.readBinFile (← Breezehollow.findFile "heroine.glb")
-    return { status := 200,
+    return { status := .ok,
              headers := #[("content-type", "model/gltf-binary"), ("cache-control", "no-cache")],
              body := bytes }
-  | "/favicon.ico" => return { status := 204 }
+  | "/favicon.ico" => return { status := .noContent }
   | _ => return Response.notFound
 
 private structure Args where

@@ -683,26 +683,26 @@ private def handleNewSession (ctx : Ctx) : IO Response := do
   let s ← LeanTea.Llm.ChatStore.newSession
   let _ ← ctx.saveSession s
   let body := Json.mkObj [("id", Json.str s.id)]
-  return Response.text 200 body.compress
+  return Response.text .ok body.compress
 
 private def handleGetSession (ctx : Ctx) (id : String) : IO Response := do
   match ← ctx.loadSession id with
   | none   =>
     let body := Json.mkObj [("error", Json.str s!"session {id} not found")]
-    return Response.text 404 body.compress
+    return Response.text .notFound body.compress
   | some s =>
     let body := Json.mkObj [
       ("id",       Json.str s.id),
       ("name",     Json.str s.name),
       ("messages", historyToJson s.messages)
     ]
-    return Response.text 200 body.compress
+    return Response.text .ok body.compress
 
 private def handleDeleteSession (ctx : Ctx) (id : String) : IO Response := do
   let _ ← LeanTea.Llm.ChatStore.delete ctx.storeDir id
   let m ← ctx.cache.get
   ctx.cache.set (m.erase id)
-  return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
+  return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
 
 private def parseImages (j : Json) : Array String :=
   match (j.getObjVal? "images").toOption.bind (·.getArr?.toOption) with
@@ -713,17 +713,17 @@ private def handleSend (ctx : Ctx) (id : String) (req : Request) : IO Response :
   match Json.parse (String.fromUTF8! req.body) with
   | .error e =>
     let body := Json.mkObj [("error", Json.str s!"bad json: {e}")]
-    return Response.text 400 body.compress
+    return Response.text .badRequest body.compress
   | .ok j =>
     let msg := (j.getObjVal? "message").toOption.bind (·.getStr?.toOption) |>.getD ""
     let images := parseImages j
     if msg.isEmpty && images.isEmpty then
       let body := Json.mkObj [("error", Json.str "need either message or images")]
-      return Response.text 400 body.compress
+      return Response.text .badRequest body.compress
     match ← ctx.loadSession id with
     | none =>
       let body := Json.mkObj [("error", Json.str s!"session {id} not found")]
-      return Response.text 404 body.compress
+      return Response.text .notFound body.compress
     | some s =>
       try
         let hooks : ProgressHooks := { onAsk := ctx.askPolicy }
@@ -733,10 +733,10 @@ private def handleSend (ctx : Ctx) (id : String) (req : Request) : IO Response :
           { s with messages := s.messages ++ newMsgs }
         let updated' ← ctx.saveSession updated
         let body := Json.mkObj [("messages", historyToJson updated'.messages)]
-        return Response.text 200 body.compress
+        return Response.text .ok body.compress
       catch e =>
         let body := Json.mkObj [("error", Json.str s!"{e}")]
-        return Response.text 500 body.compress
+        return Response.text .internalServerError body.compress
 
 /-! ## Policy endpoints -/
 
@@ -754,18 +754,18 @@ private def handleDecision (ctx : Ctx) (req : Request) : IO Response := do
   match Json.parse (String.fromUTF8! req.body) with
   | .error e =>
     let body := Json.mkObj [("error", Json.str s!"bad json: {e}")]
-    return Response.text 400 body.compress
+    return Response.text .badRequest body.compress
   | .ok j =>
     let id     := (j.getObjVal? "id").toOption.bind (·.getStr?.toOption) |>.getD ""
     let action := (j.getObjVal? "action").toOption.bind (·.getStr?.toOption) |>.getD ""
     match ← ctx.pending.get with
     | none =>
       let body := Json.mkObj [("error", Json.str "no pending call")]
-      return Response.text 409 body.compress
+      return Response.text .conflict body.compress
     | some pc =>
       if pc.id != id then
         let body := Json.mkObj [("error", Json.str "pending call id mismatch")]
-        return Response.text 409 body.compress
+        return Response.text .conflict body.compress
       let decision : Option UserDecision := match action with
         | "allow-once"   => some .allowOnce
         | "deny-once"    => some .denyOnce
@@ -775,10 +775,10 @@ private def handleDecision (ctx : Ctx) (req : Request) : IO Response := do
       match decision with
       | none =>
         let body := Json.mkObj [("error", Json.str s!"unknown action: {action}")]
-        return Response.text 400 body.compress
+        return Response.text .badRequest body.compress
       | some d =>
         pc.decision.set (some d)
-        return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
+        return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
 
 private def policyListJson (ctx : Ctx) : IO Json := do
   let rules ← ctx.policy.get
@@ -792,7 +792,7 @@ private def policyListJson (ctx : Ctx) : IO Json := do
 
 private def handlePolicyDelete (ctx : Ctx) (idx : Nat) : IO Response := do
   ctx.policy.deleteAt idx
-  return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
+  return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
 
 /-! ## Routing
 
@@ -822,22 +822,22 @@ private def matchPolicyDeletePath (path : String) : Option Nat :=
 
 private def handler (ctx : Ctx) : Handler := fun req => do
   match req.path, req.method with
-  | "/", _ => return Response.html 200 pageHtml
-  | "/favicon.ico", _ => return { status := 204, headers := #[], body := .empty }
+  | "/", _ => return Response.html .ok pageHtml
+  | "/favicon.ico", _ => return { status := .noContent, headers := #[], body := .empty }
   | "/api/state",    "GET" =>
     let body := (← stateJson ctx).compress
-    return Response.text 200 body
+    return Response.text .ok body
   | "/api/sessions", "GET" =>
     let body := (← sessionsListJson ctx).compress
-    return Response.text 200 body
+    return Response.text .ok body
   | "/api/sessions/new", "POST" => handleNewSession ctx
   | "/api/pending", "GET" =>
     let body := (← pendingJson ctx).compress
-    return Response.text 200 body
+    return Response.text .ok body
   | "/api/decision", "POST" => handleDecision ctx req
   | "/api/policy", "GET" =>
     let body := (← policyListJson ctx).compress
-    return Response.text 200 body
+    return Response.text .ok body
   | p, m =>
     match matchSessionPath p, m with
     | some (id, none), "GET"     => handleGetSession ctx id

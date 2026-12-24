@@ -575,7 +575,7 @@ def jsonBody (req : Request) : Json :=
 
 def str (j : Json) (k : String) : String := (j.getObjValD k).getStr?.toOption.getD ""
 
-def ok (fields : List (String × Json) := []) : Response := Response.json 200 (Json.mkObj (("ok", .bool true) :: fields))
+def ok (fields : List (String × Json) := []) : Response := Response.json .ok (Json.mkObj (("ok", .bool true) :: fields))
 def err (status : Nat) (msg : String) : Response := Response.json status (Json.mkObj [("error", .str msg)])
 def busyErr : Response := err 409 "busy — wait for the current run or press Stop"
 
@@ -586,7 +586,7 @@ def queryNat (q : String) (k : String) : Nat :=
     | _ => none) |>.getD 0
 
 def png (bytes : ByteArray) : Response :=
-  { status := 200, headers := #[("content-type", "image/png"), ("cache-control", "no-store")], body := bytes }
+  { status := .ok, headers := #[("content-type", "image/png"), ("cache-control", "no-store")], body := bytes }
 
 def sanitize (name : String) : String :=
   let n := String.ofList (name.toList.filter fun c => c.isAlphanum || c == '.' || c == '_' || c == '-')
@@ -597,7 +597,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
   | "GET", "/" =>
     let st ← s.state.get
     -- `{{model}}` / `{{url}}` are HTML-escaped by the template.
-    return Response.html 200 (← (← page).renderFlat [("model", s.vlm.model), ("url", st.startUrl)])
+    return Response.html .ok (← (← page).renderFlat [("model", s.vlm.model), ("url", st.startUrl)])
   | "GET", "/live.png" =>
     let st ← s.state.get
     -- borrow the browser only when no job runs and nobody else holds it;
@@ -612,7 +612,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
     | some p => return png (← IO.FS.readBinFile p)
     | none => return err 503 "no screenshot yet"
   | "GET", path =>
-    if let some (_, file) := demos.find? (·.1 == path) then return Response.html 200 (← IO.FS.readFile file)
+    if let some (_, file) := demos.find? (·.1 == path) then return Response.html .ok (← IO.FS.readFile file)
     if path.startsWith "/shot/" then
       let name := (path.drop 6).toString
       if name.any (· == '/') || name.startsWith "." then return Response.notFound
@@ -621,7 +621,7 @@ def handler (s : Studio) (page : Template.Provider) (demos : List (String × Str
     else if path == "/api/state" then
       let st ← s.state.get
       let since := queryNat req.query "since"
-      return Response.json 200 (Json.mkObj [
+      return Response.json .ok (Json.mkObj [
         ("events", .arr (st.events.extract since st.events.size)),
         ("total", .num (Int.ofNat st.events.size)),
         ("busy", .bool st.busy),

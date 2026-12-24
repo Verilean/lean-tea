@@ -118,10 +118,10 @@ def serve [FromJson α] [ToJson β] (ep : Endpoint α β) (h : α → IO β) : R
   { path := ep.path, method := ep.method,
     run := fun req => do
       match decodeRequest ep req with
-      | .error e => return Response.jsonError 400 s!"{ep.name}: {e}"
+      | .error e => return Response.jsonError .badRequest s!"{ep.name}: {e}"
       | .ok a =>
         let b ← h a
-        return Response.jsonObj 200 b }
+        return Response.jsonObj .ok b }
 
 /-- Route a request through `routes`, falling back to `fallback` (404
     by default) when nothing matches. -/

@@ -17,7 +17,7 @@ framed them. `--timeout` is the backend's `requestTimeoutMs`. -/
 open LeanTea.Net.Http
 
 def handler (req : Request) : IO Response :=
-  pure (Response.text 200 s!"path={req.path} body={req.body.size}\n")
+  pure (Response.text .ok s!"path={req.path} body={req.body.size}\n")
 
 partial def parse (args : List String) (backend : String) (port timeout : Nat)
     : String × Nat × Nat :=

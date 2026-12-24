@@ -147,6 +147,6 @@ def gate (cfg : Config) (inner : Handler) : Handler := fun req => do
   if !mutating then inner req
   else match cfg.verify req with
        | .ok ()   => inner req
-       | .error e => return Response.text 403 s!"forbidden: {e}\n"
+       | .error e => return Response.text .forbidden s!"forbidden: {e}\n"
 
 end LeanTea.Form.Csrf

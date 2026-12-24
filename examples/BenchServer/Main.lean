@@ -37,10 +37,10 @@ private def jsonPayload : Json := Json.mkObj [
 
 private def handler (req : Request) : IO Response := do
   match req.path, req.method with
-  | "/health", "GET"  => return Response.text 200 "OK"
-  | "/json",   "GET"  => return Response.json 200 jsonPayload
+  | "/health", "GET"  => return Response.text .ok "OK"
+  | "/json",   "GET"  => return Response.json .ok jsonPayload
   | "/echo",   "POST" =>
-    return { status := 200,
+    return { status := .ok,
              headers := #[("content-type", "application/octet-stream")],
              body := req.body }
   | _, _ => return Response.notFound

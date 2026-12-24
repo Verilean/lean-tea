@@ -908,7 +908,7 @@ def restarting : IO LSpec := do
 def guard : IO LSpec := do
   let reached ← IO.mkRef (0 : Nat)
   let h : LeanTea.Net.Http.Request → IO LeanTea.Net.Http.Response := fun _ => do
-    reached.modify (· + 1); return LeanTea.Net.Http.Response.text 200 "ok"
+    reached.modify (· + 1); return LeanTea.Net.Http.Response.text .ok "ok"
   let req (path : String) (auth : Option String) : LeanTea.Net.Http.Request :=
     { method := "GET", path, query := "", body := .empty,
       headers := match auth with | some a => #[("authorization", a)] | none => #[] }

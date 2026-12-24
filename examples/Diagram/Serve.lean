@@ -191,7 +191,7 @@ private def indexHtml : String :=
   "<body>\n<div id=\"app\"></div>\n<script src=\"diagram.js\"></script>\n</body>\n</html>\n"
 
 private def asset (contentType body : String) : Response :=
-  { status := 200, headers := #[("content-type", contentType), ("cache-control", "no-store")],
+  { status := .ok, headers := #[("content-type", contentType), ("cache-control", "no-store")],
     body := body.toUTF8 }
 
 private def jStr (j : Json) (k : String) : String :=
@@ -210,16 +210,16 @@ private def conflictJson (now : Option Entry) : Json :=
 /-- The answer to a save, for the page and for MCP. -/
 def saveAnswer (r : SaveResult) (source : String) : Response :=
   match r with
-  | .saved rev => Response.json 200 (Json.mkObj [("rev", rev), ("scene", scene source)])
-  | .conflict now => Response.json 409 (conflictJson now)
-  | .refused why => Response.jsonError 400 why
+  | .saved rev => Response.json .ok (Json.mkObj [("rev", rev), ("scene", scene source)])
+  | .conflict now => Response.json .conflict (conflictJson now)
+  | .refused why => Response.jsonError .badRequest why
 
 def handler (store : Store) (packs : List (String × String)) (added : Diagram.Icons.Added)
     (mcp : Option (String → LeanTea.Mcp.HttpHandler)) (req : Request) : IO Response := do
   if req.path == "/mcp" then
     match mcp with
     | some h => return ← h (authorBy "mcp" (req.header? "x-diagram-author")) req
-    | none => return Response.text 403 "mcp: not served on this address without a token\n"
+    | none => return Response.text .forbidden "mcp: not served on this address without a token\n"
   let isJson := (req.header? "content-type").any (·.startsWith "application/json")
   let body : Json :=
     if req.method == "POST" && isJson then
@@ -227,14 +227,14 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     else Json.null
   let param (k : String) := (LeanTea.Rpc.lookupParam req.query k).getD ""
   if req.method == "POST" && !isJson then
-    return Response.jsonError 415 "send application/json"
+    return Response.jsonError .unsupportedMediaType "send application/json"
   match req.method, req.path with
-  | "GET", "/" => return Response.html 200 indexHtml
+  | "GET", "/" => return Response.html .ok indexHtml
   | "GET", "/diagram.js" => return asset "application/javascript" script
   | "GET", "/diagram.css" => return asset "text/css" styles
   | "GET", "/api/icons" =>
     let mine ← added.list
-    return Response.json 200 (Json.mkObj [("stamp", ← added.stamp.get), ("packs", Json.arr (
+    return Response.json .ok (Json.mkObj [("stamp", ← added.stamp.get), ("packs", Json.arr (
       packs.toArray.map (fun (p, _) => Json.mkObj [("prefix", p), ("url", "icons/" ++ p ++ ".json")]) ++
       mine.toArray.map (fun (p, j) => Json.mkObj [("prefix", p),
         ("url", s!"icons/{p}.json?v={Diagram.Icons.packStamp j}"), ("added", true)])))])
@@ -245,15 +245,15 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
       | .ok pk => (jStr pk "prefix", (pk.getObjVal? "icons").toOption.getD Json.null, pk)
       | .error _ => (jStr body "prefix", (body.getObjVal? "icons").toOption.getD Json.null, Json.null)
     match Diagram.Icons.iconsOf icons pack with
-    | .error e => return Response.jsonError 400 e
+    | .error e => return Response.jsonError .badRequest e
     | .ok list =>
       match ← added.add (packs.map (·.1)) pfx list with
-      | .error e => return Response.jsonError 400 e
-      | .ok n => return Response.json 200 (Json.mkObj [("prefix", pfx), ("icons", n),
+      | .error e => return Response.jsonError .badRequest e
+      | .ok n => return Response.json .ok (Json.mkObj [("prefix", pfx), ("icons", n),
           ("url", s!"icons/{pfx}.json?v={← added.stamp.get}"), ("stamp", ← added.stamp.get)])
   | "GET", "/api/list" =>
     let ds ← store.listAll
-    return Response.json 200 (Json.mkObj [("allProps", ← store.allProposalStamp),
+    return Response.json .ok (Json.mkObj [("allProps", ← store.allProposalStamp),
       ("diagrams", Json.arr (ds.map fun (n, r, c) => Json.mkObj [("name", n), ("rev", r), ("pending", c)])),
       ("proposalNames", Json.arr ((← store.proposalNames).map fun (n, ps) =>
         Json.mkObj [("name", n), ("pending", ps.pending.size), ("decided", ps.decided.size),
@@ -261,18 +261,18 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
   | "GET", "/api/get" =>
     let name := param "name"
     match ← store.get? name with
-    | some e => return Response.json 200 (Json.mkObj [("name", name), ("source", e.source),
+    | some e => return Response.json .ok (Json.mkObj [("name", name), ("source", e.source),
         ("rev", e.rev), ("by", e.by_), ("scene", scene e.source)])
-    | none => return Response.json 200 (Json.mkObj [("name", name), ("source", ""), ("rev", 0),
+    | none => return Response.json .ok (Json.mkObj [("name", name), ("source", ""), ("rev", 0),
         ("by", Json.null), ("scene", Json.null)])
   | "GET", "/api/history" =>
     let revs ← store.revisions (param "name")
     match (param "rev").toNat? with
     | some r =>
       match revs.find? (·.rev == r) with
-      | some v => return Response.json 200 (Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_), ("source", v.source)])
-      | none => return Response.jsonError 404 "no such revision"
-    | none => return Response.json 200 (Json.mkObj [("revisions", Json.arr (revs.map fun v =>
+      | some v => return Response.json .ok (Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_), ("source", v.source)])
+      | none => return Response.jsonError .notFound "no such revision"
+    | none => return Response.json .ok (Json.mkObj [("revisions", Json.arr (revs.map fun v =>
         Json.mkObj [("rev", v.rev), ("by", v.by_), ("at", v.at_)]))])
   | "GET", "/api/wait" =>
     let name := param "name"
@@ -282,58 +282,58 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
       (elsewhere := match icons with
         | some st => do pure ((← added.stamp.get) != st)
         | none => pure false)
-    return Response.json 200 (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name),
+    return Response.json .ok (Json.mkObj [("rev", rev), ("props", ← store.proposalStamp name),
       ("allProps", ← store.allProposalStamp), ("icons", ← added.stamp.get)])
   | "GET", "/api/proposals" =>
     let name := param "name"
     let ps ← store.proposalsOf name
-    return Response.json 200 (Json.mkObj [("props", ps.stamp),
+    return Response.json .ok (Json.mkObj [("props", ps.stamp),
       ("proposals", Json.arr (ps.pending.map fun p => Json.mkObj [("id", p.id), ("baseRev", p.baseRev), ("by", p.by_),
         ("at", p.at_), ("source", p.source), ("scene", scene p.source)])),
       ("decided", Json.arr (ps.decided.map decisionJson)), ("decidedTotal", ps.decidedTotal),
         ("decidedTotalExact", ps.totalExact)])
   | "POST", "/api/proposal/accept" =>
     match ← store.accept (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
-    | .accepted rev => return Response.json 200 (Json.mkObj [("rev", rev)])
-    | .notSaved (.conflict now) => return Response.json 409 (conflictJson now)
-    | .notSaved (.refused why) => return Response.jsonError 400 why
-    | .notSaved (.saved rev) => return Response.json 200 (Json.mkObj [("rev", rev)])
+    | .accepted rev => return Response.json .ok (Json.mkObj [("rev", rev)])
+    | .notSaved (.conflict now) => return Response.json .conflict (conflictJson now)
+    | .notSaved (.refused why) => return Response.jsonError .badRequest why
+    | .notSaved (.saved rev) => return Response.json .ok (Json.mkObj [("rev", rev)])
     | .unrecorded rev why =>
-      return Response.json 500 (Json.mkObj [("rev", rev),
+      return Response.json .internalServerError (Json.mkObj [("rev", rev),
         ("error", s!"saved as revision {rev}, but the decision was not kept: {why}")])
   | "POST", "/api/proposal/reject" =>
     match ← store.reject (jStr body "name") (jNat body "id") (authorBy "page" (req.header? "x-diagram-author")) with
-    | .ok true => return Response.json 200 (Json.mkObj [("rejected", true)])
-    | .ok false => return Response.jsonError 404 "no such proposal"
-    | .error why => return Response.jsonError 500 why
+    | .ok true => return Response.json .ok (Json.mkObj [("rejected", true)])
+    | .ok false => return Response.jsonError .notFound "no such proposal"
+    | .error why => return Response.jsonError .internalServerError why
   | "POST", "/api/save" =>
     let source := jStr body "source"
     return saveAnswer (← store.save (jStr body "name") source (jNat body "baseRev")
       (authorBy "page" (req.header? "x-diagram-author"))) source
   | "POST", "/api/remove" =>
     match ← store.remove (jStr body "name") (jNat body "baseRev") with
-    | .saved _ => return Response.json 200 (Json.mkObj [("removed", true)])
-    | .conflict now => return Response.json 409 (conflictJson now)
-    | .refused why => return Response.jsonError 400 why
-  | "POST", "/api/scene" => return Response.json 200 (scene (jStr body "source"))
+    | .saved _ => return Response.json .ok (Json.mkObj [("removed", true)])
+    | .conflict now => return Response.json .conflict (conflictJson now)
+    | .refused why => return Response.jsonError .badRequest why
+  | "POST", "/api/scene" => return Response.json .ok (scene (jStr body "source"))
   | "POST", "/api/op" =>
     let source := jStr body "source"
     let ops := match body.getObjVal? "ops" with
       | .ok (.arr xs) => xs
       | _ => #[body.getObjValD "op"]
     match applyOps source ops with
-    | .ok (out, made) => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out),
+    | .ok (out, made) => return Response.json .ok (Json.mkObj [("source", out), ("scene", scene out),
         ("id", match made.back? with | some (_, i) => Json.str i | none => Json.null),
         ("made", Json.arr (made.map fun (k, i) => Json.mkObj [("op", k), ("id", i)]))])
-    | .error e => return Response.jsonError 400 e
+    | .error e => return Response.jsonError .badRequest e
   | "POST", "/api/layout" =>
     let fresh := match body.getObjVal? "fresh" with | .ok (.bool b) => b | _ => false
     let ids := match body.getObjVal? "ids" with
       | .ok (.arr xs) => xs.filterMap fun x => match x with | .str s => some s | _ => none
       | _ => #[]
     match (if ids.isEmpty then layoutAll (jStr body "source") fresh else layoutSome (jStr body "source") ids) with
-    | .ok out => return Response.json 200 (Json.mkObj [("source", out), ("scene", scene out)])
-    | .error e => return Response.jsonError 400 e
+    | .ok out => return Response.json .ok (Json.mkObj [("source", out), ("scene", scene out)])
+    | .error e => return Response.jsonError .badRequest e
   | "GET", path =>
     if path.startsWith "/icons/" && path.endsWith ".json" then
       let name := ((path.drop 7).dropEnd 5).toString

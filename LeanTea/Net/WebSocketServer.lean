@@ -91,7 +91,7 @@ def originAuthority (origin : String) : String :=
 def Router.allowOrigins (origins : List String) (r : Router) : Router := fun req =>
   match req.header? "origin" with
   | some o => if origins.contains o then r req
-              else pure (some (.error (Response.text 403 "websocket: origin not allowed\n")))
+              else pure (some (.error (Response.text .forbidden "websocket: origin not allowed\n")))
   | _none => r req
 
 /-- Like `allowOrigins`, with "the page's own origin" as the list: the
@@ -107,7 +107,7 @@ def Router.sameOrigin (r : Router) (requireHttps : Bool := false) : Router := fu
     let schemeOk := !requireHttps || o.toLower.startsWith "https://"
     if schemeOk && originAuthority o == ((req.header? "host").getD "").toLower &&
         !(originAuthority o).isEmpty then r req
-    else pure (some (.error (Response.text 403 "websocket: cross-origin upgrade refused\n")))
+    else pure (some (.error (Response.text .forbidden "websocket: cross-origin upgrade refused\n")))
   | _none => r req
 
 namespace Conn
@@ -214,7 +214,7 @@ def run (io : Transport) (req : Request) (leftover : ByteArray) (session : Sessi
     (maxMessage : Nat := 16 * 1024 * 1024) : IO Unit := do
   match handshake req with
   | .error e =>
-    io.send (Response.toBytes (Response.text 400 s!"websocket: {e}\n"))
+    io.send (Response.toBytes (Response.text .badRequest s!"websocket: {e}\n"))
   | .ok head =>
     io.send head
     let conn : Conn := { io, request := req, maxMessage,

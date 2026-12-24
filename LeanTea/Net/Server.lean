@@ -70,7 +70,7 @@ private inductive Recv where
   /-- The request cannot be framed safely or is over a limit: answer
       with this status and close (the rest of the stream is not HTTP we
       can trust). -/
-  | refuse (status : Nat)
+  | refuse (status : Status)
   /-- EOF, a read error or the deadline: close without an answer. -/
   | closed
 
@@ -110,11 +110,11 @@ private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (dea
   match splitHeaders acc with
   | some (headersStr, bodySoFar) =>
     let headBytes := headersStr.toUTF8
-    if headBytes.size + 4 > maxHeaderBytes then return .refuse 431
+    if headBytes.size + 4 > maxHeaderBytes then return .refuse .requestHeaderFieldsTooLarge
     match requestBodyLength headersStr with
     | .error status => return .refuse status
     | .ok cl =>
-    if headBytes.size + 4 + cl > maxRequest then return .refuse 413
+    if headBytes.size + 4 + cl > maxRequest then return .refuse .contentTooLarge
     if bodySoFar.size ≥ cl then
       -- We have this request. Split: headers + first `cl` body bytes → reqBytes;
       -- the rest → leftover for the next iteration.
@@ -127,7 +127,7 @@ private partial def recvUntilRequest (client : Transport) (acc : ByteArray) (dea
   | none =>
     -- Bound the header wait so a client that never sends "\r\n\r\n"
     -- can't grow `acc` without limit (slowloris).
-    if acc.size > maxHeaderBytes then return .refuse 431
+    if acc.size > maxHeaderBytes then return .refuse .requestHeaderFieldsTooLarge
     match ← client.recv deadline with
     | some b => recvUntilRequest client (acc ++ b) deadline maxRequest
     | none   => return .closed
@@ -240,7 +240,7 @@ private def admit (active : IO.Ref Nat) (limits : Limits) (conn : Transport)
     active.modify (· - 1)
     try
       conn.setSendTimeout 1000
-      conn.send (annotateConnection { status := 503, body := "server busy\n".toUTF8 } true).toBytes
+      conn.send (annotateConnection { status := .serviceUnavailable, body := "server busy\n".toUTF8 } true).toBytes
     catch _ => pure ()
     conn.close
   else
