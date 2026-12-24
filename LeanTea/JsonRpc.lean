@@ -234,7 +234,7 @@ def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
     | .error e =>
       let env := errObj Json.null (-32700) s!"parse error: {e}"
       return {
-        status := 200,
+        status := .ok,
         headers := #[("content-type", "application/json"),
                      ("cache-control", "no-store")],
         body := env.compress.toUTF8
@@ -242,10 +242,10 @@ def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
     | .ok j =>
       match ← s.dispatch j with
       | none =>
-        return { status := 204, headers := #[], body := .empty }
+        return { status := .noContent, headers := #[], body := .empty }
       | some env =>
         return {
-          status := 200,
+          status := .ok,
           headers := #[("content-type", "application/json"),
                        ("cache-control", "no-store")],
           body := env.compress.toUTF8

@@ -170,16 +170,16 @@ def resolveRole : Session → Capability
 
 def handlePing (proof : Proof .user) (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"ping from {proof.subject}"
+  return Response.text .ok s!"ping from {proof.subject}"
 
 def handleAdminDelete (proof : Proof .admin) (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"deleted (auth'd as {proof.subject})"
+  return Response.text .ok s!"deleted (auth'd as {proof.subject})"
 
 def handleOwnerEdit (id : String) (proof : Proof (.owner id))
     (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"edited {id} (owner = {proof.subject})"
+  return Response.text .ok s!"edited {id} (owner = {proof.subject})"
 
 def run : IO LSpec := do
   let path := "/tmp/leantea_persistspec_auth.sqlite"
@@ -348,7 +348,7 @@ def run : IO LSpec := do
   let db ← LeanTea.Sqlite.open' path
   let store ← AuthStore.attach db
   let cfg : Config := { clientId := "cid", clientSecret := "csec", baseUrl := "http://localhost:8001" }
-  let h := gate cfg store [] (fun _ _ => pure (Response.text 200 "ok"))
+  let h := gate cfg store [] (fun _ _ => pure (Response.text .ok "ok"))
   let req := fun (path query : String) (cookie : Option String) =>
     ({ method := .get, path, query, body := .empty,
        headers := match cookie with | some c => #[("cookie", c)] | none => #[] } : Request)
@@ -361,7 +361,7 @@ def run : IO LSpec := do
   let otherCookie ← h (req "/auth/google/callback" s!"code=x&state={state}" (some s!"{loginStateCookie}=deadbeef"))
   -- The refused attempts must not have used up the state.
   let stillThere ← store.takeState state
-  let secureLogin ← gate { cfg with cookieSecure := true } store [] (fun _ _ => pure (Response.text 200 "ok"))
+  let secureLogin ← gate { cfg with cookieSecure := true } store [] (fun _ _ => pure (Response.text .ok "ok"))
     (req "/auth/google/login" "" none)
   let secureCookie := (secureLogin.headers.toList.find? fun (k, v) =>
     k.toLower == "set-cookie" && v.startsWith "__Host-google_login=").isSome

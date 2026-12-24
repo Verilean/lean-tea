@@ -166,7 +166,7 @@ private def handleState (ctx : Ctx) : IO Response := do
     ("serverCount", Json.num (Int.ofNat ctx.cfg.orch.servers.size)),
     ("toolCount",  Json.num (Int.ofNat ctx.cfg.orch.openAiTools.size))
   ]
-  return Response.text 200 body.compress
+  return Response.text .ok body.compress
 
 private def handlePlaybooks (ctx : Ctx) : IO Response := do
   let pbs ← listPlaybooks ctx.storeDir
@@ -175,7 +175,7 @@ private def handlePlaybooks (ctx : Ctx) : IO Response := do
     let s := (st.stats.get? pb.id).getD {}
     playbookToUiJson pb s
   let body := Json.mkObj [("playbooks", Json.arr arr)]
-  return Response.text 200 body.compress
+  return Response.text .ok body.compress
 
 private def handleLive (ctx : Ctx) : IO Response := do
   let st ← ctx.state.get
@@ -188,26 +188,26 @@ private def handleLive (ctx : Ctx) : IO Response := do
     ("burstCount",  Json.num (Int.ofNat st.burstCount)),
     ("history",     Json.arr (st.history.map historyEntryJson))
   ]
-  return Response.text 200 body.compress
+  return Response.text .ok body.compress
 
 private def handleControl (ctx : Ctx) (req : Request) : IO Response := do
   match Json.parse (String.fromUTF8! req.body) with
-  | .error e => return Response.json 400 (Json.mkObj [("error", Json.str s!"bad json: {e}")])
+  | .error e => return Response.json .badRequest (Json.mkObj [("error", Json.str s!"bad json: {e}")])
   | .ok j =>
     let action := (j.getObjVal? "action").toOption.bind (·.getStr?.toOption) |>.getD ""
     match action with
-    | "pause"  => ctx.cfg.paused.set true;  return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
-    | "resume" => ctx.cfg.paused.set false; return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
-    | "abort"  => ctx.cfg.aborted.set true; return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
+    | "pause"  => ctx.cfg.paused.set true;  return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
+    | "resume" => ctx.cfg.paused.set false; return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
+    | "abort"  => ctx.cfg.aborted.set true; return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
     | "reset-stats" =>
       ctx.state.modify (fun s => { s with stats := ∅, cumReward := 0.0, history := #[] })
       saveAllStats ctx.storeDir ∅
-      return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
-    | _ => return Response.json 400 (Json.mkObj [("error", Json.str s!"unknown action: {action}")])
+      return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
+    | _ => return Response.json .badRequest (Json.mkObj [("error", Json.str s!"unknown action: {action}")])
 
 private def handleToggle (ctx : Ctx) (req : Request) : IO Response := do
   match Json.parse (String.fromUTF8! req.body) with
-  | .error e => return Response.json 400 (Json.mkObj [("error", Json.str s!"bad json: {e}")])
+  | .error e => return Response.json .badRequest (Json.mkObj [("error", Json.str s!"bad json: {e}")])
   | .ok j =>
     let id := (j.getObjVal? "id").toOption.bind (·.getStr?.toOption) |>.getD ""
     let enabled :=
@@ -217,11 +217,11 @@ private def handleToggle (ctx : Ctx) (req : Request) : IO Response := do
     match ← loadPlaybook ctx.storeDir id with
     | none    =>
       let body := (Json.mkObj [("error", Json.str s!"playbook {id} not found")]).compress
-      return Response.text 404 body
+      return Response.text .notFound body
     | some pb =>
       let pb' := { pb with enabled }
       pb'.save ctx.storeDir
-      return Response.json 200 (Json.mkObj [("ok", Json.bool true)])
+      return Response.json .ok (Json.mkObj [("ok", Json.bool true)])
 
 /-! ## Inline HTML page -/
 
@@ -523,8 +523,8 @@ private def matchPath (path : String) : Option String :=
 
 private def handler (ctx : Ctx) : Handler := fun req => do
   match req.path, req.method with
-  | "/", _ => return Response.html 200 pageHtml
-  | "/favicon.ico", _ => return { status := 204, headers := #[], body := .empty }
+  | "/", _ => return Response.html .ok pageHtml
+  | "/favicon.ico", _ => return { status := .noContent, headers := #[], body := .empty }
   | "/api/state",     .get  => handleState ctx
   | "/api/playbooks", .get  => handlePlaybooks ctx
   | "/api/playbooks/toggle", .post => handleToggle ctx req

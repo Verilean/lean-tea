@@ -94,7 +94,7 @@ private def maxRequestBytes : Nat := 8 * 1024 * 1024
 /-- What reading one request ended with (see `Server`'s `Recv`). -/
 private inductive Recv where
   | request (raw next : ByteArray)
-  | refuse (status : Nat)
+  | refuse (status : Status)
   | closed
 
 /-- One receive that gives up at `deadline` (monotonic ms): empty on EOF;
@@ -111,12 +111,12 @@ private partial def readOneRequest (fd : UInt32) (acc : ByteArray) (deadline : N
   match splitHeaders acc with
   | some (headersStr, bodySoFar) =>
     let headBytes := headersStr.toUTF8
-    if headBytes.size + 4 > maxHeaderBytes then return .refuse 431
+    if headBytes.size + 4 > maxHeaderBytes then return .refuse .requestHeaderFieldsTooLarge
     match requestBodyLength headersStr with
     | .error status => return .refuse status
     | .ok cl =>
     -- Reject an over-large request rather than buffer it whole.
-    if headBytes.size + 4 + cl > maxRequestBytes then return .refuse 413
+    if headBytes.size + 4 + cl > maxRequestBytes then return .refuse .contentTooLarge
     if bodySoFar.size ≥ cl then
       let reqEnd := headBytes.size + 4 + cl
       return .request (acc.extract 0 reqEnd) (acc.extract reqEnd acc.size)
@@ -127,7 +127,7 @@ private partial def readOneRequest (fd : UInt32) (acc : ByteArray) (deadline : N
   | none =>
     -- No header terminator yet. Bound the wait so a client that never
     -- sends "\r\n\r\n" can't grow `acc` without limit (slowloris).
-    if acc.size > maxHeaderBytes then return .refuse 431
+    if acc.size > maxHeaderBytes then return .refuse .requestHeaderFieldsTooLarge
     let chunk ← recvBefore fd deadline
     if chunk.size == 0 then return .closed
     readOneRequest fd (acc ++ chunk) deadline
@@ -206,7 +206,7 @@ private def admit (active : IO.Ref Nat) (maxConnections : Nat)
     active.modify (· - 1)
     try
       setSendTimeout client 1000
-      sendBytes client (annotateConnection { status := 503, body := "server busy\n".toUTF8 } true).toBytes
+      sendBytes client (annotateConnection { status := .serviceUnavailable, body := "server busy\n".toUTF8 } true).toBytes
       shutdownFd client
     catch _ => pure ()
     closeFd client

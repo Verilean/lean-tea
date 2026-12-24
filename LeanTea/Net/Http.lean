@@ -5,6 +5,7 @@ public import Std.Net
 public import Lean.Data.Json
 public import Lean.Data.Json.FromToJson
 public import LeanTea.Net.Method
+public import LeanTea.Net.Status
 
 public section
 
@@ -42,35 +43,35 @@ structure Request where
   deriving Inhabited
 
 structure Response where
-  status  : Nat
+  status  : Status
   headers : Array (String × String) := #[]
   body    : ByteArray := .empty
   deriving Inhabited
 
 /-! ## Helpers -/
 
-def Response.text (status : Nat) (body : String) : Response := {
+def Response.text (status : Status) (body : String) : Response := {
   status,
   headers := #[("content-type", "text/plain; charset=utf-8")],
   body := body.toUTF8
 }
 
-def Response.html (status : Nat) (body : String) (extra : Array (String × String) := #[])
+def Response.html (status : Status) (body : String) (extra : Array (String × String) := #[])
   : Response := {
   status,
   headers := #[("content-type", "text/html; charset=utf-8")] ++ extra,
   body := body.toUTF8
 }
 
-def Response.notFound : Response := .text 404 "not found\n"
-def Response.badRequest : Response := .text 400 "bad request\n"
-def Response.serverError (msg : String) : Response := .text 500 (msg ++ "\n")
+def Response.notFound : Response := .text .notFound "not found\n"
+def Response.badRequest : Response := .text .badRequest "bad request\n"
+def Response.serverError (msg : String) : Response := .text .internalServerError (msg ++ "\n")
 
 /-- Ship a `Lean.Json` value as `application/json`. Prefer this over
     hand-building JSON strings so escaping, brace balancing, and
     control-character handling stay the codec's problem, not the
     handler author's. -/
-def Response.json (status : Nat) (body : Json) : Response := {
+def Response.json (status : Status) (body : Json) : Response := {
   status,
   headers := #[("content-type", "application/json; charset=utf-8")],
   body := body.compress.toUTF8
@@ -83,14 +84,14 @@ def Response.json (status : Nat) (body : Json) : Response := {
 
     ```lean
     structure Ok where ok : Bool deriving Lean.ToJson
-    return Response.jsonObj 200 { ok := true : Ok }
+    return Response.jsonObj .ok { ok := true : Ok }
     ``` -/
-def Response.jsonObj [ToJson α] (status : Nat) (v : α) : Response :=
+def Response.jsonObj [ToJson α] (status : Status) (v : α) : Response :=
   Response.json status (toJson v)
 
 /-- Convenience for `{"error": "…"}` responses — the single most common
     JSON shape hand-written across handlers today. -/
-def Response.jsonError (status : Nat) (msg : String) : Response :=
+def Response.jsonError (status : Status) (msg : String) : Response :=
   Response.json status (Json.mkObj [("error", Json.str msg)])
 
 /-! ## Header injection guard
@@ -157,7 +158,7 @@ def Response.defaultSecurityHeaders (r : Response)
 def Response.redirect (location : String) : Response :=
   let safe := location.replace "\r" "" |>.replace "\n" "" |>.replace "\u0000" ""
   {
-    status := 302,
+    status := .found,
     headers := #[("location", safe), ("content-type", "text/plain; charset=utf-8")],
     body := "redirecting...\n".toUTF8
   }
@@ -179,19 +180,6 @@ def Response.clearCookie (r : Response) (name : String) (secure := false) : Resp
   let v := s!"{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secureFlag}"
   r.setHeader! "set-cookie" v
 
-private def statusText : Nat → String
-  | 200 => "OK"        | 201 => "Created"
-  | 204 => "No Content" | 301 => "Moved Permanently"
-  | 302 => "Found"     | 304 => "Not Modified"
-  | 400 => "Bad Request" | 401 => "Unauthorized"
-  | 403 => "Forbidden" | 404 => "Not Found"
-  | 405 => "Method Not Allowed" | 409 => "Conflict"
-  | 413 => "Content Too Large" | 415 => "Unsupported Media Type"
-  | 421 => "Misdirected Request"
-  | 431 => "Request Header Fields Too Large"
-  | 500 => "Internal Server Error" | 501 => "Not Implemented"
-  | 502 => "Bad Gateway" | 503 => "Service Unavailable"
-  | _   => "OK"
 
 def Request.header? (r : Request) (name : String) : Option String :=
   r.headers.findSome? (fun (k, v) => if k == name.toLower then some v else none)
@@ -288,7 +276,7 @@ private def parseHeaderLine (line : String) : Option (String × String) :=
     reading the body, so a request they cannot frame is never passed on
     and the bytes after it are never read as another request.
     `c/leantea_reactor.c` (`parse_content_length`) applies the same rules. -/
-def requestBodyLength (head : String) : Except Nat Nat :=
+def requestBodyLength (head : String) : Except Status Nat :=
   let lines := head.splitOn "\r\n"
   let validLine : Bool :=
     match lines.head?.bind parseRequestLine with
@@ -300,21 +288,21 @@ def requestBodyLength (head : String) : Except Nat Nat :=
   let headers? : Option (List (String × String)) := lines.tail.mapM (m := Option) parseHeaderLine
   match validLine, headers? with
   | true, some headers =>
-    if headers.any (fun kv => kv.1 == "transfer-encoding") then .error 501
+    if headers.any (fun kv => kv.1 == "transfer-encoding") then .error .notImplemented
     else match headers.filter (fun kv => kv.1 == "content-length") with
       | [] => .ok 0
       | [(_, v)] =>
         match v.toNat? with
-        | some n => if v.toList.all (fun c => '0' ≤ c && c ≤ '9') then .ok n else .error 400
-        | none => .error 400
-      | _ => .error 400
-  | _, _ => .error 400
+        | some n => if v.toList.all (fun c => '0' ≤ c && c ≤ '9') then .ok n else .error .badRequest
+        | none => .error .badRequest
+      | _ => .error .badRequest
+  | _, _ => .error .badRequest
 
 /-- The answer to a request that `requestBodyLength` refused. -/
-def Response.framingError (status : Nat) : Response :=
-  if status == 501 then .text 501 "transfer-encoding not supported\n"
-  else if status == 413 then .text 413 "request too large\n"
-  else if status == 431 then .text 431 "request headers too large\n"
+def Response.framingError (status : Status) : Response :=
+  if status == 501 then .text .notImplemented "transfer-encoding not supported\n"
+  else if status == 413 then .text .contentTooLarge "request too large\n"
+  else if status == 431 then .text .requestHeaderFieldsTooLarge "request headers too large\n"
   else .badRequest
 
 /-- Parse the complete request given the raw bytes that include both
@@ -357,7 +345,7 @@ def Response.toBytes (r : Response) : ByteArray := Id.run do
   head := head ++ "HTTP/1.1 "
   head := head ++ toString r.status
   head := head ++ " "
-  head := head ++ statusText r.status
+  head := head ++ r.status.reason
   head := head ++ "\r\n"
   /- The framing is the server's: one `content-length`, no
      `transfer-encoding`. A handler's own `content-length` (a number) is
@@ -410,7 +398,7 @@ def allowHosts (hosts : List String) (handler : Handler) : Handler := fun req =>
   match req.header? "host" with
   | some h =>
     if allowed.contains (hostName h) then handler req
-    else pure { status := 421, body := s!"unknown host {hostName h}\n".toUTF8 }
-  | none => pure { status := 421, body := "no Host header\n".toUTF8 }
+    else pure { status := .misdirectedRequest, body := s!"unknown host {hostName h}\n".toUTF8 }
+  | none => pure { status := .misdirectedRequest, body := "no Host header\n".toUTF8 }
 
 end LeanTea.Net.Http

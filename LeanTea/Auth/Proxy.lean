@@ -104,7 +104,7 @@ def upstreamHeaders (g : GateConfig) (user : Option User) (req : Request) (cooki
 /-- Forward one request upstream; 502 when the upstream cannot be reached. -/
 def forward (up : Upstream) (g : GateConfig) (user : Option User) (req : Request) : IO Response := do
   if req.body.size > up.maxBody then
-    return Response.text 413 s!"request body over {up.maxBody} bytes\n"
+    return Response.text .contentTooLarge s!"request body over {up.maxBody} bytes\n"
   let path := if req.query.isEmpty then req.path else req.path ++ "?" ++ req.query
   try
     let r ← LeanTea.Net.HttpClient.request req.method
@@ -116,10 +116,10 @@ def forward (up : Upstream) (g : GateConfig) (user : Option User) (req : Request
     let headers := r.headers.filter fun (k, _) =>
       let n := k.toLower
       !hopByHop.contains n && n != "content-length"
-    return { status := r.status, headers, body }
+    return { status := ⟨r.status⟩, headers, body }
   catch e =>
     IO.eprintln s!"auth proxy: upstream {up.host}:{up.port}: {e}"
-    return Response.text 502 "upstream unavailable\n"
+    return Response.text .badGateway "upstream unavailable\n"
 
 /-- The proxy: sign-in through `gate`, then `forward`. Public paths are
     forwarded without a user (and without `X-Forwarded-User`). -/
@@ -428,17 +428,17 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
     (client : LeanTea.Net.Transport) (leftover : ByteArray) (strip : Option String := none)
     (alive : IO Bool := pure true) (cookies : Bool := true) : IO Unit := do
   if req.body.size > cfg.maxBody then
-    return ← answer client (Response.text 413 s!"request body over {cfg.maxBody} bytes\n")
+    return ← answer client (Response.text .contentTooLarge s!"request body over {cfg.maxBody} bytes\n")
   let upgrade := LeanTea.Net.WebSocketServer.isUpgrade req
   let headers := upstreamHeaders g user req cookies ++
     ((strip.map fun p => #[("X-Forwarded-Prefix", normPrefix p)]).getD #[])
   -- Client headers were parsed line by line, but the identity comes from
   -- the provider: a line break in it would add headers of its choosing.
   if headers.any (fun (k, v) => (k ++ v).any fun c => c == '\r' || c == '\n') then
-    return ← answer client (Response.text 500 "header with a line break\n")
+    return ← answer client (Response.text .internalServerError "header with a line break\n")
   let up ← try target.connect catch e =>
     IO.eprintln s!"auth proxy: upstream {target.describe}: {e}"
-    return ← answer client (Response.text 502 "upstream unavailable\n")
+    return ← answer client (Response.text .badGateway "upstream unavailable\n")
   client.setSendTimeout cfg.sendTimeoutMs
   up.setSendTimeout cfg.sendTimeoutMs
   try
@@ -457,13 +457,13 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
     let deadline := (← IO.monoMsNow) + cfg.headTimeoutMs
     let some first ← readHead up deadline .empty
       | IO.eprintln s!"auth proxy: upstream {target.describe}: no response head"
-        return ← answer client (Response.text 502 "upstream sent no response\n")
+        return ← answer client (Response.text .badGateway "upstream sent no response\n")
     -- After an interim response the client has already seen a status
     -- line, so a broken final one can only end the connection.
     let some h ← finalHead up client upgrade deadline first
       | IO.eprintln s!"auth proxy: upstream {target.describe}: no final response"
         if first.status ≥ 100 && first.status < 200 && !(upgrade && first.status == 101) then return
-        return ← answer client (Response.text 502 "upstream sent no response\n")
+        return ← answer client (Response.text .badGateway "upstream sent no response\n")
     let name (l : String) := ((l.splitOn ":").headD "").trimAscii.toString.toLower
     if upgrade && h.status == 101 then
       -- The upgrade answer passes as is; from here on it is a tunnel.
@@ -536,16 +536,16 @@ def takeover (cfg : Config) (g : GateConfig) (sessions : Sessions)
   -- does not, so the gate's answer (a redirect or 401) is kept for later.
   let user := match checked with | .ok u => u | .error _ => none
   let some path := canonicalPath? req.path
-    | return respond (Response.text 400 "bad path\n")
+    | return respond (Response.text .badRequest "bad path\n")
   match pickRoute cfg.routes (user.map (·.login)) path, checked with
   | some r, _ =>
-    if r.target == .deny then return respond (Response.text 403 "not allowed here\n")
+    if r.target == .deny then return respond (Response.text .forbidden "not allowed here\n")
     if r.login != "-" then
       if let .error ans := checked then return respond ans
     let foreign := (LeanTea.Net.WebSocketServer.isUpgrade req || unsafeMethod req.method) &&
       !originOk cfg g req
     if foreign && !r.anyOrigin then
-      return respond (Response.text 403 "cross-origin request refused\n")
+      return respond (Response.text .forbidden "cross-origin request refused\n")
     -- On an `anyorigin` (`-`) route a request from another origin goes on
     -- as nobody's: no identity and no cookies, whatever the browser sent.
     -- The route is the same one `none` would pick: the routes that admit
@@ -556,6 +556,6 @@ def takeover (cfg : Config) (g : GateConfig) (sessions : Sessions)
     let alive := sessionAlive g sessions req user
     return some fun c leftover => relay cfg g user r.target req c leftover strip alive (cookies := !foreign)
   | none, .error ans => return respond ans  -- signing in may open a route
-  | none, .ok _ => return respond (Response.text 403 "not allowed here\n")
+  | none, .ok _ => return respond (Response.text .forbidden "not allowed here\n")
 
 end LeanTea.Auth.Proxy

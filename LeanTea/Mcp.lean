@@ -33,7 +33,7 @@ def main : IO Unit := do
 namespace LeanTea.Mcp
 
 open Lean (Json)
-open LeanTea.Net.Http (Request Response)
+open LeanTea.Net.Http (Request Response Status)
 open LeanTea.Net.Server (serve)
 
 /-- Type alias for the HTTP handler type (Request → IO Response). -/
@@ -262,13 +262,13 @@ def handleMcp (h : Handler) (req : Request) : IO Response := do
     | some b => b | none => ""
   match Json.parse body with
   | .error e =>
-    return Response.html 200 (jsonErr Json.null (-32700) s!"parse error: {e}").compress
+    return Response.html .ok (jsonErr Json.null (-32700) s!"parse error: {e}").compress
   | .ok j =>
     match ← dispatchOnce h j with
-    | none => return Response.text 204 ""
+    | none => return Response.text .noContent ""
     | some result =>
       return {
-        status := 200,
+        status := .ok,
         headers := #[("content-type", "application/json"), ("cache-control", "no-store")],
         body := result.compress.toUTF8
       }
@@ -302,7 +302,7 @@ private def isLoopbackHost (h : String) : Bool :=
 /-- `none` when `req` may reach the MCP handler, else the refusal. Public
     for testing. -/
 def Access.check (a : Access) (req : Request) : Option Response :=
-  let deny (status : Nat) (msg : String) := some (Response.text status (msg ++ "\n"))
+  let deny (status : Status) (msg : String) := some (Response.text status (msg ++ "\n"))
   if a.loopbackOnly && !isLoopbackHost ((req.header? "host").getD "") then
     deny 403 "mcp: Host must be localhost"
   -- The Origin check only refuses: an allowed origin still needs the
@@ -333,8 +333,8 @@ def httpHandler (h : Handler) (access : Access := {}) : HttpHandler := fun req =
   match req.path, req.method with
   | "/mcp", .post =>
     if jsonPost? req then handleMcp h req
-    else return Response.text 415 "mcp: Content-Type must be application/json\n"
-  | "/mcp", .get  => return Response.html 200 "<h1>mcp</h1>"
+    else return Response.text .unsupportedMediaType "mcp: Content-Type must be application/json\n"
+  | "/mcp", .get  => return Response.html .ok "<h1>mcp</h1>"
   | _, _           => return Response.notFound
 
 /-! ## stdio transport -/

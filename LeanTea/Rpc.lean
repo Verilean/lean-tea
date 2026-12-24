@@ -95,7 +95,7 @@ def dispatch (routes : List Route) (fallback : Handler := fun _ => return "") : 
           | .json => "application/json"
           | _     => "text/plain; charset=utf-8"
         return {
-          status := 200,
+          status := .ok,
           headers := #[("content-type", ctype), ("cache-control", "no-store")],
           body := out.toUTF8
         }
@@ -118,7 +118,7 @@ def chainWith (routes : List Route) (next : Net.Http.Handler) : Net.Http.Handler
           | .json => "application/json"
           | _     => "text/plain; charset=utf-8"
         return {
-          status := 200,
+          status := .ok,
           headers := #[("content-type", ctype), ("cache-control", "no-store")],
           body := out.toUTF8
         }

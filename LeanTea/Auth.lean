@@ -323,19 +323,19 @@ def callbackHandler (cfg : Config) (store : AuthStore) (req : Request) : IO Resp
       | some c => sameString c state
       | none => false
     if !mine then
-      return (Response.text 400 "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
+      return (Response.text .badRequest "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
     let ok ← store.takeState state
     if !ok then
-      return (Response.text 400 "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
+      return (Response.text .badRequest "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
     match ← exchangeCode cfg code with
-    | .error e => return Response.text 502 s!"token exchange failed: {e}\n"
+    | .error e => return Response.text .badGateway s!"token exchange failed: {e}\n"
     | .ok tok =>
       match ← fetchUserInfo tok with
-      | .error e => return Response.text 502 s!"userinfo failed: {e}\n"
+      | .error e => return Response.text .badGateway s!"userinfo failed: {e}\n"
       | .ok ui =>
         -- Allowlist check
         if !cfg.allowedEmails.isEmpty && !cfg.allowedEmails.contains ui.email then
-          return Response.text 403 s!"email {ui.email} is not allowed\n"
+          return Response.text .forbidden s!"email {ui.email} is not allowed\n"
         let token ← randomToken
         let now ← nowSec
         store.addSession {
@@ -384,7 +384,7 @@ def gate (cfg : Config) (store : AuthStore)
       | none =>
         if req.path.startsWith "/api/" || req.path == "/mcp" then
           -- APIs get 401 instead of redirect.
-          return Response.text 401 "login required\n"
+          return Response.text .unauthorized "login required\n"
         else
           return Response.redirect "/auth/google/login"
 

@@ -168,7 +168,7 @@ def dispatchAuthorized
     if r.path == req.path && r.method == req.method then
       match ← Proof.issue auth req c resolveRole with
       | .ok p    => return ← r.handler p req
-      | .error e => return Response.text 403 s!"forbidden: {e}"
+      | .error e => return Response.text .forbidden s!"forbidden: {e}"
   fallback req
 
 /-! ## Making "forgot to protect a route" unrepresentable
@@ -221,7 +221,7 @@ def dispatchSecure
       if r.path == req.path && r.method == req.method then
         match ← Proof.issue auth req c resolveRole with
         | .ok p    => return ← r.handler p req
-        | .error e => return Response.text 403 s!"forbidden: {e}"
+        | .error e => return Response.text .forbidden s!"forbidden: {e}"
     | .anyone path method h =>
       if path == req.path && method == req.method then
         return ← h req

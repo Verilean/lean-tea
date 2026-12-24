@@ -630,28 +630,28 @@ private def loginRoute (g : GateConfig) (sessions : Sessions) (req : Request) : 
 private def callbackRoute (g : GateConfig) (sessions : Sessions) (req : Request) : IO Response := do
   let done (r : Response) := r.clearCookie g.stateCookie (secure := g.cookieSecure)
   if let some e := param req.query "error" then
-    return done (Response.text 403 s!"sign-in was not completed ({e})\n")
+    return done (Response.text .forbidden s!"sign-in was not completed ({e})\n")
   let state := (param req.query "state").getD ""
   let some p ← sessions.take state ((req.cookie? g.stateCookie).getD "")
-    | return done (Response.text 400 "login state mismatch: start again from the login page\n")
+    | return done (Response.text .badRequest "login state mismatch: start again from the login page\n")
   let now ← g.clock
   if p.createdAt + g.stateTtl <= now then
-    return done (Response.text 400 "the login took too long: start again from the login page\n")
+    return done (Response.text .badRequest "the login took too long: start again from the login page\n")
   let some code := param req.query "code"
-    | return done (Response.text 400 "missing code\n")
+    | return done (Response.text .badRequest "missing code\n")
   -- provider errors go to the log, not to the browser
   match ← exchangeCode g.client code { state, codeVerifier := p.verifier } with
   | .error e =>
     IO.eprintln s!"oauth2 gate: {e}"
-    return done (Response.text 502 "the sign-in provider refused the code\n")
+    return done (Response.text .badGateway "the sign-in provider refused the code\n")
   | .ok tok =>
   match ← fetchUserInfo g.client tok.accessToken with
   | .error e =>
     IO.eprintln s!"oauth2 gate: {e}"
-    return done (Response.text 502 "the sign-in provider did not return the user\n")
+    return done (Response.text .badGateway "the sign-in provider did not return the user\n")
   | .ok ui =>
   if !g.allows ui.login then
-    return done (Response.text 403 s!"{ui.login} may not sign in here\n")
+    return done (Response.text .forbidden s!"{ui.login} may not sign in here\n")
   let user : User := { provider := g.client.provider.name, login := ui.login, sub := ui.sub,
                        email := ui.email, name := ui.name, picture := ui.picture }
   let v ← sessions.create user (now + g.sessionTtl)
@@ -675,7 +675,7 @@ def gateCheck (g : GateConfig) (sessions : Sessions) (req : Request)
     let user ← currentUser g sessions req
     if user.isSome || g.isPublic req.path then return .ok user
     else if g.apiPrefixes.any (req.path.startsWith ·) then
-      return .error (Response.text 401 "login required\n")
+      return .error (Response.text .unauthorized "login required\n")
     else
       let next := if req.query.isEmpty then req.path else req.path ++ "?" ++ req.query
       return .error (Response.redirect (g.loginPath ++ "?next=" ++ urlEncode next))
@@ -702,7 +702,7 @@ def gateRouter (g : GateConfig) (sessions : Sessions)
   let signedIn : LeanTea.Net.WebSocketServer.Router := fun req => do
     match ← currentUser g sessions req with
     | some u => inner u req
-    | none => pure (some (.error (Response.text 401 "login required\n")))
+    | none => pure (some (.error (Response.text .unauthorized "login required\n")))
   match origins with
   | some os => LeanTea.Net.WebSocketServer.Router.allowOrigins os signedIn
   | none => LeanTea.Net.WebSocketServer.Router.sameOrigin signedIn (requireHttps := g.cookieSecure)
