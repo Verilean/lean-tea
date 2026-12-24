@@ -26,7 +26,8 @@ open LeanTea.Schema (Ty Decl Field)
 /-- An argument value as JSON, with variables filled in. -/
 partial def Value.toJson (vars : Json) : Value → Json
   | .var n => (vars.getObjVal? n).toOption.getD .null
-  | .num n => .num n
+  | .int n => .num (JsonNumber.fromInt n)
+  | .float n => .num n
   | .str s => .str s
   | .bool b => .bool b
   | .null => .null
@@ -34,7 +35,8 @@ partial def Value.toJson (vars : Json) : Value → Json
   | .list xs => .arr (xs.map (Value.toJson vars)).toArray
   | .obj fs => Json.mkObj (fs.map fun (k, v) => (k, Value.toJson vars v))
 
-/-- `n` as a GraphQL `Int`: whole and within 32 bits (§3.5.1). -/
+/-- `n` as a GraphQL `Int`: whole and within 32 bits (§3.5.1). JSON has one
+    kind of number, so a variable given as `2.0` is the integer 2. -/
 def int32? (n : JsonNumber) : Option Int :=
   let v? := if n.exponent == 0 then some n.mantissa
     else if n.exponent > 40 then none
@@ -68,7 +70,8 @@ partial def coerce (decls : List Decl) (ty : Ty) (j : Json) : Except String Json
   | .optional _, .null => return .null
   | .optional t, _ => coerce decls t j
   | _, .null => bad
-  | .scalar .bool, .bool _ | .scalar .string, .str _ | .scalar .float, .num _ => return j
+  | .scalar .bool, .bool _ | .scalar .string, .str _ => return j
+  | .scalar .float, .num n => if n.toFloat.isFinite then return j else bad
   | .scalar .int, .num n => match int32? n with
     | some i => return .num (JsonNumber.fromInt i)
     | none => bad
@@ -162,6 +165,8 @@ partial def checkValue (env : Env) (ty : Ty) (v : Value) : Check Unit := do
   | _, .null => bad
   | .list t, .list xs => xs.forM (checkValue env t)
   | .list t, _ => checkValue env t v
+  | .scalar .int, .float _ | .scalar .nat, .float _ =>
+    throw s!"a number with a fraction or an exponent is not a value of type \"{inputRef env.inputs ty}\""
   | .scalar _, .enum _ | .scalar _, .list _ | .scalar _, .obj _ => bad
   | .scalar _, _ => discard <| (coerce env.inputs ty (v.toJson .null) : Except String Json)
   | .named n, _ =>
@@ -278,6 +283,7 @@ where
 structure CField where
   key  : String
   name : String
+  /-- In order of name (`sortedArgs`). -/
   args : List (String × Value)
   sel  : List Selection
 
@@ -308,7 +314,7 @@ where
     for s in sel do
       match s with
       | .field alias name args ds sub =>
-        if keep ds then acc ← acc.add { key := alias.getD name, name, args, sel := sub }
+        if keep ds then acc ← acc.add { key := alias.getD name, name, args := sortedArgs args, sel := sub }
       | .spread n ds =>
         let some f := frags.find? (·.name == n) | throw s!"Unknown fragment \"{n}\"."
         if keep ds && types.contains f.typeCond then acc ← go acc f.sel

@@ -181,7 +181,7 @@ partial def value (const : Bool) : P Value := do
   | .punct "$" =>
     if const then fail "variable in a constant value" else return .var (← name)
   | .num t => match Lean.Json.parse t with
-    | .ok (.num n) => return .num n
+    | .ok (.num n) => return if t.any fun (c : Char) => c == '.' || c == 'e' || c == 'E' then .float n else .int n.mantissa
     | _ => fail s!"invalid number {t}"
   | .str s => return .str s
   | .name "true" => return .bool true

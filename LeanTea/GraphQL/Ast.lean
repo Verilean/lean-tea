@@ -17,7 +17,10 @@ namespace LeanTea.GraphQL
     text as a JSON number. -/
 inductive Value where
   | var (name : String)
-  | num (n : Lean.JsonNumber)
+  | int (n : Int)
+  /-- Written with a fraction or an exponent. `2.0` is not an `Int`
+      (§3.5.1), so the two are kept apart. -/
+  | float (n : Lean.JsonNumber)
   | str (s : String)
   | bool (b : Bool)
   | null
@@ -39,6 +42,17 @@ protected def TypeRef.toString : TypeRef → String
   | .nonNull t => t.toString ++ "!"
 
 instance : ToString TypeRef := ⟨TypeRef.toString⟩
+
+/-- The value with the fields of its objects in order of name. How they are
+    written means nothing (§2.9.8), so values are compared like this. -/
+partial def Value.sorted : Value → Value
+  | .list xs => .list (xs.map Value.sorted)
+  | .obj fs => .obj ((fs.map fun (k, v) => (k, v.sorted)).mergeSort fun a b => a.1 ≤ b.1)
+  | v => v
+
+/-- Arguments in order of name, for comparing: they are unordered (§2.6). -/
+def sortedArgs (args : List (String × Value)) : List (String × Value) :=
+  (args.map fun (k, v) => (k, v.sorted)).mergeSort fun a b => a.1 ≤ b.1
 
 structure Directive where
   name : String

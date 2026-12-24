@@ -60,6 +60,15 @@ structure ShapeArgs where
   shape : Shape
   deriving FromJson, Schema
 
+structure SumArgs where
+  a : Nat
+  b : Nat
+  deriving FromJson, Schema
+
+structure HalfArgs where
+  x : Float
+  deriving FromJson, Schema
+
 structure CountArgs where
   n : Nat
   deriving FromJson, Schema
@@ -102,7 +111,10 @@ def counting (calls : IO.Ref Nat) : Api where
   query := [
     .const "user" (pure (users.head?)),
     .typed "search" fun (a : SearchArgs) => pure s!"{a.filter.term}/{a.tags}/{a.limit}",
-    .typed "echo" fun (a : SearchArgs) => pure a.filter ]
+    .typed "echo" fun (a : SearchArgs) => pure a.filter,
+    .typed "sum" fun (a : SumArgs) => do calls.modify (· + 1); pure (a.a + a.b),
+    .typed "half" fun (a : HalfArgs) => pure (a.x / 2),
+    .const "nan" (pure (0.0 / 0.0 : Float)) ]
   mutation := [
     .typed "set" fun (a : CountArgs) => do calls.modify (· + 1); pure a.n,
     .typed "even" fun (a : Even) => do calls.modify (· + 1); pure a.n ]
@@ -184,6 +196,15 @@ def spec : IO LSpec := do
     ("mutation { a: set(n: 1) b: set(n: \"bad\") }", none', "not a value of type"),
     ("mutation { a: set(n: 1) b: set(n: -1) }", none', "is negative"),
     ("mutation { a: set(n: 1) b: set(n: 1.5) }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set(n: 2.0) }", none', "not a value of type"),
+    ("mutation { a: set(n: 1) b: set(n: 2e0) }", none', "not a value of type"),
+    ("mutation($n: Int! = 2.0) { set(n: $n) }", none', "The default"),
+    ("{ half(x: 1e400) }", none', "not a value of type"),
+    ("{ sum(a: 1, b: 2) sum(b: 1, a: 2) }", none', "conflict"),
+    ("query($x: Int!, $y: Int!) { sum(a: $x, b: $y) sum(a: $y, b: $x) }",
+      Json.mkObj [("x", 1), ("y", 1)], "conflict"),
+    ("{ search(filter: {term: \"x\"}, tags: [\"a\", \"b\"]) search(filter: {term: \"x\"}, tags: [\"b\", \"a\"]) }",
+      none', "conflict"),
     ("mutation { a: set(n: 1) b: set(n: 2147483648) }", none', "not a value of type"),
     ("mutation { a: set(n: 1) b: set(n: null) }", none', "not a value of type"),
     ("mutation { a: set(n: 1) b: set }", none', "is required"),
@@ -227,7 +248,13 @@ def spec : IO LSpec := do
   let calls ← IO.mkRef 0
   let c := counting calls
   let one (q : String) (vars : Json := none') : IO String := return (← execute c q vars).compress
-  let twice ← one "mutation($n: Int = 5) { a: set(n: $n) b: set(n: 2.0) }"
+  let twice ← one "mutation($n: Int = 5) { a: set(n: $n) b: set(n: 2) }"
+  let twiceCalls ← calls.get
+  let whole ← one "mutation($n: Int!) { set(n: $n) }" (vn (.num ⟨20, 1⟩))
+  calls.set 0
+  let merged ← one "{ sum(a: 1, b: 2) ...f sum(b: 2, a: 1) } fragment f on Query { sum(b: 2, a: 1) }"
+  let mergedCalls ← calls.get
+  let mergedObj ← one "{ search(filter: {term: \"x\", role: admin}, tags: []) search(tags: [], filter: {role: admin, term: \"x\"}) }"
   let csdl := c.sdl.toOption.getD ""
   return group "GraphQL" [
     it "a bad argument anywhere is refused before the first resolver runs"
@@ -236,7 +263,14 @@ def spec : IO LSpec := do
     it "a directive that is unknown, misplaced or misused is refused" (badDirectives.isEmpty) (toString badDirectives),
     it "arguments, selections and fragments are checked at every depth" (badFields.isEmpty) (toString badFields),
     it "a mutation's fields all run when the request is right"
-      (twice == "{\"data\":{\"a\":5,\"b\":2}}" && (← calls.get) == 2) twice,
+      (twice == "{\"data\":{\"a\":5,\"b\":2}}" && twiceCalls == 2) twice,
+    it "a variable given as 2.0 is an integer, unlike the literal 2.0" (whole == "{\"data\":{\"set\":2}}") whole,
+    it "arguments and input fields in another order are the same field, which runs once"
+      (merged == "{\"data\":{\"sum\":3}}" && mergedCalls == 1 && mergedObj == "{\"data\":{\"search\":\"x/[]/none\"}}")
+      s!"{merged} {mergedCalls} {mergedObj}",
+    it "a Float takes an integer literal, and one that is not finite is an error"
+      ((← one "{ half(x: 3) }") == "{\"data\":{\"half\":1.5}}"
+        && hasSub (← one "{ nan }") "is not a value of type \\\"Float\\\""),
     it "a structure in an argument is an input type, apart from the result of that name"
       (hasSub csdl "search(filter: FilterInput!, tags: [String!]!, limit: Int): String!"
         && hasSub csdl "input FilterInput {\n  term: String!\n  role: Role\n}"

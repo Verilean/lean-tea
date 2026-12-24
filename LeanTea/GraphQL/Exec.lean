@@ -52,7 +52,11 @@ partial def complete (env : Env) (decls : List Decl) (vars : Json)
     if (int32? n).isSome then return some j
     addError s!"{j.compress} does not fit an Int, which has 32 bits." path
     return none
-  | .scalar _, _ => return some j
+  | .scalar .float, .num _ | .scalar .string, .str _ | .scalar .bool, .bool _ => return some j
+  | .scalar _, _ =>
+    -- `toJson` writes a Float that is NaN or infinite as a string
+    addError s!"{j.compress} is not a value of type \"{Schema.GraphQL.ty (.optional ty)}\"." path
+    return none
   | .list t, .arr xs =>
     let mut out := #[]
     for (x, i) in xs.toList.zipIdx do
