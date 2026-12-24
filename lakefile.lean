@@ -670,6 +670,11 @@ lean_exe security_spec where
   srcDir := "examples"
   root := `Tests.SecuritySpec
 
+/-- `deriving Schema`: golden GraphQL SDL and proto3 for derived types. -/
+lean_exe schema_spec where
+  srcDir := "examples"
+  root := `Tests.SchemaSpec
+
 /-- Aggregated LSpec runner for the SQLite-backed integration tests
     (Store roundtrips + Persist.Query DSL + Migration runner +
     Auth.Proof dispatch + SafeQuery typed SQL). One binary, one CI

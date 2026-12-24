@@ -46,6 +46,7 @@ public import LeanTea.Js
 public import LeanTea.Css
 public import LeanTea.Rpc
 public import LeanTea.Rpc.Typed
+public import LeanTea.Schema.Deriving
 public import LeanTea.JsonRpc
 public import LeanTea.WebGpu
 public import LeanTea.LSpec
