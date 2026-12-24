@@ -32,7 +32,7 @@ def shader : String := "
 }"
 
 def homePage : Response :=
-  Response.html 200 (LeanTea.WebGpu.page "Hello WebGPU" shader)
+  Response.html .ok (LeanTea.WebGpu.page "Hello WebGPU" shader)
 ```
 
 Browser requirements: Chromium 113+, Safari 18+, Firefox 141+. -/

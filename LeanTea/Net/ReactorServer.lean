@@ -31,7 +31,7 @@ other servers:
 
 ```lean
 LeanTea.Net.ReactorServer.serve 8080 fun req => do
-  return Response.text 200 "hello"
+  return Response.text .ok "hello"
 ```
 
 Internally we parse `raw : ByteArray` into a `Request` via the same

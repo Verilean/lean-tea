@@ -138,10 +138,10 @@ private def handleAuthorize (st : State) (req : Request) : IO Response := do
   let method      := (lookup q "code_challenge_method").getD "plain"
   match st.cfg.clients.find? (·.clientId == clientId) with
   | none =>
-    return Response.text 400 s!"unknown client_id `{clientId}`\n"
+    return Response.text .badRequest s!"unknown client_id `{clientId}`\n"
   | some client =>
     if client.redirectUri != redirectUri then
-      return Response.text 400 s!"redirect_uri mismatch\n"
+      return Response.text .badRequest s!"redirect_uri mismatch\n"
     let code ← randomToken
     let now ← nowSec
     st.codes.modify fun xs =>
@@ -170,12 +170,12 @@ private def handleToken (st : State) (req : Request) : IO Response := do
   let now ← nowSec
   match codes.find? (·.code == code) with
   | none =>
-    return Response.jsonError 400 "invalid_code"
+    return Response.jsonError .badRequest "invalid_code"
   | some c =>
     if c.clientId != clientId then
-      return Response.jsonError 400 "client_id mismatch"
+      return Response.jsonError .badRequest "client_id mismatch"
     if c.expiresAt < now then
-      return Response.jsonError 400 "code expired"
+      return Response.jsonError .badRequest "code expired"
     /- PKCE: when `code_challenge` was sent, the verifier must match
        it — hashed for `S256`, as is for `plain`. -/
     if !c.codeChallenge.isEmpty then
@@ -184,12 +184,12 @@ private def handleToken (st : State) (req : Request) : IO Response := do
           LeanTea.Crypto.Base64.encodeUrl (LeanTea.Crypto.Sha256.hashString codeVerifier)
         else codeVerifier
       if codeVerifier.isEmpty || expected != c.codeChallenge then
-        return Response.jsonError 400 "code_verifier mismatch"
+        return Response.jsonError .badRequest "code_verifier mismatch"
     /- Burn the code so a replay fails. -/
     st.codes.modify fun xs => xs.filter (·.code != code)
     let access ← randomToken
     st.tokens.modify (⟨access, c.userSub⟩ :: ·)
-    return Response.json 200 <| Lean.Json.mkObj [
+    return Response.json .ok <| Lean.Json.mkObj [
       ("access_token", Lean.Json.str access),
       ("token_type",   Lean.Json.str "Bearer"),
       ("expires_in",   Lean.Json.num 3600),
@@ -205,17 +205,17 @@ private def handleUserInfo (st : State) (req : Request) : IO Response := do
   let tokens ← st.tokens.get
   match tokens.find? (·.token == token) with
   | none =>
-    return Response.jsonError 401 "invalid_token"
+    return Response.jsonError .unauthorized "invalid_token"
   | some t =>
     match st.cfg.clients.findSome? fun c =>
       if c.user.sub == t.userSub then some c.user else none with
     | none   =>
-      return Response.jsonError 500 "user vanished"
+      return Response.jsonError .internalServerError "user vanished"
     | some u =>
       -- Structured build: every string field goes through Json.str, so
       -- a `"` in u.email / u.name (attacker-supplied via CLI or DB
       -- restore) gets escaped by the codec instead of breaking out.
-      return Response.json 200 <| Lean.Json.mkObj <| [
+      return Response.json .ok <| Lean.Json.mkObj <| [
         ("sub",     Lean.Json.str u.sub),
         ("email",   Lean.Json.str u.email),
         ("email_verified", Lean.Json.bool u.emailVerified),
@@ -226,9 +226,9 @@ private def handleUserInfo (st : State) (req : Request) : IO Response := do
 /-- Compose the three endpoints into a single `Handler`. -/
 def handler (st : State) : Handler := fun req =>
   match req.path, req.method with
-  | "/authorize", "GET" => handleAuthorize st req
-  | "/token",     "POST" => handleToken st req
-  | "/userinfo",  "GET"  => handleUserInfo st req
+  | "/authorize", .get => handleAuthorize st req
+  | "/token",     .post => handleToken st req
+  | "/userinfo",  .get  => handleUserInfo st req
   | _,            _      => pure Response.notFound
 
 /-- Spawn the IdP on `port`. Returns a handle once the listener has

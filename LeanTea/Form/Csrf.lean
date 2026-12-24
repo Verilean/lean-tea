@@ -122,8 +122,9 @@ private def fieldFromBody (cfg : Config) (req : Request) : Option String :=
     if pair.startsWith pref then some (pair.drop pref.length).toString
     else none
 
-/-- Verify the request's CSRF token. **Caller must only call this
-    on unsafe methods** (POST / PUT / PATCH / DELETE). Returns
+/-- Verify the request's CSRF token. **Callers check it for every
+    request whose method is not safe** (all but GET, HEAD, OPTIONS, TRACE
+    and PROPFIND; see `Method.isSafe`). Returns
     `.ok ()` on match; `.error msg` on mismatch / missing token. -/
 def Config.verify (cfg : Config) (req : Request) : Except String Unit :=
   match cfg.tokenInRequest req, fieldFromBody cfg req with
@@ -142,11 +143,11 @@ def Config.verify (cfg : Config) (req : Request) : Except String Unit :=
     ```
 -/
 def gate (cfg : Config) (inner : Handler) : Handler := fun req => do
-  let mutating := req.method == "POST" || req.method == "PUT"
-               || req.method == "PATCH" || req.method == "DELETE"
-  if !mutating then inner req
+  -- Every method that is not safe is checked, not a list of the usual
+  -- writing ones: a method missing from such a list would pass unchecked.
+  if req.method.isSafe then inner req
   else match cfg.verify req with
        | .ok ()   => inner req
-       | .error e => return Response.text 403 s!"forbidden: {e}\n"
+       | .error e => return Response.text .forbidden s!"forbidden: {e}\n"
 
 end LeanTea.Form.Csrf

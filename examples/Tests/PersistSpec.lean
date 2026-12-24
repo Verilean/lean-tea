@@ -20,7 +20,7 @@ both define `Col` / `Select`, so we keep them in their own namespaces
 to avoid `Ambiguous term` errors. -/
 
 open LeanTea LeanTea.LSpec
-open LeanTea.Net.Http (Request Response)
+open LeanTea.Net.Http (Request Response Method)
 
 /-! ## Group 1 — `Store` round-trips (was `sqlite_smoke`). -/
 
@@ -170,16 +170,16 @@ def resolveRole : Session → Capability
 
 def handlePing (proof : Proof .user) (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"ping from {proof.subject}"
+  return Response.text .ok s!"ping from {proof.subject}"
 
 def handleAdminDelete (proof : Proof .admin) (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"deleted (auth'd as {proof.subject})"
+  return Response.text .ok s!"deleted (auth'd as {proof.subject})"
 
 def handleOwnerEdit (id : String) (proof : Proof (.owner id))
     (req : Request) : IO Response := do
   let _ := req
-  return Response.text 200 s!"edited {id} (owner = {proof.subject})"
+  return Response.text .ok s!"edited {id} (owner = {proof.subject})"
 
 def run : IO LSpec := do
   let path := "/tmp/leantea_persistspec_auth.sqlite"
@@ -197,31 +197,31 @@ def run : IO LSpec := do
     createdAt := now, expiresAt := now + 3600 }
 
   let pingRoute : AuthRoute .user := {
-    path := "/ping", method := "GET", handler := handlePing }
+    path := "/ping", method := .get, handler := handlePing }
   let adminRoute : AuthRoute .admin := {
-    path := "/admin/delete", method := "POST", handler := handleAdminDelete }
+    path := "/admin/delete", method := .post, handler := handleAdminDelete }
   let routes : List AnyAuthRoute := [
     AnyAuthRoute.of (c := .user)  pingRoute,
     AnyAuthRoute.of (c := .admin) adminRoute
   ]
   let dispatch := dispatchAuthorized auth resolveRole routes
-  let mkReq (path method cookie : String) : Request := {
+  let mkReq (path : String) (method : Method) (cookie : String) : Request := {
     method, path, query := "",
     headers := #[("cookie", cookie)],
     body := .empty
   }
 
-  let r1 ← dispatch (mkReq "/admin/delete" "POST" "sid=tok-admin")
-  let r2 ← dispatch (mkReq "/admin/delete" "POST" "sid=tok-user")
-  let r3 ← dispatch (mkReq "/ping"         "GET"  "")
-  let r4 ← dispatch (mkReq "/ping"         "GET"  "sid=tok-user")
-  let r5 ← dispatch (mkReq "/ping"         "GET"  "sid=tok-admin")
+  let r1 ← dispatch (mkReq "/admin/delete" .post "sid=tok-admin")
+  let r2 ← dispatch (mkReq "/admin/delete" .post "sid=tok-user")
+  let r3 ← dispatch (mkReq "/ping"         .get  "")
+  let r4 ← dispatch (mkReq "/ping"         .get  "sid=tok-user")
+  let r5 ← dispatch (mkReq "/ping"         .get  "sid=tok-admin")
 
   let owners : List (String × String) := [("doc-42", "user@example.com")]
   let checkOwnership : Session → String → IO Bool := fun s rid =>
     return (owners.any fun (r, o) => r == rid && o == s.email)
-  let ownerReqOK := mkReq "/edit/doc-42" "POST" "sid=tok-user"
-  let ownerReqNo := mkReq "/edit/doc-42" "POST" "sid=tok-admin"
+  let ownerReqOK := mkReq "/edit/doc-42" .post "sid=tok-user"
+  let ownerReqNo := mkReq "/edit/doc-42" .post "sid=tok-admin"
   let okEdit ← Proof.issueOwner auth ownerReqOK "doc-42" checkOwnership
   let noEdit ← Proof.issueOwner auth ownerReqNo "doc-42" checkOwnership
   let okStatus ← match okEdit with
@@ -348,9 +348,9 @@ def run : IO LSpec := do
   let db ← LeanTea.Sqlite.open' path
   let store ← AuthStore.attach db
   let cfg : Config := { clientId := "cid", clientSecret := "csec", baseUrl := "http://localhost:8001" }
-  let h := gate cfg store [] (fun _ _ => pure (Response.text 200 "ok"))
+  let h := gate cfg store [] (fun _ _ => pure (Response.text .ok "ok"))
   let req := fun (path query : String) (cookie : Option String) =>
-    ({ method := "GET", path, query, body := .empty,
+    ({ method := .get, path, query, body := .empty,
        headers := match cookie with | some c => #[("cookie", c)] | none => #[] } : Request)
   let login ← h (req "/auth/google/login" "" none)
   let setCookie := (login.headers.toList.find? fun (k, v) =>
@@ -361,7 +361,7 @@ def run : IO LSpec := do
   let otherCookie ← h (req "/auth/google/callback" s!"code=x&state={state}" (some s!"{loginStateCookie}=deadbeef"))
   -- The refused attempts must not have used up the state.
   let stillThere ← store.takeState state
-  let secureLogin ← gate { cfg with cookieSecure := true } store [] (fun _ _ => pure (Response.text 200 "ok"))
+  let secureLogin ← gate { cfg with cookieSecure := true } store [] (fun _ _ => pure (Response.text .ok "ok"))
     (req "/auth/google/login" "" none)
   let secureCookie := (secureLogin.headers.toList.find? fun (k, v) =>
     k.toLower == "set-cookie" && v.startsWith "__Host-google_login=").isSome

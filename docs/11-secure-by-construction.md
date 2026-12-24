@@ -118,7 +118,7 @@ Everything else has to receive it as an argument.
 ```lean
 structure AuthRoute (c : Capability) where
   path    : String
-  method  : String := "GET"
+  method  : Method := .get
   handler : Proof c → Request → IO Response   -- ← signature demands the proof
 
 inductive AnyAuthRoute where

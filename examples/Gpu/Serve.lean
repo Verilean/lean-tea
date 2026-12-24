@@ -19,9 +19,9 @@ def handler : Handler := fun req => do
   match req.path with
   | "/" =>
     let body := WebGpu.page "lean-tea" WebGpu.demoShader
-    return Response.html 200 body
+    return Response.html .ok body
   | "/favicon.ico" =>
-    return { status := 204, headers := #[], body := .empty }
+    return { status := .noContent, headers := #[], body := .empty }
   | _ => return Response.notFound
 
 private structure Args where

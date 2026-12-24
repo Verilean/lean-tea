@@ -25,7 +25,7 @@ partial def echo (c : Conn) : IO Unit := do
 def router : Router := fun req => pure <|
   match req.path with
   | "/echo" => some (.ok echo)
-  | "/deny" => some (.error (Response.text 403 "no\n"))
+  | "/deny" => some (.error (Response.text .forbidden "no\n"))
   | "/bye"  => some (.ok fun c => do c.sendText "bye"; c.close 1000 "done")
   | _ => none
 
@@ -33,4 +33,4 @@ def main (args : List String) : IO Unit := do
   let port := match args with
     | ["--port", p] => p.toNat?.getD 8766
     | _ => 8766
-  serveConcurrent port.toUInt16 "127.0.0.1" (fun _ => pure (Response.text 200 "hello\n")) (ws := router)
+  serveConcurrent port.toUInt16 "127.0.0.1" (fun _ => pure (Response.text .ok "hello\n")) (ws := router)

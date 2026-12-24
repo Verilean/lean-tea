@@ -83,7 +83,7 @@ def parseUrl (raw : String) : Option Url := do
 
 /-- One HTTPS request → parsed `Response` (handshake, `Connection: close`,
     Content-Length-aware drain, then close), within `timeoutMs`. -/
-def request (method : String) (url : Url)
+def request (method : LeanTea.Net.Http.Method) (url : Url)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[])
     (timeoutMs : Nat := 10000) : IO Response := do
@@ -96,7 +96,7 @@ def request (method : String) (url : Url)
   close c
   return parseResponse raw
 
-def requestUrl (method rawUrl : String)
+def requestUrl (method : LeanTea.Net.Http.Method) (rawUrl : String)
     (body : ByteArray := .empty)
     (headers : Array (String × String) := #[])
     (timeoutMs : Nat := 10000) : IO Response := do
@@ -106,7 +106,7 @@ def requestUrl (method rawUrl : String)
 
 /-- GET the body as text; throws on status ≥ 400. -/
 def getText (rawUrl : String) (headers : Array (String × String) := #[]) : IO String := do
-  let r ← requestUrl "GET" rawUrl .empty headers
+  let r ← requestUrl .get rawUrl .empty headers
   if r.status ≥ 400 then throw <| IO.userError s!"TlsClient GET {rawUrl}: HTTP {r.status}"
   return r.bodyText
 
@@ -114,7 +114,7 @@ def getText (rawUrl : String) (headers : Array (String × String) := #[]) : IO S
 def postJsonText (rawUrl jsonBody : String)
     (headers : Array (String × String) := #[]) : IO String := do
   let hs := #[("Content-Type", "application/json")] ++ headers
-  let r ← requestUrl "POST" rawUrl jsonBody.toUTF8 hs
+  let r ← requestUrl .post rawUrl jsonBody.toUTF8 hs
   if r.status ≥ 400 then throw <| IO.userError s!"TlsClient POST {rawUrl}: HTTP {r.status}\n{r.bodyText}"
   return r.bodyText
 
@@ -129,7 +129,7 @@ def fetchText (rawUrl : String) (headers : Array (String × String) := #[]) : IO
     LeanTea.Net.TlsClient.getText rawUrl headers
   else match LeanTea.Net.HttpClient.parseUrl rawUrl with
     | some url =>
-      let r ← LeanTea.Net.HttpClient.request "GET" url .empty headers
+      let r ← LeanTea.Net.HttpClient.request .get url .empty headers
       if r.status ≥ 400 then throw <| IO.userError s!"fetchText {rawUrl}: HTTP {r.status}"
       return r.bodyText
     | none => throw <| IO.userError s!"fetchText: unsupported URL: {rawUrl}"

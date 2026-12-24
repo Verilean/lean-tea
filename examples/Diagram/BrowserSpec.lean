@@ -826,7 +826,7 @@ def spec : Spec := group "Diagram editor in a browser" [
        is not, and main is unchanged. -/
     let got (name : String) : StepM String := liftM (m := IO) do
       let some u := LeanTea.Net.HttpClient.parseUrl (base ++ "/api/get?name=" ++ name) | throw (IO.userError "bad url")
-      return (← LeanTea.Net.HttpClient.request "GET" u).bodyText
+      return (← LeanTea.Net.HttpClient.request .get u).bodyText
     let g1 ← got "newdiag"
     expect "newdiag holds the proposed text" (contains g1 "N[Proposed new]") g1
     let g2 ← got "newdiag-2"

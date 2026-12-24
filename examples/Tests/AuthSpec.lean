@@ -104,7 +104,7 @@ private def spawnIdp (port : UInt16) :
     | none => return false
     | some u =>
       try
-        let _ ← LeanTea.Net.HttpClient.request "GET" u
+        let _ ← LeanTea.Net.HttpClient.request .get u
         return true
       catch _ => return false
   for _ in [:20] do
@@ -130,7 +130,7 @@ def run : IO LSpec := do
   let parsed ← match LeanTea.Net.HttpClient.parseUrl url with
     | some u => pure u
     | none   => throw <| IO.userError s!"bad URL: {url}"
-  let resp ← LeanTea.Net.HttpClient.request "GET" parsed
+  let resp ← LeanTea.Net.HttpClient.request .get parsed
   let loc := (headerVal resp.headers "location").getD ""
   let codeOpt  := queryParam loc "code"
   let stateOpt := queryParam loc "state"
@@ -150,7 +150,7 @@ def run : IO LSpec := do
   let fakeRes ← exchangeCode cfg "obvious-fake-code" st
   /- 7. Negative: a fresh code with the wrong PKCE verifier. -/
   let st2 ← beginAuth cfg
-  let resp2 ← LeanTea.Net.HttpClient.request "GET"
+  let resp2 ← LeanTea.Net.HttpClient.request .get
     ((LeanTea.Net.HttpClient.parseUrl (authorizeUrl cfg st2)).getD parsed)
   let code2 := (queryParam ((headerVal resp2.headers "location").getD "") "code").getD ""
   let wrongVerifier ← exchangeCode cfg code2 { st2 with codeVerifier := "not-the-verifier" }
@@ -191,7 +191,7 @@ namespace GateGroup
 open LeanTea.Auth.Idp
 
 def request (path : String) (query : String := "")
-    (cookies : List (String × String) := []) (method := "GET")
+    (cookies : List (String × String) := []) (method : LeanTea.Net.Http.Method := .get)
     (headers : Array (String × String) := #[]) (body : ByteArray := .empty) : Request :=
   let hdr := String.intercalate "; " (cookies.map fun (k, v) => k ++ "=" ++ v)
   { method, path, query, body,
@@ -214,8 +214,8 @@ def body (r : Response) : String := (String.fromUTF8? r.body).getD ""
 
 /-- Shows who `inner` saw, so the tests can read it back. -/
 private def inner : Option User → Handler
-  | some u, _ => pure (Response.text 200 s!"{u.provider}|{u.login}|{u.sub}|{u.email}|{u.name}")
-  | none, _ => pure (Response.text 200 "guest")
+  | some u, _ => pure (Response.text .ok s!"{u.provider}|{u.login}|{u.sub}|{u.email}|{u.name}")
+  | none, _ => pure (Response.text .ok "guest")
 
 /-- A browser's sign-in through `h`: the login route, the IdP's
     `/authorize`, then the callback at `callback`. `editQuery` changes
@@ -229,7 +229,7 @@ def signIn (h : Handler) (next : String := "/private") (loginPath := "/auth/logi
   let stateCookie := (cookieSet r1 "session_login").getD ""
   let some u := LeanTea.Net.HttpClient.parseUrl (location r1)
     | throw <| IO.userError s!"login route did not redirect to the IdP: {location r1}"
-  let r2 ← LeanTea.Net.HttpClient.request "GET" u
+  let r2 ← LeanTea.Net.HttpClient.request .get u
   let query := match ((r2.header? "location").getD "").splitOn "?" with
     | [_, q] => q
     | _ => ""
@@ -392,8 +392,8 @@ def proxyPort : UInt16 := 18768
 /-- Answers with the request it got: method, path, query, body and headers. -/
 def echo : Handler := fun req => do
   let hs := Json.mkObj (req.headers.toList.map fun (k, v) => (k.toLower, Json.str v))
-  return Response.json 200 <| Json.mkObj [
-    ("method", Json.str req.method), ("path", Json.str req.path),
+  return Response.json .ok <| Json.mkObj [
+    ("method", Json.str req.method.toString), ("path", Json.str req.path),
     ("query", Json.str req.query), ("body", Json.str ((String.fromUTF8? req.body).getD "")),
     ("headers", hs)]
 
@@ -421,9 +421,9 @@ def inProcess : IO LSpec := do
   let (_, cb) ← signIn h
   let s := (cookieSet cb "session").getD ""
   let get ← h (request "/api/items" "page=2" [("session", s), ("theme", "dark")] (headers := spoofed))
-  let post ← h (request "/api/items" "" [("session", s)] "POST"
+  let post ← h (request "/api/items" "" [("session", s)] .post
     #[("Content-Type", "application/json")] "{\"title\":\"hi\"}".toUTF8)
-  let big ← h (request "/api/items" "" [("session", s)] "POST" #[] (String.ofList (List.replicate 65 'x')).toUTF8)
+  let big ← h (request "/api/items" "" [("session", s)] .post #[] (String.ofList (List.replicate 65 'x')).toUTF8)
   let anon ← h (request "/api/items" (headers := spoofed))
   let pub ← h (request "/health" (headers := spoofed))
   let underscore : Array (String × String) := #[("X-Forwarded_User", "mallory"), ("X_Real_IP", "10.0.0.66")]
@@ -436,10 +436,10 @@ def inProcess : IO LSpec := do
                 "/static/%252e%252e/api/items", "/static/a;x=1/../../api/items"].mapM fun p => h (request p)
   -- WebSocket upgrades behind the same sign-in.
   let wsInner : User → LeanTea.Net.WebSocketServer.Router := fun u _ =>
-    pure (some (.error (Response.text 200 s!"ws for {u.login}")))
+    pure (some (.error (Response.text .ok s!"ws for {u.login}")))
   let wsr := gateRouter g sessions wsInner
   let wsOutcome := fun (r : Option (Except Response LeanTea.Net.WebSocketServer.Session)) =>
-    match r with | some (.error resp) => resp.status | some (.ok _) => 101 | none => 0
+    match r with | some (.error resp) => resp.status.code | some (.ok _) => 101 | none => 0
   let wsHost : Array (String × String) := #[("host", "app.test"), ("origin", "https://app.test")]
   let wsOk ← wsr (request "/ws" "" [("session", s)] (headers := wsHost))
   let wsAnon ← wsr (request "/ws" (headers := wsHost))
@@ -512,7 +512,7 @@ private def httpGet (path : String) (cookies : List (String × String) := [])
     (headers : Array (String × String) := #[]) : IO LeanTea.Net.HttpClient.Response := do
   let hs := headers ++ (if cookies.isEmpty then #[] else
     #[("Cookie", String.intercalate "; " (cookies.map fun (k, v) => k ++ "=" ++ v))])
-  LeanTea.Net.HttpClient.request "GET" { host := "127.0.0.1", port := proxyPort, path } .empty hs
+  LeanTea.Net.HttpClient.request .get { host := "127.0.0.1", port := proxyPort, path } .empty hs
 
 private def setCookieOf (r : LeanTea.Net.HttpClient.Response) (name : String) : String :=
   (r.headers.toList.findSome? fun (k, v) =>
@@ -550,12 +550,12 @@ def binary (idpPort : UInt16) : IO LSpec := do
     let st := setCookieOf start "session_login"
     let some toIdp := LeanTea.Net.HttpClient.parseUrl ((start.header? "location").getD "")
       | throw <| IO.userError "auth_proxy did not redirect to the IdP"
-    let fromIdp ← LeanTea.Net.HttpClient.request "GET" toIdp
+    let fromIdp ← LeanTea.Net.HttpClient.request .get toIdp
     let q := ((fromIdp.header? "location").getD "").splitOn "?" |>.getD 1 ""
     let cb ← httpGet s!"/oauth2/callback?{q}" [("session_login", st)]
     let s := setCookieOf cb "session"
     let echoed ← httpGet "/api/x" [("session", s)] spoofed
-    let r : Response := { status := echoed.status, headers := echoed.headers, body := echoed.body }
+    let r : Response := { status := ⟨echoed.status⟩, headers := echoed.headers, body := echoed.body }
     let out ← httpGet "/oauth2/sign_out" [("session", s)]
     let after ← httpGet "/api/x" [("session", s)]
     let _ ← child.kill
@@ -578,11 +578,11 @@ def binary (idpPort : UInt16) : IO LSpec := do
     for the rest, so it never says anything. -/
 def tlsTimeout : IO LSpec := do
   let _ ← IO.asTask (prio := .dedicated)
-    (LeanTea.Net.Server.serve 18769 "127.0.0.1" fun _ => pure (Response.text 200 "never"))
+    (LeanTea.Net.Server.serve 18769 "127.0.0.1" fun _ => pure (Response.text .ok "never"))
   IO.sleep 200
   let t0 ← IO.monoMsNow
   let msg ← try
-      let _ ← LeanTea.Net.TlsClient.requestUrl "GET" "https://127.0.0.1:18769/" (timeoutMs := 1500)
+      let _ ← LeanTea.Net.TlsClient.requestUrl .get "https://127.0.0.1:18769/" (timeoutMs := 1500)
       pure "answered"
     catch e => pure (toString e)
   let ms := (← IO.monoMsNow) - t0
@@ -620,7 +620,7 @@ def dir : System.FilePath := ".lake/build/relay_test"
 
 /-- Answers who it is and what it was sent. -/
 def echoAs (name : String) : Handler := fun req =>
-  pure <| Response.text 200
+  pure <| Response.text .ok
     (s!"{name}|{req.path}|{(req.header? "x-forwarded-user").getD ""}|{(req.header? "host").getD ""}|{(req.header? "cookie").getD ""}" ++
       ((req.header? "x-forwarded-prefix").map (s!"|prefix={·}")).getD "")
 
@@ -828,7 +828,7 @@ def closeWakes (sockDir : System.FilePath) : IO ((Bool × Nat) × (Bool × Nat))
   return (← measure tPeer tSrv, ← measure uPeer uSrv)
 
 def upgradeRequest : Request := {
-  method := "GET", path := "/stream", query := "", body := .empty, version := "HTTP/1.1"
+  method := .get, path := "/stream", query := "", body := .empty, version := "HTTP/1.1"
   headers := #[("host", "127.0.0.1"), ("upgrade", "websocket"), ("connection", "Upgrade"),
                ("sec-websocket-version", "13"), ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")] }
 
@@ -886,7 +886,7 @@ def run : IO LSpec := do
   let bob ← sessions.create (userOf "bob@example.com") exp
   -- The check an open tunnel repeats: the session it was opened with.
   let withCookie (v : String) : Request :=
-    { method := "GET", path := "/stream", query := "", body := .empty, version := "HTTP/1.1",
+    { method := .get, path := "/stream", query := "", body := .empty, version := "HTTP/1.1",
       headers := #[("host", "127.0.0.1"), ("cookie", s!"{g.cookieName}={v}")] }
   let carol ← sessions.create (userOf "carol@example.com") exp
   let aliveBefore ← sessionAlive g sessions (withCookie carol) (some (userOf "carol@example.com"))
@@ -971,7 +971,7 @@ def run : IO LSpec := do
   let bobWs ← ask "/stream" bob
     s!"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: http://127.0.0.1:{proxyPort}\r\n"
   -- The Unix client and the socket's mode.
-  let direct ← HttpClient.requestUnix aSock.toString "GET" "/direct"
+  let direct ← HttpClient.requestUnix aSock.toString .get "/direct"
   let modeA ← IO.Process.output { cmd := "stat", args := #["-c", "%a", aSock.toString] }
   let modeB ← IO.Process.output { cmd := "stat", args := #["-c", "%a", bSock.toString] }
   -- A file that is not a socket is never replaced.
@@ -1001,7 +1001,7 @@ def run : IO LSpec := do
   let (o4, p4) ← fdTcpPair 18786
   let (up4, stalledTunnel) ← tunnelEnds g aSock o4 p4 (o4.send (frame "spam")) quick
   let (o5, p5) ← fdTcpPair 18787
-  let floodReq : Request := { method := "GET", path := "/flood", query := "", body := .empty,
+  let floodReq : Request := { method := .get, path := "/flood", query := "", body := .empty,
                               headers := #[("host", "127.0.0.1")], version := "HTTP/1.1" }
   let (up5, stalledStream) ← tunnelEnds g aSock o5 p5 (pure ()) quick floodReq "200"
   -- A tunnel nobody uses ends after the idle time; one whose session is
@@ -1178,7 +1178,7 @@ def emailLogin : IO LSpec := do
   let sessions ← signedSessions "relay-test-secret-0123456789abcdef".toUTF8
   let base : GateConfig := { client := cfg, allowedLogins := ["alice@example.com", "bob@example.com"] }
   let as (id : String) : GateConfig := { base with client := { cfg with clientId := id } }
-  let inner : Option User → Handler := fun u _ => pure (Response.text 200 ((u.map (·.login)).getD ""))
+  let inner : Option User → Handler := fun u _ => pure (Response.text .ok ((u.map (·.login)).getD ""))
   let (_, bobCb) ← signIn (gate (as "verified-client") sessions inner)
   let (_, eveCb) ← signIn (gate (as "unverified-client") sessions inner)
   return group "e-mail as the login" [

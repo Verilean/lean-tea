@@ -68,12 +68,12 @@ def handler (pageProv : Template.Provider) (gameProv : GameProvider)
       ("gameJs",       gameJs),
       ("errorBanner",  banner)
     ]
-    return Response.html 200 body
+    return Response.html .ok body
   | "/game.js" =>
     let (gameJs, _) ← gameProv
-    return Response.text 200 gameJs
+    return Response.text .ok gameJs
   | "/favicon.ico" =>
-    return { status := 204, headers := #[], body := .empty }
+    return { status := .noContent, headers := #[], body := .empty }
   | _ => return Response.notFound
 
 private structure Args where
