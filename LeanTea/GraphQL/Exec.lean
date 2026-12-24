@@ -107,9 +107,35 @@ where
       | none => return none
     return some (Json.mkObj out)
 
+/-- How many values an answer to an introspection query may have. Types
+    refer to each other, so a short query that goes back and forth between
+    types and their fields could ask for any number. The query tools send
+    needs some 100 values for each field of the schema. -/
+def maxIntrospection : Nat := 200000
+
+/-- The selected fields of `v`. The state counts the values. -/
+partial def select (env : Env) (vars : Json) (sel : List Selection) :
+    Val → StateT Nat (Except String) Json
+  | .json j => count *> pure j
+  | .list xs => do
+    count
+    return .arr (← xs.mapM (select env vars sel)).toArray
+  | .obj type field => do
+    count
+    let out ← (← collect env.frags (included vars) [type] sel).mapM fun f => do
+      if f.name == "__typename" then return (f.key, Json.str type)
+      return (f.key, ← select env vars f.sel (field f.name))
+    return Json.mkObj out
+where
+  count : StateT Nat (Except String) Unit := do
+    modify (· + 1)
+    if (← get) > maxIntrospection then
+      throw s!"The introspection query asks for more than {maxIntrospection} values."
+
 /-- A root field that is ready to run. -/
 inductive Step where
-  | typename (key type : String)
+  /-- An answer that needs no resolver: `__typename`, `__schema`, `__type`. -/
+  | done (key : String) (value : Json)
   | field (key : String) (ty : Ty) (sel : List Selection) (act : IO Json)
 
 /-- The root fields with their arguments coerced and decoded. Nothing has
@@ -117,8 +143,13 @@ inductive Step where
 def plan (api : Api) (env : Env) (op : Operation) (vars : Json) : Except String (List Step) := do
   let root := rootName op.kind
   let roots := (api.roots.lookup root).getD []
-  (← collect env.frags (included vars) [root] op.sel).mapM fun f => do
-    if f.name == "__typename" then return .typename f.key root
+  let step (f : CField) : StateT Nat (Except String) Step := do
+    if f.name == "__typename" then return .done f.key (.str root)
+    -- `validate` has let these two through, so they are allowed here
+    if f.name == "__schema" then return .done f.key (← select env vars f.sel api.schemaVal)
+    if f.name == "__type" then
+      let name : Json := ((f.args.lookup "name").map (·.toJson vars)).getD .null
+      return .done f.key (← select env vars f.sel (api.typeVal (name.getStr?.toOption.getD "")))
     let some rf := roots.find? (·.name == f.name)
       | throw s!"Cannot query field \"{f.name}\" on type \"{root}\"."
     let args ← f.args.filterMapM fun (a, v) => do
@@ -131,6 +162,8 @@ def plan (api : Api) (env : Env) (op : Operation) (vars : Json) : Except String 
     let act ← (rf.run (Json.mkObj args)).mapError
       fun e => s!"Invalid arguments for Field \"{root}.{f.name}\": {e}"
     return .field f.key rf.ty f.sel act
+  -- one count for the whole request
+  return (← ((← collect env.frags (included vars) [root] op.sel).mapM step).run 0).1
 
 /-- Run the root fields in order (§6.2.2: a mutation's fields run one
     after another). -/
@@ -139,7 +172,7 @@ def runSteps (api : Api) (env : Env) (vars : Json) (steps : List Step) : ExecM J
   let mut out := []
   for s in steps do
     match s with
-    | .typename key type => out := (key, Json.str type) :: out
+    | .done key j => out := (key, j) :: out
     | .field key ty sel act =>
       let path := [Json.str key]
       let r ← match ← act.toBaseIO with

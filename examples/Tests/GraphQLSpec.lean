@@ -106,6 +106,17 @@ def run (q : String) (vars : Json := Json.mkObj []) (op : Option String := none)
   let added ← IO.mkRef 0
   return (← execute (api added) q vars op).compress
 
+/-- The query tools send to learn a schema. -/
+def toolQuery : String := "query IntrospectionQuery { __schema { description queryType { name } mutationType { name } subscriptionType { name }
+  types { ...FullType } directives { name description isRepeatable locations args { ...InputValue } } } }
+fragment FullType on __Type { kind name description specifiedByURL
+  fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason }
+  inputFields { ...InputValue } interfaces { ...TypeRef }
+  enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } }
+fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue }
+fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name
+  ofType { kind name ofType { kind name ofType { kind name } } } } } } } }"
+
 /-- `set` counts its calls. -/
 def counting (calls : IO.Ref Nat) : Api where
   query := [
@@ -248,6 +259,18 @@ def spec : IO LSpec := do
   let calls ← IO.mkRef 0
   let c := counting calls
   let one (q : String) (vars : Json := none') : IO String := return (← execute c q vars).compress
+  -- what tools send first (from the reference implementation)
+  let all := (← execute c toolQuery).compress
+  let onOwnTypes := (← execute c "{ __type(name: \"__Type\") { kind fields { name type { ...t } } } } fragment t on __Type { kind name ofType { kind name ofType { kind name ofType { name } } } }").compress
+  -- from every type to the types of its fields, nine times over
+  let circles := "{ __schema { types { ...c0 } } } " ++ String.join ((List.range 9).map fun i =>
+    let next := s!"...c{i + 1} "
+    s!"fragment c{i} on __Type \{ fields \{ type \{ ofType \{ {next}ofType \{ {next}} } } } } ") ++
+    "fragment c9 on __Type { name }"
+  let t0 ← IO.monoMsNow
+  let deep := (← execute c circles).compress
+  let deepMs := (← IO.monoMsNow) - t0
+  let hidden := { c with introspection := false }
   let twice ← one "mutation($n: Int = 5) { a: set(n: $n) b: set(n: 2) }"
   let twiceCalls ← calls.get
   let whole ← one "mutation($n: Int!) { set(n: $n) }" (vn (.num ⟨20, 1⟩))
@@ -278,6 +301,34 @@ def spec : IO LSpec := do
     it "a union in an argument is refused"
       (match ({ query := [.typed "s" fun (_ : ShapeArgs) => pure 1] } : Api).sdl with
        | .error e => hasSub e "Shape is a union" | .ok _ => false),
+    it "__type says what a type is made of"
+      ((← one "{ __type(name: \"FilterInput\") { kind name fields { name } inputFields { name defaultValue type { kind name ofType { name } } } } }") ==
+          "{\"data\":{\"__type\":{\"fields\":null,\"inputFields\":[" ++
+          "{\"defaultValue\":null,\"name\":\"term\",\"type\":{\"kind\":\"NON_NULL\",\"name\":null,\"ofType\":{\"name\":\"String\"}}}," ++
+          "{\"defaultValue\":null,\"name\":\"role\",\"type\":{\"kind\":\"ENUM\",\"name\":\"Role\",\"ofType\":null}}]," ++
+          "\"kind\":\"INPUT_OBJECT\",\"name\":\"FilterInput\"}}}"
+        && (← one "query($n: String!) { t: __type(name: $n) { enumValues(includeDeprecated: true) { name isDeprecated } } }"
+            (Json.mkObj [("n", "Role")])) ==
+          "{\"data\":{\"t\":{\"enumValues\":[{\"isDeprecated\":false,\"name\":\"admin\"},{\"isDeprecated\":false,\"name\":\"member\"}]}}}"
+        && (← one "{ __type(name: \"Nope\") { name } }") == "{\"data\":{\"__type\":null}}"),
+    it "a union names its cases"
+      ((← run "{ __type(name: \"Shape\") { kind possibleTypes { name __typename } } }") ==
+        "{\"data\":{\"__type\":{\"kind\":\"UNION\",\"possibleTypes\":[{\"__typename\":\"__Type\",\"name\":\"ShapeCircle\"},{\"__typename\":\"__Type\",\"name\":\"ShapeRect\"}]}}}"),
+    it "the query that tools send is answered whole" (hasSub all "\"queryType\":{\"name\":\"Query\"}" && !hasSub all "errors") all,
+    it "introspection describes itself" (hasSub onOwnTypes "\"name\":\"ofType\"" && !hasSub onOwnTypes "errors"
+        && hasSub all "{\"defaultValue\":\"false\",\"description\":null,\"name\":\"includeDeprecated\"") onOwnTypes,
+    it "a query that goes round in circles is stopped, not answered" (hasSub deep "asks for more than" && !hasSub deep "\"data\"")
+      s!"{deepMs} ms: {deep.take 200}",
+    it "it can run beside other fields, and is checked like them"
+      ((← one "{ __schema { queryType { name } } sum(a: 1, b: 2) }") ==
+          "{\"data\":{\"__schema\":{\"queryType\":{\"name\":\"Query\"}},\"sum\":3}}"
+        && hasSub (← one "{ __schema { nosuch } }") "Cannot query field"
+        && hasSub (← one "{ __type { name } }") "is required"
+        && hasSub (← one "mutation { __schema { queryType { name } } }") "Cannot query field"),
+    it "it can be turned off, and __typename stays"
+      (hasSub (← execute hidden "{ __schema { queryType { name } } }").compress "Cannot query field"
+        && hasSub (← execute hidden "{ __type(name: \"Role\") { name } }").compress "Cannot query field"
+        && (← execute hidden "{ __typename }").compress == "{\"data\":{\"__typename\":\"Query\"}}"),
     it "nested arguments, from literals and from variables; one value stands for a list of one"
       ((← one "{ search(filter: {term: \"x\", role: admin}, tags: \"t\", limit: 3) }") ==
           "{\"data\":{\"search\":\"x/[t]/(some 3)\"}}"
@@ -368,4 +419,13 @@ def spec : IO LSpec := do
 
 end GraphQLSpec
 
-def main : IO UInt32 := do lspecIO (← GraphQLSpec.spec)
+/-- `graphql_spec DIR` writes the schema and the answer to `toolQuery`, to
+    compare them with another implementation. -/
+def main (args : List String) : IO UInt32 := do
+  if let [dir] := args then
+    let a := GraphQLSpec.counting (← IO.mkRef 0)
+    let a := { a with query := a.query ++ (GraphQLSpec.api (← IO.mkRef 0)).query.drop 2 }
+    IO.FS.writeFile s!"{dir}/schema.graphql" (← IO.ofExcept a.sdl)
+    IO.FS.writeFile s!"{dir}/introspection.json" (← execute a GraphQLSpec.toolQuery).compress
+    return 0
+  lspecIO (← GraphQLSpec.spec)

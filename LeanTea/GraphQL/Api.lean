@@ -65,6 +65,9 @@ end RootField
 structure Api where
   query    : List RootField
   mutation : List RootField := []
+  /-- Whether `__schema` and `__type` may be asked. Turning it off hides the
+      schema from tools and the curious; it does not protect any field. -/
+  introspection : Bool := true
 
 /-! ## Input types (§3.10)
 

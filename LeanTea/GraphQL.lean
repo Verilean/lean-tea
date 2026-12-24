@@ -25,8 +25,8 @@ def api : GraphQL.Api where
 
 `api.sdl` is the schema in SDL, or why GraphQL cannot express it.
 `GraphQL.execute api query vars` runs a request, and `GraphQL.handler api`
-serves it at `/graphql`. Queries and mutations are supported;
-subscriptions and introspection are not yet.
+serves it at `/graphql`. Queries, mutations and
+introspection are supported; subscriptions are not yet.
 
 A request is checked as a whole, down to every argument, before the first
 resolver runs. A structure `Filter` used inside an argument is the type
