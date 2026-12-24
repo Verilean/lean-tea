@@ -576,7 +576,7 @@ def jsonBody (req : Request) : Json :=
 def str (j : Json) (k : String) : String := (j.getObjValD k).getStr?.toOption.getD ""
 
 def ok (fields : List (String × Json) := []) : Response := Response.json .ok (Json.mkObj (("ok", .bool true) :: fields))
-def err (status : Nat) (msg : String) : Response := Response.json status (Json.mkObj [("error", .str msg)])
+def err (status : Status) (msg : String) : Response := Response.json status (Json.mkObj [("error", .str msg)])
 def busyErr : Response := err 409 "busy — wait for the current run or press Stop"
 
 def queryNat (q : String) (k : String) : Nat :=
