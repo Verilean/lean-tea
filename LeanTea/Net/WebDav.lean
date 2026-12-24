@@ -272,13 +272,13 @@ private def multistatus (body : String) : Response :=
 
 /-! ## Method handlers -/
 
-private def methodNotAllowed : Response := .text 405 "method not allowed\n"
-private def forbidden        : Response := .text 403 "forbidden\n"
-private def notImplemented   : Response := .text 501 "not implemented\n"
-private def conflict         : Response := .text 409 "conflict\n"
+private def methodNotAllowed : Response := .text .methodNotAllowed "method not allowed\n"
+private def forbidden        : Response := .text .forbidden "forbidden\n"
+private def notImplemented   : Response := .text .notImplemented "not implemented\n"
+private def conflict         : Response := .text .conflict "conflict\n"
 
 private def handleOptions : IO Response := do
-  let r : Response := .text 200 ""
+  let r : Response := .text .ok ""
   let r := r.setHeader! "dav" "1"
   let r := r.setHeader! "allow"
     "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND"
@@ -310,11 +310,11 @@ private def handleGet (cfg : Config) (req : Request) : IO Response := do
     if !(← System.FilePath.pathExists p.value) then return Response.notFound
     let info ← System.FilePath.metadata (System.FilePath.mk p.value)
     if info.type == .dir then
-      return Response.text 200 "(directory — use PROPFIND to list)\n"
+      return Response.text .ok "(directory — use PROPFIND to list)\n"
     else
       let bs ← IO.FS.readBinFile p.value
       let mut r : Response :=
-        { status := 200,
+        { status := .ok,
           -- Uploaded files are served as inert data: no type sniffing, and
           -- a sandbox CSP so an uploaded .html or .svg cannot run script
           -- on this origin (stored XSS).
@@ -342,7 +342,7 @@ private def handlePut (cfg : Config) (req : Request) : IO Response := do
     if !(← parent.pathExists) then return conflict
     try
       IO.FS.writeBinFile p.value req.body
-      return Response.text 201 "created\n"
+      return Response.text .created "created\n"
     catch e => return Response.serverError s!"put: {e}"
 
 private def handleDelete (cfg : Config) (req : Request) : IO Response := do
@@ -359,7 +359,7 @@ private def handleDelete (cfg : Config) (req : Request) : IO Response := do
       -- never followed into what it points at.
       if info.type == .dir then IO.FS.removeDirAll p.value
       else IO.FS.removeFile p.value
-      return Response.text 204 ""
+      return Response.text .noContent ""
     catch e => return Response.serverError s!"delete: {e}"
 
 private def handleMkcol (cfg : Config) (req : Request) : IO Response := do
@@ -370,7 +370,7 @@ private def handleMkcol (cfg : Config) (req : Request) : IO Response := do
     if (← System.FilePath.pathExists p.value) then return methodNotAllowed
     try
       IO.FS.createDir p.value
-      return Response.text 201 "created\n"
+      return Response.text .created "created\n"
     catch e => return Response.serverError s!"mkcol: {e}"
 
 private def handlePropfind (cfg : Config) (req : Request) : IO Response := do
@@ -437,14 +437,14 @@ private def handlePropfind (cfg : Config) (req : Request) : IO Response := do
 -/
 def handler (cfg : Config) : Handler := fun req => do
   match req.method with
-  | "OPTIONS"  => handleOptions
-  | "GET"      => handleGet cfg req
-  | "HEAD"     => handleHead cfg req
-  | "PUT"      => handlePut cfg req
-  | "DELETE"   => handleDelete cfg req
-  | "MKCOL"    => handleMkcol cfg req
-  | "PROPFIND" => handlePropfind cfg req
-  | "COPY" | "MOVE" | "LOCK" | "UNLOCK" => return notImplemented
+  | .options  => handleOptions
+  | .get      => handleGet cfg req
+  | .head     => handleHead cfg req
+  | .put      => handlePut cfg req
+  | .delete   => handleDelete cfg req
+  | .mkcol    => handleMkcol cfg req
+  | .propfind => handlePropfind cfg req
+  | .copy | .move | .lock | .unlock => return notImplemented
   | _          => return methodNotAllowed
 
 end LeanTea.Net.WebDav

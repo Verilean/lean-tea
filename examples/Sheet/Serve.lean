@@ -50,7 +50,7 @@ private def indexHtml (initialBody initialModel : String) : String :=
   "</body>\n</html>\n"
 
 private def asset (contentType body : String) : Response :=
-  { status := 200,
+  { status := .ok,
     headers := #[("content-type", contentType), ("cache-control", "no-store")],
     body := body.toUTF8 }
 
@@ -76,7 +76,7 @@ def handler (store : Store) (req : Request) : IO Response := do
   | "/" =>
     let m ← store.model.atomically get
     let (encoded, body) := WebApp.step Sheet.app (some (Sheet.app.encodeModel m)) none
-    return Response.html 200 (indexHtml body encoded)
+    return Response.html .ok (indexHtml body encoded)
   | "/runtime.js" => return asset "application/javascript" WebApp.runtimeJs
   | "/sheet.js" => return asset "application/javascript" script
   | "/sheet.css" => return asset "text/css" styles
@@ -101,7 +101,7 @@ def handler (store : Store) (req : Request) : IO Response := do
       | some m => store.remember m
       | none   => pure ()
     return {
-      status := 200,
+      status := .ok,
       headers := #[("content-type", "text/html"),
                    ("cache-control", "no-store"),
                    ("x-model", encoded)],

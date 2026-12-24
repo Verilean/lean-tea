@@ -26,7 +26,7 @@ def roundTrip (op : UInt8) (p : ByteArray) (mask : Option ByteArray) : Bool :=
   | _ => false
 
 def req (headers : Array (String × String)) : Request :=
-  { method := "GET", path := "/echo", query := "", body := .empty, headers }
+  { method := .get, path := "/echo", query := "", body := .empty, headers }
 
 def goodHeaders : Array (String × String) :=
   #[("upgrade", "websocket"), ("connection", "keep-alive, Upgrade"),
@@ -88,7 +88,7 @@ def sendRaw (c : LeanTea.Net.WebSocket.Conn) (op : UInt8) (p : ByteArray) (fin :
 
 def httpStatus (port : Nat) (path : String) (headers : Array (String × String)) : IO Nat := do
   let some u := LeanTea.Net.HttpClient.parseUrl s!"http://127.0.0.1:{port}{path}" | return 0
-  return (← LeanTea.Net.HttpClient.request "GET" u (headers := headers)).status
+  return (← LeanTea.Net.HttpClient.request .get u (headers := headers)).status
 
 def liveSpecs (port : Nat) : IO LSpec := do
   let url (p : String) := s!"ws://127.0.0.1:{port}{p}"

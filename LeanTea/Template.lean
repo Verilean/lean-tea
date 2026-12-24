@@ -353,7 +353,7 @@ let pageProvider ← Template.mkProvider "examples/Canvas/page.html" devMode
 …
 | "/" =>
   let page ← pageProvider   -- one re-read in dev, cache hit in prod
-  Response.html 200 (page.render …)
+  Response.html .ok (page.render …)
 ```
 
 In prod (devMode = false), `mkProvider` reads + parses once and

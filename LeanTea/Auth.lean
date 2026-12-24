@@ -186,7 +186,7 @@ structure HttpsResp where
 
     No subprocess is involved, so the client secret, the code, the PKCE
     verifier and the access token never appear on a command line. -/
-def providerCall (method url : String) (headers : Array (String × String))
+def providerCall (method : LeanTea.Net.Http.Method) (url : String) (headers : Array (String × String))
     (body : String := "") (timeoutMs : Nat := 10000) : IO HttpsResp := do
   try
     let r ←
@@ -201,7 +201,7 @@ def providerCall (method url : String) (headers : Array (String × String))
 
 /-- POST a form (`application/x-www-form-urlencoded`). -/
 def postForm (url form : String) (headers : Array (String × String) := #[]) : IO HttpsResp :=
-  providerCall "POST" url
+  providerCall .post url
     (#[("Content-Type", "application/x-www-form-urlencoded")] ++ headers) form
 
 /-! ## Google OAuth config + flow -/
@@ -268,7 +268,7 @@ structure UserInfo where
   picture : String
 
 def fetchUserInfo (accessToken : String) : IO (Except String UserInfo) := do
-  let resp ← providerCall "GET" "https://www.googleapis.com/oauth2/v3/userinfo"
+  let resp ← providerCall .get "https://www.googleapis.com/oauth2/v3/userinfo"
     #[("Authorization", s!"Bearer {accessToken}")]
   if resp.status != 200 then
     return .error s!"userinfo returned {resp.status}: {resp.body}"
@@ -323,19 +323,19 @@ def callbackHandler (cfg : Config) (store : AuthStore) (req : Request) : IO Resp
       | some c => sameString c state
       | none => false
     if !mine then
-      return (Response.text 400 "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
+      return (Response.text .badRequest "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
     let ok ← store.takeState state
     if !ok then
-      return (Response.text 400 "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
+      return (Response.text .badRequest "invalid state\n").clearCookie cfg.loginCookie (secure := cfg.cookieSecure)
     match ← exchangeCode cfg code with
-    | .error e => return Response.text 502 s!"token exchange failed: {e}\n"
+    | .error e => return Response.text .badGateway s!"token exchange failed: {e}\n"
     | .ok tok =>
       match ← fetchUserInfo tok with
-      | .error e => return Response.text 502 s!"userinfo failed: {e}\n"
+      | .error e => return Response.text .badGateway s!"userinfo failed: {e}\n"
       | .ok ui =>
         -- Allowlist check
         if !cfg.allowedEmails.isEmpty && !cfg.allowedEmails.contains ui.email then
-          return Response.text 403 s!"email {ui.email} is not allowed\n"
+          return Response.text .forbidden s!"email {ui.email} is not allowed\n"
         let token ← randomToken
         let now ← nowSec
         store.addSession {
@@ -367,8 +367,8 @@ def currentUser (store : AuthStore) (req : Request) : IO (Option Session) := do
 def gate (cfg : Config) (store : AuthStore)
     (publicPaths : List String) (inner : Session → Handler) : Handler := fun req => do
   match req.path, req.method with
-  | "/auth/google/login", "GET" => loginHandler cfg store
-  | "/auth/google/callback", "GET" => callbackHandler cfg store req
+  | "/auth/google/login", .get => loginHandler cfg store
+  | "/auth/google/callback", .get => callbackHandler cfg store req
   | "/auth/logout", _ => logoutHandler store req cfg.cookieSecure
   | _, _ =>
     if publicPaths.contains req.path then
@@ -384,7 +384,7 @@ def gate (cfg : Config) (store : AuthStore)
       | none =>
         if req.path.startsWith "/api/" || req.path == "/mcp" then
           -- APIs get 401 instead of redirect.
-          return Response.text 401 "login required\n"
+          return Response.text .unauthorized "login required\n"
         else
           return Response.redirect "/auth/google/login"
 

@@ -336,18 +336,18 @@ def serve (cfg : Config) (port : UInt16 := 8080) (host : String := "127.0.0.1")
         let r ← build cfg (← extra)
         built.set m
         IO.eprintln s!"site: rebuilt {r.pages.length} pages"
-      catch e => return LeanTea.Net.Http.Response.text 500 s!"build failed: {e}"
+      catch e => return LeanTea.Net.Http.Response.text .internalServerError s!"build failed: {e}"
     let segs := (req.path.splitOn "/").filter (!·.isEmpty)
     if segs.any (fun s => s == ".." || s.startsWith ".") then
-      return LeanTea.Net.Http.Response.text 403 "forbidden"
+      return LeanTea.Net.Http.Response.text .forbidden "forbidden"
     let mut path := cfg.outDir / "/".intercalate segs
     if ← path.isDir then path := path / "index.html"
     unless ← path.pathExists do
       let nf := cfg.outDir / "404.html"
       if ← nf.pathExists then
-        return { status := 404, headers := #[("content-type", "text/html; charset=utf-8")], body := ← IO.FS.readBinFile nf }
-      return LeanTea.Net.Http.Response.text 404 "not found"
-    return { status := 200, headers := #[("content-type", contentType path.toString), ("cache-control", "no-cache")],
+        return { status := .notFound, headers := #[("content-type", "text/html; charset=utf-8")], body := ← IO.FS.readBinFile nf }
+      return LeanTea.Net.Http.Response.text .notFound "not found"
+    return { status := .ok, headers := #[("content-type", contentType path.toString), ("cache-control", "no-cache")],
              body := ← IO.FS.readBinFile path }
   IO.eprintln s!"site: serving {cfg.outDir} at http://{host}:{port}/ (rebuilds on change)"
   LeanTea.Net.Server.serve port host handler

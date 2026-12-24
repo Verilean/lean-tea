@@ -143,7 +143,7 @@ def safeCmdSpec : LSpec := group "SafeCmd (Primitive 6)" [
 /-! ## 4 · SafeHeader — HTTP header injection + clickjacking baseline -/
 
 def safeHeaderSpec : LSpec :=
-  let r0 : Response := .text 200 "ok"
+  let r0 : Response := .text .ok "ok"
   let serialised (r : Response) : String := String.fromUTF8! r.toBytes
   let defaultHas (needle : String) : Bool :=
     hasSubstr (serialised r0.defaultSecurityHeaders) needle
@@ -253,7 +253,7 @@ def cspSpec : LSpec :=
     ],
     group "Response.csp attaches via setHeader! (CR/LF still refused)" [
       it "header lands in toBytes" (
-        let resp : Response := (Response.text 200 "ok").csp Csp.strict
+        let resp : Response := (Response.text .ok "ok").csp Csp.strict
         let s := String.fromUTF8! resp.toBytes
         hasSubstr s "content-security-policy: default-src 'none'")
     ]
@@ -264,7 +264,7 @@ def cspSpec : LSpec :=
 def csrfSpec : LSpec :=
   let cfg : LeanTea.Form.Csrf.Config := { secure := false }
   let mkReq (cookie body : String) : LeanTea.Net.Http.Request := {
-    method  := "POST", path := "/save", query := "",
+    method  := .post, path := "/save", query := "",
     headers := if cookie.isEmpty then #[] else #[("cookie", cookie)],
     body    := body.toUTF8 }
   let goodReq     := mkReq "csrf=abc123" "_csrf=abc123&other=field"
@@ -331,9 +331,57 @@ def stateMachineSpec : LSpec :=
     ]
   ]
 
+/-! ## HTTP methods are a type -/
+
+open LeanTea.Net.Http in
+def methodSpec : IO LSpec := do
+  let listed : List Method := [.get, .head, .post, .put, .delete, .connect, .options, .trace,
+    .patch, .propfind, .proppatch, .mkcol, .copy, .move, .lock, .unlock]
+  let parsed (line : String) : Option Method :=
+    (parseRequest (line ++ "\r\nHost: x\r\n\r\n").toUTF8 .empty).map (·.method)
+  let cfg : LeanTea.Form.Csrf.Config := { secure := false }
+  let gated := LeanTea.Form.Csrf.gate cfg fun _ => pure (Response.text .ok "ran\n")
+  let status (m : Method) : IO Nat := do
+    return (← gated { method := m, path := "/x", query := "", headers := #[], body := .empty }).status.code
+  return group "Http.Method" [
+    it "every listed method reads back from its token"
+      (listed.all fun m => Method.ofString m.toString == m),
+    it "a token is taken exactly: get is not GET"
+      (Method.ofString "get" == .other "get" && Method.ofString "GET" == .get),
+    it "a request line gives its method, unlisted ones kept as sent"
+      (parsed "GET / HTTP/1.1" == some .get && parsed "get / HTTP/1.1" == some (.other "get")
+        && parsed "PURGE / HTTP/1.1" == some (.other "PURGE")),
+    it "only reading methods are safe"
+      ([Method.get, .head, .options, .trace, .propfind].all (·.isSafe) &&
+       [Method.post, .put, .patch, .delete, .mkcol, .move, .other "PURGE"].all (!·.isSafe)),
+    it "idempotent methods are the safe ones, put, delete and the WebDAV writes but lock"
+      ([Method.get, .head, .options, .trace, .propfind, .put, .delete, .proppatch, .mkcol,
+          .copy, .move, .unlock].all (·.isIdempotent) &&
+       [Method.post, .patch, .connect, .lock, .other "PURGE", .other "get"].all (!·.isIdempotent)),
+    it "every safe method is idempotent" (listed.all fun m => !m.isSafe || m.isIdempotent),
+    it "the CSRF gate lets a safe method through without a token" ((← status .get) == 200),
+    it "and checks every other one, unlisted ones too"
+      ((← status .post) == 403 && (← status .mkcol) == 403 && (← status (.other "PURGE")) == 403),
+    it "an idempotent method that writes still needs a token"
+      ((← status .put) == 403 && (← status .delete) == 403 && (← status .move) == 403)
+  ]
+
+open LeanTea.Net.Http in
+def statusSpec : LSpec :=
+  let line (s : Status) : String :=
+    ((String.fromUTF8? (Response.text s "").toBytes).getD "").splitOn "\r\n" |>.headD ""
+  group "Http.Status" [
+    it "a literal and a name are the same status" ((404 : Status) == .notFound && (⟨200⟩ : Status) == .ok),
+    it "the status line has the code and its own phrase"
+      (line .notFound == "HTTP/1.1 404 Not Found" && line .tooManyRequests == "HTTP/1.1 429 Too Many Requests"
+        && line .multiStatus == "HTTP/1.1 207 Multi-Status") (line .tooManyRequests),
+    it "a code without a phrase is not called OK"
+      (line 418 == "HTTP/1.1 418 Client Error" && line 599 == "HTTP/1.1 599 Server Error") (line 418)
+  ]
+
 /-! ## MCP HTTP transport access -/
 
-def mcpReq (headers : List (String × String)) (method := "POST") : LeanTea.Net.Http.Request :=
+def mcpReq (headers : List (String × String)) (method : LeanTea.Net.Http.Method := .post) : LeanTea.Net.Http.Request :=
   { method, path := "/mcp", query := "", headers := headers.toArray,
     body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}".toUTF8 }
 
@@ -456,10 +504,10 @@ def mcpBridgeSpec : IO LSpec := do
   /- Stubs that answer the wrong way for the message: output follows the
      message (request or notification), not the server's answer. -/
   let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve chattyPort "127.0.0.1"
-    (fun _ => pure { status := 200, headers := #[("content-type", "application/json")],
+    (fun _ => pure { status := .ok, headers := #[("content-type", "application/json")],
                      body := "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}".toUTF8 }))
   let _ ← IO.asTask (prio := .dedicated) (LeanTea.Net.Server.serve silentPort "127.0.0.1"
-    (fun _ => pure { status := 204 }))
+    (fun _ => pure { status := .noContent }))
   IO.sleep 200
   let chatty := s!"http://127.0.0.1:{chattyPort}/mcp"
   let silent := s!"http://127.0.0.1:{silentPort}/mcp"
@@ -501,11 +549,11 @@ def mcpBridgeSpec : IO LSpec := do
 
 def wsOriginSpec : IO LSpec := do
   let inner : LeanTea.Net.WebSocketServer.Router := fun _ =>
-    pure (some (.error (LeanTea.Net.Http.Response.text 200 "inner")))
+    pure (some (.error (LeanTea.Net.Http.Response.text .ok "inner")))
   let req := fun (hs : List (String × String)) =>
-    ({ method := "GET", path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
+    ({ method := .get, path := "/ws", query := "", body := .empty, headers := hs.toArray } : LeanTea.Net.Http.Request)
   let status := fun (r : Option (Except LeanTea.Net.Http.Response LeanTea.Net.WebSocketServer.Session)) =>
-    match r with | some (.error resp) => resp.status | _ => 0
+    match r with | some (.error resp) => resp.status.code | _ => 0
   let same := LeanTea.Net.WebSocketServer.Router.sameOrigin inner
   let listed := LeanTea.Net.WebSocketServer.Router.allowOrigins ["https://ui.example"] inner
   let s1 ← same (req [("host", "app.example:8443"), ("origin", "https://app.example:8443")])
@@ -615,12 +663,12 @@ def audit20261214Spec : IO LSpec := do
     (String.fromUTF8? r.toBytes).getD "" |>.splitOn "\r\n\r\n" |>.headD ""
   let count (s sub : String) : Nat := (s.splitOn sub).length - 1
   let withBody : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "999"), ("transfer-encoding", "chunked"),
+    { status := .ok, headers := #[("content-length", "999"), ("transfer-encoding", "chunked"),
                                    ("x-bad", "a\r\nSet-Cookie: s=1")], body := "hello".toUTF8 }
   let headLike : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "10"), ("Content-Length", "11")] }
+    { status := .ok, headers := #[("content-length", "10"), ("Content-Length", "11")] }
   let badOwn : LeanTea.Net.Http.Response :=
-    { status := 200, headers := #[("content-length", "1\r\nX: y"), ("content-length", "abc")] }
+    { status := .ok, headers := #[("content-length", "1\r\nX: y"), ("content-length", "abc")] }
   let hErr := LeanTea.Net.HttpClient.requestHeadError?
   /- An `Image` whose buffer is shorter than its size says: crop and
      resize read nothing past it and see transparent black. -/
@@ -646,12 +694,12 @@ def audit20261214Spec : IO LSpec := do
           !LeanTea.Auth.OAuth2.prefixCoversPath "static" "/static/x")
     ],
     group "HTTP client request heads" [
-      it "CR/LF in a header value is refused" ((hErr "GET" "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
+      it "CR/LF in a header value is refused" ((hErr .get "h" "/" #[("X-User", "a\r\nX-Admin: 1")]).isSome),
       it "a space or newline in the path is refused"
-        ((hErr "GET" "h" "/a b" #[]).isSome && (hErr "GET" "h" "/a\r\nX: y" #[]).isSome),
-      it "a host with / or @ is refused" ((hErr "GET" "h/x" "/" #[]).isSome && (hErr "GET" "a@b" "/" #[]).isSome),
-      it "a method with a space is refused" ((hErr "GET /x" "h" "/" #[]).isSome),
-      it "an ordinary request passes" ((hErr "POST" "127.0.0.1" "/a?b=c%20d" #[("Content-Type", "x")]).isNone),
+        ((hErr .get "h" "/a b" #[]).isSome && (hErr .get "h" "/a\r\nX: y" #[]).isSome),
+      it "a host with / or @ is refused" ((hErr .get "h/x" "/" #[]).isSome && (hErr .get "a@b" "/" #[]).isSome),
+      it "a method with a space is refused" ((hErr (.other "GET /x") "h" "/" #[]).isSome),
+      it "an ordinary request passes" ((hErr .post "127.0.0.1" "/a?b=c%20d" #[("Content-Type", "x")]).isNone),
       it "queryEncode keeps a name one value"
         (LeanTea.Net.HttpClient.queryEncode "a b&c=d/é" == "a%20b%26c%3Dd%2F%C3%A9")
     ],
@@ -687,7 +735,7 @@ def auditBSpec : IO LSpec := do
   let port : UInt16 := 18796
   let big := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 120)
   let handler : Handler := fun req =>
-    pure (if req.path == "/big" then { status := 200, body := big } else Response.text 200 "ok")
+    pure (if req.path == "/big" then { status := .ok, body := big } else Response.text .ok "ok")
   let _ ← IO.asTask (prio := .dedicated) (Server.serveThreads port "127.0.0.1" handler
     (limits := { maxConnections := 1, sendTimeoutMs := 400, maxRequestBytes := 2000 }))
   IO.sleep 300
@@ -721,8 +769,8 @@ def auditBSpec : IO LSpec := do
   let slowPort : UInt16 := 18798
   let body4 := ByteArray.mk (Array.replicate (32 * 1024 * 1024) 121)
   let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent slowPort "127.0.0.1"
-    (fun req => pure (if req.path == "/again" then Response.text 200 "again"
-                      else { status := 200, body := body4 }))
+    (fun req => pure (if req.path == "/again" then Response.text .ok "again"
+                      else { status := .ok, body := body4 }))
     (limits := { sendTimeoutMs := 300 }))
   IO.sleep 300
   let slow ← Transport.connectTcp "127.0.0.1" slowPort
@@ -751,8 +799,8 @@ def auditBSpec : IO LSpec := do
      and the server still answers. -/
   let stallPort : UInt16 := 18799
   let _ ← IO.asTask (prio := .dedicated) (Server.serveConcurrent stallPort "127.0.0.1"
-    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
-                      else Response.text 200 "ok"))
+    (fun req => pure (if req.path == "/big" then { status := .ok, body := body4 }
+                      else Response.text .ok "ok"))
     (limits := { sendTimeoutMs := 1000, maxConnections := 1 }))
   IO.sleep 300
   let staller ← Transport.connectTcp "127.0.0.1" stallPort
@@ -775,8 +823,8 @@ def auditBSpec : IO LSpec := do
      gets 503), then loses it, and the server answers again. -/
   let fastPort : UInt16 := 18801
   let _ ← IO.asTask (prio := .dedicated) (FastServer.serve fastPort 1
-    (fun req => pure (if req.path == "/big" then { status := 200, body := body4 }
-                      else Response.text 200 "ok"))
+    (fun req => pure (if req.path == "/big" then { status := .ok, body := body4 }
+                      else Response.text .ok "ok"))
     (maxConnections := 1) (sendTimeoutMs := 1000))
   IO.sleep 300
   let fastStaller ← Transport.connectTcp "127.0.0.1" fastPort
@@ -790,10 +838,10 @@ def auditBSpec : IO LSpec := do
   fastStaller.close
   /- D3: a Host the server was not told about gets 421. -/
   let req (host : Option String) : Request :=
-    { method := "GET", path := "/", query := "", body := .empty, version := "HTTP/1.1",
+    { method := .get, path := "/", query := "", body := .empty, version := "HTTP/1.1",
       headers := match host with | some h => #[("host", h)] | none => #[] }
-  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text 200 "dav"))
-  let st (h : Option String) : IO Nat := return (← dav (req h)).status
+  let dav := allowHosts loopbackHosts (fun _ => pure (Response.text .ok "dav"))
+  let st (h : Option String) : IO Nat := return (← dav (req h)).status.code
   let hosts ← [some "127.0.0.1:8021", some "LOCALHOST", some "[::1]:80", some "evil.test:8021",
                some "127.0.0.1.evil.test", none].mapM st
   /- D2: an address the provider did not say it checked is not passed on. -/
@@ -837,12 +885,13 @@ def allSpecs : LSpec := group "LeanTEA construction-time security" [
 ]
 
 def main : IO Unit := do
+  let methods ← methodSpec
   let mcp ← mcpAccessSpec
   let bridge ← mcpBridgeSpec
   let ws ← wsOriginSpec
   let pf ← privateFileSpec
   let au ← audit20261214Spec
   let ab ← auditBSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, mcp, bridge, ws, pf, au, ab])
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, statusSpec, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8

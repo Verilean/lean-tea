@@ -226,7 +226,7 @@ def dispatch (s : Server) (req : Json) : IO (Option Json) := do
 def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
   fun req => do
     if req.path != path then return Net.Http.Response.notFound
-    if req.method != "POST" then
+    if req.method != .post then
       return Net.Http.Response.notFound
     let body := match String.fromUTF8? req.body with
       | some b => b | none => ""
@@ -234,7 +234,7 @@ def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
     | .error e =>
       let env := errObj Json.null (-32700) s!"parse error: {e}"
       return {
-        status := 200,
+        status := .ok,
         headers := #[("content-type", "application/json"),
                      ("cache-control", "no-store")],
         body := env.compress.toUTF8
@@ -242,10 +242,10 @@ def toHandler (s : Server) (path : String := "/rpc") : Net.Http.Handler :=
     | .ok j =>
       match ← s.dispatch j with
       | none =>
-        return { status := 204, headers := #[], body := .empty }
+        return { status := .noContent, headers := #[], body := .empty }
       | some env =>
         return {
-          status := 200,
+          status := .ok,
           headers := #[("content-type", "application/json"),
                        ("cache-control", "no-store")],
           body := env.compress.toUTF8
