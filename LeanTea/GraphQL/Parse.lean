@@ -98,7 +98,23 @@ where
         let hex := cs.take 4
         match hex.mapM hexVal with
         | some [a, b, d, f] =>
-          str (cs.drop 4) l (c + 6) (Char.ofNat (((a * 16 + b) * 16 + d) * 16 + f) :: buf) l0 c0 acc
+          let n := ((a * 16 + b) * 16 + d) * 16 + f
+          let rest := cs.drop 4
+          if n < 0xD800 || n > 0xDFFF then
+            str rest l (c + 6) (Char.ofNat n :: buf) l0 c0 acc
+          else
+            -- a character past U+FFFF is written as a surrogate pair
+            match rest with
+            | '\\' :: 'u' :: more =>
+              match (more.take 4).mapM hexVal with
+              | some [a, b, d, f] =>
+                let m := ((a * 16 + b) * 16 + d) * 16 + f
+                if n < 0xDC00 && 0xDC00 ≤ m && m ≤ 0xDFFF then
+                  str (more.drop 4) l (c + 12)
+                    (Char.ofNat (0x10000 + (n - 0xD800) * 1024 + (m - 0xDC00)) :: buf) l0 c0 acc
+                else err l c "bad \\u surrogate pair"
+              | _ => err l c "bad \\u escape"
+            | _ => err l c "bad \\u surrogate pair"
         | _ => err l c "bad \\u escape"
       | _ => err l c s!"bad escape \\{e}"
     | ch :: cs, l, c, buf, l0, c0, acc => str cs l (c + 1) (ch :: buf) l0 c0 acc
@@ -147,10 +163,14 @@ def name : P String := do
 def isName (s : String) : P Bool := do
   return (← peek).any (·.tok == .name s)
 
-/-- `open items close`, with at least one item. -/
-partial def many1 (close : String) (item : P α) : P (List α) := do
-  let x ← item
-  if ← opt close then return [x] else return x :: (← many1 close item)
+/-- `open items close`, with at least one item. A loop, not a recursion:
+    the number of items is the client's to choose. -/
+def many1 (close : String) (item : P α) : P (List α) := do
+  let mut out := #[← item]
+  repeat
+    if ← opt close then break
+    out := out.push (← item)
+  return out.toList
 
 /-- `open items close`, possibly empty. -/
 def many (close : String) (item : P α) : P (List α) := do
@@ -177,11 +197,12 @@ def arguments (const : Bool) : P (List (String × Value)) := do
     many1 ")" (do let n ← name; punct ":"; return (n, ← value const))
   else return []
 
-partial def directives (const : Bool) : P (List Directive) := do
-  if ← opt "@" then
-    let d : Directive := { name := ← name, args := ← arguments const }
-    return d :: (← directives const)
-  else return []
+def directives (const : Bool) : P (List Directive) := do
+  let mut out := #[]
+  repeat
+    unless ← opt "@" do break
+    out := out.push { name := ← name, args := ← arguments const }
+  return out.toList
 
 /-- A type reference, kept as written: `[Int!]!`. -/
 partial def typeRef : P String := do
@@ -270,9 +291,25 @@ partial def document : P Document := do
 
 end P
 
+/-- How deep brackets may nest. The parser and the executor recurse once
+    per level, so without a limit one request could use up the stack. -/
+def maxDepth : Nat := 100
+
+private def checkDepth (toks : Array Lexed) : Except String Unit := do
+  let mut depth := 0
+  for t in toks do
+    match t.tok with
+    | .punct "(" | .punct "[" | .punct "{" =>
+      depth := depth + 1
+      if depth > maxDepth then
+        throw s!"Syntax Error {t.line}:{t.col}: nested deeper than {maxDepth} levels"
+    | .punct ")" | .punct "]" | .punct "}" => depth := depth - 1
+    | _ => pure ()
+
 /-- Parse an executable document. -/
 def parse (src : String) : Except String Document := do
   let toks ← lex src
+  checkDepth toks
   let (d, _) ← (P.document.run 0).run toks
   return d
 

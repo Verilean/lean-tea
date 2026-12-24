@@ -121,6 +121,39 @@ structure CField where
   args : List (String × Value)
   sel  : List Selection
 
+/-- How many selections a query may have once its fragments are expanded. -/
+def maxSelections : Nat := 10000
+
+/-- Refuse a fragment that spreads itself (§5.5.2.2), directly or through
+    others, and a query that fragments make too large: ten short ones that
+    each spread the next one ten times ask for 10^10 fields. The rest of
+    the executor expands fragments without looking again. -/
+partial def checkFragments (frags : List Fragment) (sel : List Selection) : Except String Unit := do
+  discard <| (go [] 0 sel).run 0
+where
+  go (path : List String) (depth : Nat) (sel : List Selection) : StateT Nat (Except String) Unit := do
+    if depth > maxDepth then throw s!"The query is nested deeper than {maxDepth} levels."
+    for s in sel do
+      modify (· + 1)
+      if (← get) > maxSelections then
+        throw s!"The query selects more than {maxSelections} fields."
+      match s with
+      | .field _ _ _ _ sub | .inline _ _ sub => go path (depth + 1) sub
+      | .spread n _ =>
+        if path.contains n then throw s!"Cannot spread fragment \"{n}\" within itself."
+        let some f := frags.find? (·.name == n) | throw s!"Unknown fragment \"{n}\"."
+        go (n :: path) (depth + 1) f.sel
+
+/-- Add a field, or merge it with the one that has its key. Two fields can
+    share a key only if they ask for the same thing (§5.3.2). -/
+private def addField (out : Array CField) (f : CField) : Except String (Array CField) := do
+  match out.find? (·.key == f.key) with
+  | none => return out.push f
+  | some g =>
+    unless g.name == f.name && g.args == f.args do
+      throw s!"Fields \"{f.key}\" conflict: they ask for different things. Use different aliases."
+    return out.map fun g => if g.key == f.key then { g with sel := g.sel ++ f.sel } else g
+
 /-- The fields `sel` asks of an object of one of `types` (the type's own
     name, and the union it is a case of). -/
 partial def collect (frags : List Fragment) (vars : Json) (types : List String)
@@ -130,25 +163,17 @@ partial def collect (frags : List Fragment) (vars : Json) (types : List String)
     match s with
     | .field alias name args ds sub =>
       unless included vars ds do continue
-      let key := alias.getD name
-      match out.findIdx? (·.key == key) with
-      | some i => out := out.modify i fun f => { f with sel := f.sel ++ sub }
-      | none => out := out.push { key, name, args, sel := sub }
+      out ← addField out { key := alias.getD name, name, args, sel := sub }
     | .spread n ds =>
       unless included vars ds do continue
       let some f := frags.find? (·.name == n) | throw s!"Unknown fragment \"{n}\"."
       if types.contains f.typeCond then
-        out := merge out (← collect frags vars types f.sel)
+        out ← (← collect frags vars types f.sel).foldlM addField out
     | .inline cond ds sub =>
       unless included vars ds do continue
       if cond.all types.contains then
-        out := merge out (← collect frags vars types sub)
+        out ← (← collect frags vars types sub).foldlM addField out
   return out.toList
-where
-  merge (out : Array CField) (more : List CField) : Array CField :=
-    more.foldl (fun acc f => match acc.findIdx? (·.key == f.key) with
-      | some i => acc.modify i fun g => { g with sel := g.sel ++ f.sel }
-      | none => acc.push f) out
 
 /-! ## Validation (before any resolver runs) -/
 
@@ -194,10 +219,7 @@ partial def validate (decls : List Decl) (frags : List Fragment) (vars : Json)
       if f.name == "__typename" then continue
       match fs.find? (·.name == f.name) with
       | some fd => validate decls frags vars tn fd.ty f.sel
-      | none =>
-        -- a union's cases differ; a field is fine when some case has it
-        let isUnion := match d with | .union .. => true | _ => false
-        unless isUnion do throw s!"Cannot query field \"{f.name}\" on type \"{tn}\"."
+      | none => throw s!"Cannot query field \"{f.name}\" on type \"{tn}\"."
 
 /-! ## Execution -/
 
@@ -308,6 +330,7 @@ def check (api : Api) (doc : Document) (op : Operation) (vars : Json) : Except S
     if v.type.endsWith "!" && v.default.isNone &&
         ((vars.getObjVal? v.name).toOption.getD .null).isNull then
       throw s!"Variable \"${v.name}\" of required type \"{v.type}\" was not provided."
+  checkFragments doc.frags op.sel
   for f in ← collect doc.frags vars [rootName] op.sel do
     if f.name == "__typename" then continue
     let some rf := roots.find? (·.name == f.name)

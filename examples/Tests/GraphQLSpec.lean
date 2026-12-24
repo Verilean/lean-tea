@@ -90,6 +90,12 @@ type ShapeRect {
 union Shape = ShapeCircle | ShapeRect
 "
 
+/-- Nine fragments that each spread the next one ten times. -/
+def bomb : String :=
+  "{ users { ...f0 } }" ++ String.join ((List.range 9).map fun i =>
+    s!" fragment f{i} on User \{" ++ String.join (List.replicate 10 s!" ...f{i + 1}") ++ " }")
+    ++ " fragment f9 on User { id }"
+
 def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 /-- Send a raw request through the handler; give status and body. -/
@@ -155,6 +161,25 @@ def spec : IO LSpec := do
       (formPost.1 == 415 && (← added.get) == 0),
     it "GET runs a query" (get == (200, "{\"data\":{\"users\":[{\"id\":1},{\"id\":2}]}}")) (toString get),
     it "GET refuses a mutation (405)" (getMutation.1 == 405 && (← added.get) == 0) (toString getMutation),
+    it "a fragment that spreads itself is refused, directly or through another"
+      (hasSub (← run "{ users { ...a } } fragment a on User { id ...a }") "within itself"
+        && hasSub (← run "{ users { ...a } } fragment a on User { ...b } fragment b on User { ...a }") "within itself"),
+    it "short fragments that expand to a huge query are refused"
+      (hasSub (← run bomb) "selects more than"),
+    it "brackets nested past the limit are a syntax error, not a stack overflow"
+      (hasSub (← run ("{ user(id: " ++ String.ofList (List.replicate 1000000 '[') ++ ") { id } }")) "nested deeper"),
+    it "a list of 100000 items parses"
+      ((parse ("{ a(x: [" ++ String.ofList (List.replicate 100000 '1' |>.intersperse ',') ++ "]) }")).toOption.isSome),
+    it "one key for two different fields is refused"
+      (hasSub (← run "{ users { id id: name } }") "conflict"
+        && hasSub (← run "{ user(id: 1) { id } user(id: 2) { id } }") "conflict"),
+    it "a field no case of the union has is refused"
+      (hasSub (← run "{ shapes { nosuch } }") "Cannot query field"
+        && hasSub (← run "{ shapes { ... on ShapeCircle { width } } }") "Cannot query field"),
+    it "a surrogate pair is one character, half of one is an error"
+      ((parse "{ a(s: \"\\ud83d\\ude00\") }").toOption ==
+          some { ops := [{ kind := .query, sel := [.field none "a" [("s", .str "😀")] [] []] }], frags := [] }
+        && (parse "{ a(s: \"\\ud83d\") }").toOption.isNone),
     it "block strings and escapes parse"
       ((parse "{ a(s: \"\\u00e9\\n\", t: \"\"\"\n    x\n      y\n  \"\"\") }").toOption ==
         some { ops := [{ kind := .query, sel := [.field none "a"
