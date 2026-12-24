@@ -16,9 +16,10 @@ namespace LeanTea.Schema.Deriving
 
 open Lean Elab Command Meta Term
 
-/-- `x✝`-style binder names are not field names. -/
+/-- `x✝`-style binder names are not field names. `«type»` is `type`: the
+    quotes are Lean syntax, not part of the name. -/
 private meta def fieldName (n : Name) (i : Nat) : String :=
-  if n.hasMacroScopes || n.isAnonymous then s!"field{i}" else n.eraseMacroScopes.toString
+  if n.hasMacroScopes || n.isAnonymous then s!"field{i}" else n.toString (escape := false)
 
 /-- `(name, type)` for each argument of a constructor, after the parameters. -/
 private meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (String × Term)) := do
@@ -29,6 +30,18 @@ private meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (S
       let decl ← x.fvarId!.getDecl
       if (← inferType decl.type).isProp then continue
       out := out ++ [(fieldName decl.userName i, ← PrettyPrinter.delab decl.type)]
+    return out
+
+/-- The fields of a structure, those of the structures it extends among
+    them, as `ToJson` writes them. -/
+private meta def structFields (declName : Name) : TermElabM (List (String × Term)) := do
+  let env ← getEnv
+  withLocalDeclD `s (mkConst declName) fun s => do
+    let mut out := []
+    for f in getStructureFieldsFlattened env declName (includeSubobjectFields := false) do
+      let ty ← inferType (← mkProjection s f)
+      if (← inferType ty).isProp then continue
+      out := out ++ [(fieldName f 0, ← PrettyPrinter.delab ty)]
     return out
 
 private meta def fieldTerms (fs : List (String × Term)) : TermElabM (Term × Term) := do
@@ -43,10 +56,12 @@ private meta def mkInstance (declName : Name) : TermElabM Command := do
     throwError "deriving Schema: {declName} takes parameters; write its instance by hand"
   if indVal.isRec then
     throwError "deriving Schema: {declName} is recursive; write its instance by hand"
+  if indVal.ctors.isEmpty then
+    throwError "deriving Schema: {declName} has no constructors, so no value to describe"
   let name := quote declName.eraseMacroScopes.getString!
   let id := mkCIdent declName
   let decl ← if isStructure (← getEnv) declName then do
-      let (items, inner) ← fieldTerms (← ctorFields indVal.ctors.head! 0)
+      let (items, inner) ← fieldTerms (← structFields declName)
       `(LeanTea.Schema.Decl.record $name $items :: $inner)
     else do
       let cases ← indVal.ctors.mapM fun c => do
