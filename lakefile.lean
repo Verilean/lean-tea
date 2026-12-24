@@ -675,6 +675,12 @@ lean_exe schema_spec where
   srcDir := "examples"
   root := `Tests.SchemaSpec
 
+/-- GraphQL: parse, validate and execute against derived schemas, and
+    the `/graphql` HTTP handler. -/
+lean_exe graphql_spec where
+  srcDir := "examples"
+  root := `Tests.GraphQLSpec
+
 /-- Aggregated LSpec runner for the SQLite-backed integration tests
     (Store roundtrips + Persist.Query DSL + Migration runner +
     Auth.Proof dispatch + SafeQuery typed SQL). One binary, one CI
