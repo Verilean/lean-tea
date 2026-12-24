@@ -439,7 +439,7 @@ def inProcess : IO LSpec := do
     pure (some (.error (Response.text .ok s!"ws for {u.login}")))
   let wsr := gateRouter g sessions wsInner
   let wsOutcome := fun (r : Option LeanTea.Net.WebSocketServer.Upgrade) =>
-    match r with | some (.error resp) => resp.status.code | some (.ok _) => 101 | none => 0
+    match r with | some (.error resp) => resp.status.code | some (.ok ..) => 101 | none => 0
   let wsHost : Array (String × String) := #[("host", "app.test"), ("origin", "https://app.test")]
   let wsOk ← wsr (request "/ws" "" [("session", s)] (headers := wsHost))
   let wsAnon ← wsr (request "/ws" (headers := wsHost))
