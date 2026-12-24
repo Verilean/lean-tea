@@ -175,7 +175,7 @@ def exchangeCode (cfg : Config) (code : String) (st : AuthState)
     body := body ++ "&code_verifier=" ++ urlEncode st.codeVerifier
   -- GitHub answers form-encoded unless asked for JSON; JSON suits everyone.
   let resp ← postForm cfg.provider.tokenEndpoint body #[("Accept", "application/json")]
-  if resp.status != 200 then
+  if resp.status != .ok then
     return .error s!"{cfg.provider.name} token endpoint: HTTP {resp.status}: {resp.body}"
   match Json.parse resp.body with
   | .error e => return .error s!"token JSON parse: {e}"
@@ -246,7 +246,7 @@ def fetchUserInfo (cfg : Config) (accessToken : String)
   let headers := #[("Authorization", s!"Bearer {accessToken}"),
                    ("Accept", "application/json"), ("User-Agent", "LeanTea-OAuth2")]
   let resp ← providerCall .get cfg.provider.userInfoEndpoint headers
-  if resp.status != 200 then
+  if resp.status != .ok then
     return .error s!"{cfg.provider.name} userinfo: HTTP {resp.status}: {resp.body}"
   match Json.parse resp.body with
   | .error e => return .error s!"userinfo JSON parse: {e}"

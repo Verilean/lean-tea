@@ -1,6 +1,7 @@
 module
 
 public import LeanTea.Net.SafePath
+public import LeanTea.Net.Status
 public import LeanTea.Json.Helpers
 public import Lean.Data.Json
 
@@ -51,6 +52,7 @@ let resp ← Gemini.reviewMany cfg
 namespace LeanTea.Cloud.Gemini
 
 open LeanTea.Net (SafePath)
+open LeanTea.Net.Http (Status)
 open Lean (Json)
 
 /-! ## Config -/
@@ -132,7 +134,8 @@ structure Response where
 /-! ## curl wrapper — TLS needs shell-out -/
 
 private structure CurlResp where
-  status : Nat
+  /-- 0 if there was no answer. -/
+  status : Status
   body   : String
   err    : String := ""
 
@@ -172,8 +175,8 @@ private def curlPost (url : String) (apiKey : String) (jsonBody : String) (timeo
   let body ← (try IO.FS.readFile respFile catch _ => pure "")
   try IO.FS.removeFile respFile catch _ => pure ()
   let parts := out.stdout.splitOn "\n___STATUS:"
-  let status := match parts with
-    | [_, codeS] => codeS.trimAscii.toString.toNat?.getD 0
+  let status : Status := match parts with
+    | [_, codeS] => ⟨codeS.trimAscii.toString.toNat?.getD 0⟩
     | _ => 0
   return { status, body, err := out.stderr }
 
@@ -250,7 +253,7 @@ def generate (cfg : Config) (messages : List Message) (opts : CallOpts := {})
   let url := s!"{cfg.endpoint}/models/{model}:generateContent"
   let body := (buildRequest messages opts).compress
   let resp ← curlPost url cfg.apiKey body cfg.timeoutSec
-  if resp.status < 200 || resp.status >= 300 then
+  if !resp.status.isSuccess then
     throw <| IO.userError s!"Gemini HTTP {resp.status}: {resp.body.take 500}\n{resp.err}"
   parseResponse model resp.body
 

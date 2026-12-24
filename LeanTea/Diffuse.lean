@@ -92,7 +92,7 @@ private def post (cfg : Config) (path : String) (body : String) : IO ByteArray :
     | none   => throw <| IO.userError s!"diffuse: bad URL {url}"
   let headers := #[("Content-Type", "application/json")]
   let resp ← LeanTea.Net.HttpClient.request .post parsed body.toUTF8 headers
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"diffuse: {path} returned {resp.status}: {resp.bodyText}"
   return resp.body
 

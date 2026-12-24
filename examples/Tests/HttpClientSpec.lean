@@ -91,7 +91,15 @@ def pureSpecs : IO LSpec := do
     it "64 KiB header block in 1-byte reads"         (got2 == mid),
     it "4 MiB header block in 1 KiB reads"
       (got3 == big && p3.headers.size == 4097 && p3.bodyText == "big"),
-    it "without Content-Length, reads to EOF"        (got4 == noLen)
+    it "without Content-Length, reads to EOF"        (got4 == noLen),
+    it "a status compares with names and with numbers"
+      (let st (line : String) := (parseResponse (line ++ "\r\n\r\n").toUTF8).status
+       st "HTTP/1.1 404 Not Found" == .notFound && st "HTTP/1.1 404 Not Found" ≥ 400 && st "HTTP/1.1 299 x" < 300
+         && (st "HTTP/1.1 599 x").isError && !(st "HTTP/1.1 399 x").isError
+         && (st "HTTP/1.1 103 x").isInformational && !(st "HTTP/1.1 200 OK").isInformational),
+    it "a status line that cannot be read is 0, which is neither success nor error"
+      (let st := (parseResponse "nonsense\r\n\r\n".toUTF8).status
+       st == 0 && !st.isSuccess && !st.isError && !st.isInformational)
   ]
 
 /-- One connection on `server`: read the request head, write `reply`

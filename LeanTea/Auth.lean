@@ -174,7 +174,7 @@ def urlEncode (s : String) : String := Id.run do
 /-! ## HTTPS to the provider -/
 
 structure HttpsResp where
-  status : Nat
+  status : LeanTea.Net.Http.Status
   body   : String
 
 /-- One request to a provider endpoint. `https://` goes over
@@ -253,7 +253,7 @@ def exchangeCode (cfg : Config) (code : String) : IO (Except String String) := d
     "&redirect_uri=" ++ urlEncode (cfg.baseUrl ++ "/auth/google/callback") ++
     "&grant_type=authorization_code"
   let resp ← postForm "https://oauth2.googleapis.com/token" body
-  if resp.status != 200 then
+  if resp.status != .ok then
     return .error s!"google token endpoint returned {resp.status}: {resp.body}"
   match Json.parse resp.body with
   | .error e => return .error s!"json parse: {e}"
@@ -270,7 +270,7 @@ structure UserInfo where
 def fetchUserInfo (accessToken : String) : IO (Except String UserInfo) := do
   let resp ← providerCall .get "https://www.googleapis.com/oauth2/v3/userinfo"
     #[("Authorization", s!"Bearer {accessToken}")]
-  if resp.status != 200 then
+  if resp.status != .ok then
     return .error s!"userinfo returned {resp.status}: {resp.body}"
   match Json.parse resp.body with
   | .error e => return .error s!"json parse: {e}"
