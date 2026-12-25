@@ -190,8 +190,8 @@ private def indexHtml : String :=
   "<title>Diagram</title>\n<link rel=\"stylesheet\" href=\"diagram.css\">\n</head>\n" ++
   "<body>\n<div id=\"app\"></div>\n<script src=\"diagram.js\"></script>\n</body>\n</html>\n"
 
-private def asset (contentType body : String) : Response :=
-  { status := .ok, headers := #[("content-type", contentType), ("cache-control", "no-store")],
+private def asset (type : MediaType) (body : String) : Response :=
+  { status := .ok, headers := #[type.header, ("cache-control", "no-store")],
     body := body.toUTF8 }
 
 private def jStr (j : Json) (k : String) : String :=
@@ -220,7 +220,7 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     match mcp with
     | some h => return ← h (authorBy "mcp" (req.header? "x-diagram-author")) req
     | none => return Response.text .forbidden "mcp: not served on this address without a token\n"
-  let isJson := (req.header? "content-type").any (·.startsWith "application/json")
+  let isJson := req.mediaType?.any (·.is .json)
   let body : Json :=
     if req.method == .post && isJson then
       ((String.fromUTF8? req.body).bind (Json.parse · |>.toOption)).getD Json.null
@@ -230,8 +230,8 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     return Response.jsonError .unsupportedMediaType "send application/json"
   match req.method, req.path with
   | .get, "/" => return Response.html .ok indexHtml
-  | .get, "/diagram.js" => return asset "application/javascript" script
-  | .get, "/diagram.css" => return asset "text/css" styles
+  | .get, "/diagram.js" => return asset .javascript script
+  | .get, "/diagram.css" => return asset .css styles
   | .get, "/api/icons" =>
     let mine ← added.list
     return Response.json .ok (Json.mkObj [("stamp", ← added.stamp.get), ("packs", Json.arr (
@@ -338,10 +338,10 @@ def handler (store : Store) (packs : List (String × String)) (added : Diagram.I
     if path.startsWith "/icons/" && path.endsWith ".json" then
       let name := ((path.drop 7).dropEnd 5).toString
       match packs.find? (·.1 == name) with
-      | some (_, body) => return asset "application/json" body
+      | some (_, body) => return asset .json body
       | none =>
         match (← added.list).lookup name with
-        | some j => return asset "application/json" j.compress
+        | some j => return asset .json j.compress
         | none => return Response.notFound
     else return Response.notFound
   | _, _ => return Response.notFound

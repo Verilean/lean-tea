@@ -586,7 +586,7 @@ def queryNat (q : String) (k : String) : Nat :=
     | _ => none) |>.getD 0
 
 def png (bytes : ByteArray) : Response :=
-  { status := .ok, headers := #[("content-type", "image/png"), ("cache-control", "no-store")], body := bytes }
+  { status := .ok, headers := #[MediaType.png.header, ("cache-control", "no-store")], body := bytes }
 
 def sanitize (name : String) : String :=
   let n := String.ofList (name.toList.filter fun c => c.isAlphanum || c == '.' || c == '_' || c == '-')

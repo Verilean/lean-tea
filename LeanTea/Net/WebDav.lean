@@ -267,7 +267,7 @@ private def multistatus (body : String) : Response :=
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" ++
     "<D:multistatus xmlns:D=\"DAV:\">\n" ++ body ++ "</D:multistatus>\n"
   { status  := 207,
-    headers := #[("content-type", "application/xml; charset=utf-8")],
+    headers := #[MediaType.xml.header],
     body    := xml.toUTF8 }
 
 /-! ## Method handlers -/
@@ -288,21 +288,6 @@ private def handleOptions : IO Response := do
   let r := r.setHeader! "ms-author-via" "DAV"
   return r
 
-private def guessContentType (path : String) : String :=
-  let lc := path.toLower
-  if      lc.endsWith ".txt"  then "text/plain; charset=utf-8"
-  else if lc.endsWith ".md"   then "text/markdown; charset=utf-8"
-  else if lc.endsWith ".html" then "text/html; charset=utf-8"
-  else if lc.endsWith ".css"  then "text/css; charset=utf-8"
-  else if lc.endsWith ".js"   then "application/javascript; charset=utf-8"
-  else if lc.endsWith ".json" then "application/json; charset=utf-8"
-  else if lc.endsWith ".png"  then "image/png"
-  else if lc.endsWith ".jpg" || lc.endsWith ".jpeg" then "image/jpeg"
-  else if lc.endsWith ".gif"  then "image/gif"
-  else if lc.endsWith ".svg"  then "image/svg+xml"
-  else if lc.endsWith ".pdf"  then "application/pdf"
-  else "application/octet-stream"
-
 private def handleGet (cfg : Config) (req : Request) : IO Response := do
   match ← cfg.resolveReal req.path with
   | .error _ => return forbidden
@@ -318,7 +303,7 @@ private def handleGet (cfg : Config) (req : Request) : IO Response := do
           -- Uploaded files are served as inert data: no type sniffing, and
           -- a sandbox CSP so an uploaded .html or .svg cannot run script
           -- on this origin (stored XSS).
-          headers := #[("content-type", guessContentType p.value),
+          headers := #[(MediaType.ofPath p.value).header,
                        ("x-content-type-options", "nosniff"),
                        ("content-security-policy", "sandbox")],
           body := bs }

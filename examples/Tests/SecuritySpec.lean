@@ -379,6 +379,42 @@ def statusSpec : LSpec :=
       (line 418 == "HTTP/1.1 418 Client Error" && line 599 == "HTTP/1.1 599 Server Error") (line 418)
   ]
 
+open LeanTea.Net.Http in
+def mediaTypeSpec : LSpec :=
+  let p (s : String) := MediaType.parse? s
+  let shown (s : String) := (p s).map toString
+  let req (ct : String) : Request :=
+    { method := .post, path := "/", query := "", headers := #[("content-type", ct)], body := .empty }
+  let json (ct : String) := (req ct).mediaType?.any (·.is .json)
+  group "Http.MediaType" [
+    it "case and blanks do not matter" (p " Text/HTML ;  Charset=utf-8 " == some .html),
+    it "a type is what it says, not what it starts with"
+      (json "application/json" && json "Application/JSON; charset=UTF-8" && json "application/json;" &&
+        ["application/jsonx", "application/json-patch+json", "text/plain; a=application/json",
+         "text/plain, application/json", "application/json, text/plain", "application / json", ""].all (!json ·)),
+    it "a quoted parameter may hold ; and escapes, and is written back in quotes"
+      (p "multipart/form-data; boundary=\"a;b \\\"c\"" == some ⟨"multipart", "form-data", [("boundary", "a;b \"c")]⟩
+        && shown "multipart/form-data; boundary=\"a;b \\\"c\"" == some "multipart/form-data; boundary=\"a;b \\\"c\""),
+    it "a tab, an empty value and characters past ASCII may stand in quotes"
+      ([("a\tb", "a\tb"), ("", ""), ("é😀", "é😀"), ("a\\b", "ab"), ("\\\\", "\\")].all fun (written, v) =>
+        (p s!"text/plain; x=\"{written}\"") == some ⟨"text", "plain", [("x", v)]⟩ &&
+          (p s!"text/plain; x=\"{written}\"").bind (p <| toString ·) == some ⟨"text", "plain", [("x", v)]⟩),
+    it "a control character is refused, in quotes, escaped or around the value"
+      (((List.range 32).filter (· != 9) ++ [127]).all fun n =>
+        let c := Char.ofNat n
+        [s!"text/plain; x=\"a{c}b\"", s!"text/plain; x=\"a\\{c}b\"", s!"text/plain{c}", s!"{c}text/plain",
+          s!"text/plain; x=a{c}"].all fun s => (p s).isNone),
+    it "what is not a media type is none"
+      (["json", "/json", "text/", "text/plain; charset", "text/plain; =x", "text/plain; a=\"b", "text/plain x"].all
+        fun s => (p s).isNone),
+    it "every named type reads back as itself"
+      (MediaType.byExtension.all fun (_, m) => p (toString m) == some m),
+    it "a file's type comes from the end of its name"
+      (MediaType.ofPath "/a/B.HTML" == .html && MediaType.ofPath "x.woff2" == .woff2 && MediaType.ofPath "Makefile" == .bytes),
+    it "a response says the type it is given"
+      (((Response.html .ok "").headers.toList.lookup "content-type") == some "text/html; charset=utf-8")
+  ]
+
 /-! ## MCP HTTP transport access -/
 
 def mcpReq (headers : List (String × String)) (method : LeanTea.Net.Http.Method := .post) : LeanTea.Net.Http.Request :=
@@ -892,6 +928,6 @@ def main : IO Unit := do
   let pf ← privateFileSpec
   let au ← audit20261214Spec
   let ab ← auditBSpec
-  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, statusSpec, mcp, bridge, ws, pf, au, ab])
+  let code ← lspecIO (group "LeanTEA security" [allSpecs, methods, statusSpec, mediaTypeSpec, mcp, bridge, ws, pf, au, ab])
   -- exit explicitly: a returning `main` waits for the in-process server's task
   IO.Process.exit code.toUInt8

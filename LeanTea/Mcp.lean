@@ -33,7 +33,7 @@ def main : IO Unit := do
 namespace LeanTea.Mcp
 
 open Lean (Json)
-open LeanTea.Net.Http (Request Response Status)
+open LeanTea.Net.Http (Request Response Status MediaType)
 open LeanTea.Net.Server (serve)
 
 /-- Type alias for the HTTP handler type (Request → IO Response). -/
@@ -269,7 +269,7 @@ def handleMcp (h : Handler) (req : Request) : IO Response := do
     | some result =>
       return {
         status := .ok,
-        headers := #[("content-type", "application/json"), ("cache-control", "no-store")],
+        headers := #[MediaType.json.bare.header, ("cache-control", "no-store")],
         body := result.compress.toUTF8
       }
 
@@ -325,8 +325,7 @@ def Access.check (a : Access) (req : Request) : Option Response :=
 
 /-- `Access.check` ran first: refuse, or require JSON on `POST`. -/
 private def jsonPost? (req : Request) : Bool :=
-  let ct := ((req.header? "content-type").getD "").toLower
-  ((ct.splitOn ";").head?.getD "").trimAscii.toString == "application/json"
+  req.mediaType?.any (·.is .json)
 
 def httpHandler (h : Handler) (access : Access := {}) : HttpHandler := fun req => do
   if let some refusal := access.check req then return refusal
