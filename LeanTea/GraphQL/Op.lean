@@ -65,7 +65,12 @@ end Serve
 /-- Two cases of a union may have a field of one name with two types, which
     a selection cannot ask for under that name (§5.3.2). So each case's
     fields are asked for under names of their own. -/
-private def caseKey (case_ : Nat) (field : String) : String := s!"c{case_}_{field}"
+def caseKey (case_ : Nat) (field : String) : String := s!"c{case_}_{field}"
+
+/-- Whether a case's arguments have no names. Lean's JSON has them by
+    position then: a list, or for a single one the value alone. -/
+def positional (fs : List Field) : Bool :=
+  !fs.isEmpty && fs.map (·.name) == (List.range fs.length).map (s!"field{· + 1}")
 
 /-- Everything there is to select in a `t`: `" { id name }"`, or nothing
     for a scalar. `inside` are the types around it. -/
@@ -131,8 +136,7 @@ private partial def toLean (decls : List Decl) : Ty → Json → Except String J
         | throw s!"{t} is not a case of {n}"
       if fs.isEmpty then return .str c
       let vs ← fields (caseKey i) fs
-      -- arguments without names are written by position
-      let payload := if vs.map (·.1) == (List.range fs.length).map (s!"field{· + 1}")
+      let payload := if positional fs
         then match vs with
           | [(_, v)] => v
           | vs => .arr (vs.map (·.2)).toArray
