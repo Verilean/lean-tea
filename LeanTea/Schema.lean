@@ -55,6 +55,17 @@ structure Field where
   ty   : Ty
   deriving DecidableEq, Repr, Inhabited
 
+/-- A constructor with its arguments. -/
+structure Case where
+  name   : String
+  fields : List Field
+  /-- Some argument has no name in Lean, and is `field1`, `field2`, … here.
+      `ToJson` then writes all of them by position: a list, or for a single
+      one the value alone. The names cannot tell, as an argument may well be
+      called `field1`. -/
+  positional : Bool := false
+  deriving DecidableEq, Repr, Inhabited
+
 /-- A type that needs a declaration of its own. -/
 inductive Decl where
   /-- A structure. -/
@@ -62,7 +73,7 @@ inductive Decl where
   /-- An inductive whose constructors take no arguments. -/
   | enum (name : String) (cases : List String)
   /-- An inductive with arguments: one case per constructor. -/
-  | union (name : String) (cases : List (String × List Field))
+  | union (name : String) (cases : List Case)
   deriving DecidableEq, Repr, Inhabited
 
 def Decl.name : Decl → String
@@ -127,13 +138,13 @@ def checkNames (what : String) (names : List String) (reserved : List String := 
 /-- The types a declaration declares: a union's cases have their own. -/
 def Decl.typeNames : Decl → List String
   | .record n _ | .enum n _ => [n]
-  | .union n cs => cs.map (caseTypeName n ·.1) ++ [n]
+  | .union n cs => cs.map (caseTypeName n ·.name) ++ [n]
 
 /-- The objects a declaration declares, with their fields. -/
 def Decl.objects : Decl → List (String × List Field)
   | .record n fs => [(n, fs)]
   | .enum .. => []
-  | .union n cs => cs.map fun (c, fs) => (caseTypeName n c, fs)
+  | .union n cs => cs.map fun c => (caseTypeName n c.name, c.fields)
 
 private def checkNotEmpty : Decl → Except String Unit
   | .enum n [] | .union n [] => throw s!"{n} has no constructors, so no value to describe"
@@ -169,10 +180,10 @@ def decl : Decl → String
   | .record n fs => s!"type {n} \{\n{fields fs}}\n"
   | .enum n cs => s!"enum {n} \{\n{String.join (cs.map (s!"  {·}\n"))}}\n"
   | .union n cs =>
-    let types := cs.map fun (c, fs) =>
-      s!"type {caseTypeName n c} \{\n{fields fs}}\n"
+    let types := cs.map fun c =>
+      s!"type {caseTypeName n c.name} \{\n{fields c.fields}}\n"
     String.intercalate "\n" types ++ "\n" ++
-      s!"union {n} = {" | ".intercalate (cs.map (caseTypeName n ·.1))}\n"
+      s!"union {n} = {" | ".intercalate (cs.map (caseTypeName n ·.name))}\n"
 
 /-- Names of one kind in a GraphQL schema: valid, each there once, and not
     starting with `__`, which belongs to introspection (§2.1.9). Every
@@ -268,8 +279,8 @@ def check (ds : List Decl) (taken : List String := []) : Except String Unit := d
     for (n, fs) in d.objects do messageFields n (fs.map (·.name))
     match d with
     | .union n cs =>
-      messageFields n (cs.map (·.1))
-      if cs.any (·.1 == "case") then throw s!"proto3 fields of {n}: \"case\" is the name of the oneof"
+      messageFields n (cs.map (·.name))
+      if cs.any (·.name == "case") then throw s!"proto3 fields of {n}: \"case\" is the name of the oneof"
     | .enum n cs =>
       if let some p := firstDup (cs.map pascalName) then
         throw s!"proto3 values of {n}: two are \"{p}\" once _ and case are ignored"
@@ -284,9 +295,9 @@ def decl : Decl → Except String String
   | .union n cs => do
     let mut msgs := ""
     let mut alts := ""
-    for ((c, fs), i) in cs.zipIdx 1 do
-      msgs := msgs ++ s!"message {caseTypeName n c} \{\n{← fields fs}}\n\n"
-      alts := alts ++ s!"    {caseTypeName n c} {c} = {i};\n"
+    for (c, i) in cs.zipIdx 1 do
+      msgs := msgs ++ s!"message {caseTypeName n c.name} \{\n{← fields c.fields}}\n\n"
+      alts := alts ++ s!"    {caseTypeName n c.name} {c.name} = {i};\n"
     return msgs ++ s!"message {n} \{\n  oneof case \{\n{alts}  }\n}\n"
 
 /-- The `.proto` file with `decls`. `taken` are the names of services that

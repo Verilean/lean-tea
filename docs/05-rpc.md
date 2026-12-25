@@ -179,6 +179,38 @@ It speaks gRPC-Web, which works over HTTP/1.1 and from a browser. Plain
 gRPC needs HTTP/2, so a client that speaks only that needs a proxy in
 front. Streaming and compressed messages are not supported.
 
+## GraphQL
+
+Declare an operation once, as a name and two types, and use it on both
+sides:
+
+```lean
+structure User where id : Nat; name : String  deriving ToJson, FromJson, Schema
+structure UserArgs where id : Nat             deriving ToJson, FromJson, Schema
+
+def user : GraphQL.Query UserArgs User := ⟨"user"⟩
+def users : GraphQL.Query GraphQL.NoArgs (List User) := ⟨"users"⟩
+
+-- the server; `api.sdl` is its schema
+def api : GraphQL.Api where
+  query := [user.serve fun a => findUser a.id, users.serve fun _ => listUsers]
+
+-- the client
+let client : GraphQL.Client := { url := "http://127.0.0.1:8080/graphql" }
+let u ← client.call user { id := 1 }   -- a `User`
+```
+
+The client writes the GraphQL text itself, here `query user($id: Int!) {
+user(id: $id) { id name } }`: every field of the result type, unions
+included. For a server written in another language, declare structures with
+the fields you want of it. A field of type `ID` that is an argument is not
+expressible yet, since Lean has no type for it.
+
+`call` throws on any error; `send` gives the value and the server's errors.
+`GraphQL.Mutation` works the same way, and `client.subscribe` runs a
+`GraphQL.Subscription` over a WebSocket (`ws://` only; the server side is
+`GraphQL.router`).
+
 ## JSON-RPC sibling
 
 `LeanTea.JsonRpc` is the JSON-RPC 2.0 envelope shared by every MCP

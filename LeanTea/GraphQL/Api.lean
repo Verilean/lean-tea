@@ -35,7 +35,7 @@ structure RootField extends FieldSpec where
 
 /-- The arguments that are the fields of the structure `α`, and the
     declarations they refer to. -/
-private def argsOf (α : Type) [Schema α] : List Field × List Decl :=
+def argsOf (α : Type) [Schema α] : List Field × List Decl :=
   match Schema.decls α with
   | .record _ fs :: ds => (fs, ds)
   | ds => ([], ds.drop 1)
