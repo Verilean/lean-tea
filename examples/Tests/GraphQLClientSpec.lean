@@ -134,7 +134,7 @@ def startServer (topic : Topic Item) : IO UInt16 := do
   let server ← Std.Async.TCP.Socket.Server.mk
   server.bind (.v4 { addr := .ofParts 127 0 0 1, port := 0 })
   server.listen 64
-  let opts : Ws.Options := { accept := fun _ j => return j != .str "wrong" }
+  let opts : Ws.Options := { accept := fun _ j => return (j.getObjVal? "token").toOption.isNone }
   let ws : Net.WebSocketServer.Router := fun req => do
     if req.path == "/pieces" then return some (.ok pieces Ws.protocol)
     (router (api topic) (opts := opts)) req
@@ -176,7 +176,7 @@ def spec : IO LSpec := do
   let bad : Subscription NoArgs Nat := ⟨"nosuch"⟩
   let refused ← c.subscribe bad {}
   let refusal ← soon <| (List.range 2).mapM fun _ => refused.next
-  let kept ← { c with init := some "wrong" }.subscribe ticks {}
+  let kept ← { c with init := some (Json.mkObj [("token", "wrong")]) }.subscribe ticks {}
   let forbidden ← thrown (soon kept.next)
   let inPieces ← { c with wsUrl := s!"ws://127.0.0.1:{port}/pieces" }.subscribe ticks {}
   let whole ← soon <| (List.range 2).mapM fun _ => do (← inPieces.next).mapM (·.get)

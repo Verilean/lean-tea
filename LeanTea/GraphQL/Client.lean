@@ -43,7 +43,7 @@ structure Client where
   /-- Sent with every request, and when a WebSocket opens. -/
   headers : Array (String × String) := #[]
   /-- The payload of `connection_init`, where many servers look for a
-      token. -/
+      token. It must be an object. -/
   init : Option Json := none
   /-- For `https://`. -/
   timeoutMs : Nat := 10000
