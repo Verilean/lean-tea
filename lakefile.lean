@@ -687,6 +687,12 @@ lean_exe graphql_ws_spec where
   srcDir := "examples"
   root := `Tests.GraphQLWsSpec
 
+/-- The GraphQL client: operations declared once, called over HTTP and a
+    WebSocket. -/
+lean_exe graphql_client_spec where
+  srcDir := "examples"
+  root := `Tests.GraphQLClientSpec
+
 /-- `deriving Protobuf`: the proto3 binary format, against `protoc`'s bytes. -/
 lean_exe protobuf_spec where
   srcDir := "examples"

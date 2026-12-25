@@ -17,13 +17,13 @@ unmasked-server-to-client — works too.
 
 Scope on purpose:
 * `ws://` only. No TLS (matches HttpClient's plain-HTTP scope).
-* Text frames only — `Text.send` / `Text.recv`. Binary, ping/pong,
-  and per-message-deflate are not handled. CDP and most LLM
-  streaming endpoints fit inside this subset.
+* Text messages only: a binary one is skipped. Pings are answered.
+  No per-message-deflate. CDP and most LLM streaming endpoints fit
+  inside this subset.
 * Server frames MUST be unmasked (per RFC 6455 §5.1). We send our
   own frames masked with a per-message random 4-byte key.
-* No fragmentation. Each `send` produces one final-bit frame; we
-  reject incoming fragmented frames.
+* Each `send` produces one final-bit frame; a message that arrives in
+  several is put together.
 
 Usage:
 
@@ -115,19 +115,8 @@ def connect (rawUrl : String) (headers : Array (String × String) := #[]) : IO C
   let url ← match LeanTea.Net.HttpClient.parseUrl ("http://" ++ trimmed) with
     | some u => pure u
     | none   => throw <| IO.userError s!"websocket: bad URL {rawUrl}"
-  let socket ← Socket.Client.mk
-  /- Same DNS-free numeric address path as HttpClient — splits the
-     dotted-quad into 4 bytes. Hostnames other than `localhost`
-     or a raw IPv4 won't resolve. -/
-  let zero : IPv4Addr := ⟨#v[0, 0, 0, 0]⟩
-  let ip : IPv4Addr :=
-    let h := if url.host == "localhost" then "127.0.0.1" else url.host
-    match (h.splitOn ".").map (·.toNat?.getD 0) with
-    | [a, b, c, d] => ⟨#v[a.toUInt8, b.toUInt8, c.toUInt8, d.toUInt8]⟩
-    | _ => zero
-  let addr : SocketAddress := .v4 { addr := ip, port := url.port }
-  (socket.connect addr).block
   LeanTea.Net.HttpClient.checkRequestHead .get url.host url.path headers
+  let socket ← LeanTea.Net.HttpClient.connect url
   let key ← randomNonceB64
   let req :=
     s!"GET {url.path} HTTP/1.1\r\n" ++
@@ -207,13 +196,13 @@ def sendText (c : Conn) (msg : String) : IO Unit := do
   let frame ← encodeTextFrame msg.toUTF8
   (c.socket.send frame).block
 
-/-- Receive one text frame. Reassembles continuation frames if the
-    server fragments (rare for CDP). Returns the decoded string. -/
-partial def recvText (c : Conn) : IO String := do
+/-- Receive one text message, put together if the server sent it in
+    several frames. `part` is what has come of it so far. -/
+partial def recvText (c : Conn) (part : Option ByteArray := none) : IO String := do
   let hdr ← readN c 2
   let b0 := hdr[0]!
   let b1 := hdr[1]!
-  let _fin := (b0 &&& 0x80) != 0
+  let fin := (b0 &&& 0x80) != 0
   let opcode := b0 &&& 0x0F
   let masked := (b1 &&& 0x80) != 0
   let lenCode := (b1 &&& 0x7F).toNat
@@ -237,8 +226,15 @@ partial def recvText (c : Conn) : IO String := do
         out := out.push (payload[i]! ^^^ mask[i % 4]!)
       pure out
     else payload
+  let text (bytes : ByteArray) : IO String := do
+    unless fin do return ← recvText c (some bytes)
+    let some s := String.fromUTF8? bytes | throw <| IO.userError "websocket: the text is not UTF-8"
+    return s
   match opcode with
-  | 0x1 => return String.fromUTF8! bytes
+  | 0x1 => text bytes
+  | 0x0 => match part with
+    | some p => text (p ++ bytes)
+    | none => recvText c  -- the rest of a binary message
   | 0x8 =>
     /- Close. Empty payload acceptable; signal as a thrown error, with the
        code and reason if there are any, so callers can clean up. -/
@@ -256,10 +252,10 @@ partial def recvText (c : Conn) : IO String := do
     for i in [0 : bytes.size] do
       pong := pong.push (bytes[i]! ^^^ maskOut[i % 4]!)
     (c.socket.send pong).block
-    recvText c
+    recvText c part
   | _ =>
-    /- Binary, pong, continuation, etc. — skip and try again. -/
-    recvText c
+    /- Binary, pong, etc. — skip and try again. -/
+    recvText c part
 
 /-- Send a close frame and shut down the socket. -/
 def close (c : Conn) : IO Unit := do

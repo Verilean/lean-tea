@@ -84,7 +84,9 @@ partial def complete (env : Env) (decls : List Decl) (vars : Json)
         return none
       let payload := match payload with
         | .arr xs => Json.mkObj ((fs.zip xs.toList).map fun (f, x) => (f.name, x))
-        | p => p
+        -- one argument without a name is not wrapped at all
+        | p => if fs.map (·.name) == ["field1"] && (p.getObjVal? "field1").toOption.isNone
+          then Json.mkObj [("field1", p)] else p
       object path (Schema.caseTypeName u c) payload
     | none =>
       addError s!"Unknown type {n}." path

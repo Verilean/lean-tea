@@ -112,7 +112,7 @@ def resolveHost (host : String) (port : UInt16) : IO (Array SocketAddress) := do
 /-! ## Wire I/O -/
 
 /-- Connect to the first address of `url.host` that accepts. -/
-private def connect (url : Url) : IO Socket.Client := do
+def connect (url : Url) : IO Socket.Client := do
   let addrs ← resolveHost url.host url.port
   let mut lastErr : IO.Error := IO.userError s!"HttpClient: cannot connect to {url.host}"
   for addr in addrs do
@@ -339,10 +339,7 @@ def request (method : Method) (url : Url)
   send s reqBytes
   let raw ← drainResponse (s.recv? 65536).block
   (s.shutdown).block
-  let (headBs, bodyBs) := splitHeadBody raw
-  let headStr := match String.fromUTF8? headBs with | some s => s | none => ""
-  let (status, hdrs) := parseHead headStr
-  return { status, headers := hdrs, body := bodyBs }
+  return parseResponse raw
 
 /-- `request` to an HTTP server listening on the Unix socket at
     `socketPath` (for example one started with

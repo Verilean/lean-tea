@@ -123,6 +123,10 @@ def liveSpecs : IO LSpec := do
   let url : Url := { host := "127.0.0.1", port, path := "/" }
   let resp ← try request .get url catch e => pure { status := 0, body := (toString e).toUTF8 }
   let served := match ← IO.wait task with | .ok _ => true | .error _ => false
+  let chunks := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n".toUTF8
+  let task ← IO.asTask (prio := .dedicated) (serveOnce server chunks)
+  let chunked ← try request .get url catch e => pure { status := 0, body := (toString e).toUTF8 }
+  discard <| IO.wait task
   let literal ← resolveHost "127.0.0.1" 80
   let short ← resolveHost "localhost" 80
   let viaDns ← lookupHost "localhost" 80
@@ -136,6 +140,7 @@ def liveSpecs : IO LSpec := do
   return group "HttpClient — live and DNS" [
     it "request over TCP, response in 1-byte sends"
       (resp.status == 200 && resp.header? "x-live" == some "yes" && resp.bodyText == "live body"),
+    it "a chunked body is put together" (chunked.bodyText == "hello world") chunked.bodyText,
     it "the server saw the client close"            served,
     it "an IPv4 literal is used as it is"
       (literal.size == 1 && literal[0]! == .v4 { addr := IPv4Addr.ofParts 127 0 0 1, port := 80 }),
