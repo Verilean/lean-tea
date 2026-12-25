@@ -123,8 +123,8 @@ partial def select (env : Env) (vars : Json) (sel : List Selection) :
   | .obj type field => do
     count
     let out ← (← collect env.frags (included vars) [type] sel).mapM fun f => do
-      if f.name == "__typename" then return (f.key, Json.str type)
-      return (f.key, ← select env vars f.sel (field f.name))
+      let v := if f.name == "__typename" then .json (.str type) else field f.name
+      return (f.key, ← select env vars f.sel v)
     return Json.mkObj out
 where
   count : StateT Nat (Except String) Unit := do
@@ -144,7 +144,7 @@ def plan (api : Api) (env : Env) (op : Operation) (vars : Json) : Except String 
   let root := rootName op.kind
   let roots := (api.roots.lookup root).getD []
   let step (f : CField) : StateT Nat (Except String) Step := do
-    if f.name == "__typename" then return .done f.key (.str root)
+    if f.name == "__typename" then return .done f.key (← select env vars [] (.json (.str root)))
     -- `validate` has let these two through, so they are allowed here
     if f.name == "__schema" then return .done f.key (← select env vars f.sel api.schemaVal)
     if f.name == "__type" then

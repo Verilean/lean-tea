@@ -268,6 +268,11 @@ def spec : IO LSpec := do
     s!"fragment c{i} on __Type \{ fields \{ type \{ ofType \{ {next}ofType \{ {next}} } } } } ") ++
     "fragment c9 on __Type { name }"
   let t0 ← IO.monoMsNow
+  -- one short name asked for under many others, on every field of every type
+  let typenames (n : Nat) := "{ __schema { types { fields { "
+    ++ " ".intercalate ((List.range n).map (s!"a{·}: __typename")) ++ " } } } }"
+  let names ← run (typenames 9000)
+  let fewer ← run (typenames 10)
   let deep := (← execute c circles).compress
   let deepMs := (← IO.monoMsNow) - t0
   let hidden := { c with introspection := false }
@@ -317,6 +322,8 @@ def spec : IO LSpec := do
     it "the query that tools send is answered whole" (hasSub all "\"queryType\":{\"name\":\"Query\"}" && !hasSub all "errors") all,
     it "introspection describes itself" (hasSub onOwnTypes "\"name\":\"ofType\"" && !hasSub onOwnTypes "errors"
         && hasSub all "{\"defaultValue\":\"false\",\"description\":null,\"name\":\"includeDeprecated\"") onOwnTypes,
+    it "__typename counts towards that limit as any value does"
+      (hasSub names "asks for more than" && !hasSub names "\"data\"" && hasSub fewer "\"data\""),
     it "a query that goes round in circles is stopped, not answered" (hasSub deep "asks for more than" && !hasSub deep "\"data\"")
       s!"{deepMs} ms: {deep.take 200}",
     it "it can run beside other fields, and is checked like them"
