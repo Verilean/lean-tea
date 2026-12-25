@@ -67,7 +67,7 @@ private def httpGet (url : String) : IO ClientResponse := do
 
 private def httpGetJson (url : String) : IO Json := do
   let resp ← httpGet url
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"comfyui GET {url}: {resp.status}\n{resp.bodyText}"
   match Json.parse resp.bodyText with
   | .ok j    => return j
@@ -317,7 +317,7 @@ def fetchImage (base filename subfolder type_ : String) : IO ByteArray := do
   let enc := LeanTea.Net.HttpClient.queryEncode
   let url := s!"{base}/view?filename={enc filename}&subfolder={enc subfolder}&type={enc type_}"
   let resp ← httpGet url
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"comfyui /view: {resp.status}"
   return resp.body
 

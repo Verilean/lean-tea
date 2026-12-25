@@ -555,7 +555,7 @@ def binary (idpPort : UInt16) : IO LSpec := do
     let cb ← httpGet s!"/oauth2/callback?{q}" [("session_login", st)]
     let s := setCookieOf cb "session"
     let echoed ← httpGet "/api/x" [("session", s)] spoofed
-    let r : Response := { status := ⟨echoed.status⟩, headers := echoed.headers, body := echoed.body }
+    let r : Response := { status := echoed.status, headers := echoed.headers, body := echoed.body }
     let out ← httpGet "/oauth2/sign_out" [("session", s)]
     let after ← httpGet "/api/x" [("session", s)]
     let _ ← child.kill
