@@ -453,9 +453,9 @@ def bridgeOnce (url : String) (token : Option String) (msg : String) : IO (Optio
     try
       let r ← post
       let body := r.bodyText.trimAscii.toString
-      if r.status == 204 then
+      if r.status == .noContent then
         return fail s!"{url} answered the request with no content (HTTP 204)"
-      if r.status != 200 then
+      if r.status != .ok then
         let detail := String.ofList (((body.splitOn "\n").head?.getD "").toList.take 200)
         return fail s!"{url} answered HTTP {r.status}: {detail}"
       match Json.parse body with
