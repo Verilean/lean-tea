@@ -126,6 +126,14 @@ def spec (topic : Topic Item) := group "GraphQL client in a browser" [
       ++ "{ data: { item: { id: 1, best: { __typename: 'ShapeStar' } } } }));"
       ++ " try { return await api.item({ id: 1 }) } catch (e) { return e.message } finally { window.fetch = f }")
     expect "case" (hasSub j.compress "ShapeStar is not a case") j
+  ,
+  -- of the test driver itself, and last because it takes the page away
+  it "waitFor waits while the page has no body yet" do
+    discard <| run ("document.body.remove(); setTimeout(() => { document.documentElement.append(document.createElement('body'));"
+      ++ " document.body.innerHTML = '<p id=late>late</p>' }, 300)")
+    waitFor "#late"
+    let missing ← try waitFor "#never" (timeoutMs := 200); pure "found" catch e => pure e
+    expect "never" (missing == "waitFor #never: timeout (200ms)") missing
 ]
 
 end GraphQLBrowserSpec
