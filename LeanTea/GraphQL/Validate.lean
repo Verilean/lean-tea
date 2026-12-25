@@ -1,6 +1,6 @@
 module
 
-public import LeanTea.GraphQL.Api
+public import LeanTea.GraphQL.Introspect
 public import LeanTea.GraphQL.Parse
 public import Std.Data.HashMap
 public import Std.Data.HashSet
@@ -102,11 +102,6 @@ partial def coerce (decls : List Decl) (ty : Ty) (j : Json) : Except String Json
 
 /-! ## The schema, as the rules below look at it -/
 
-structure FieldDef where
-  name : String
-  args : List Field := []
-  ty   : Ty
-
 structure Env where
   /-- The types of arguments. -/
   inputs : List Decl
@@ -118,8 +113,9 @@ structure Env where
 
 def Env.of (api : Api) (frags : List Fragment) : Env where
   inputs := api.argDecls
-  objs := api.roots.map (fun (n, fs) => (n, fs.map fun f => { f with })) ++
-    api.decls.flatMap fun d => d.objects.map fun (n, fs) =>
+  objs := api.roots.map (fun (n, fs) => (n, (fs.map fun f => { f with }) ++
+      if n == "Query" && api.introspection then metaFields else [])) ++
+    (if api.introspection then metaObjects else []) ++ api.decls.flatMap fun d => d.objects.map fun (n, fs) =>
       (n, (Schema.GraphQL.objectFields fs).map fun f => { f with })
   unions := api.decls.filterMap fun
     | .union n cs => some (n, cs.map (Schema.caseTypeName n ·.1))
