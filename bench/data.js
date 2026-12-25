@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798176636756,
+  "lastUpdate": 1798201016034,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -7308,6 +7308,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 139498,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "34d0c857560150172851811b24f92f95b3ef0a25",
+          "message": "Merge pull request #122 from Verilean/feat/graphql-browser-client\n\nGraphQL: a client for the browser from the same declarations",
+          "timestamp": "2026-12-25T21:13:19+09:00",
+          "tree_id": "612210842269bcd787d462c59a747c4a5113a501",
+          "url": "https://github.com/Verilean/lean-tea/commit/34d0c857560150172851811b24f92f95b3ef0a25"
+        },
+        "date": 1798201015577,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 1153,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 1093,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 1095,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 77007,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 77620,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 55994,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 89095,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 88784,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 64075,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 140786,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 141416,
             "unit": "RPS"
           }
         ]
