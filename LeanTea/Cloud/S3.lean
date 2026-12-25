@@ -46,6 +46,7 @@ namespace LeanTea.Cloud.S3
 
 open LeanTea.Auth (urlEncode)
 open LeanTea.Crypto
+open LeanTea.Net.Http (Status)
 open Lean (Json)
 
 /-! ## Config -/
@@ -239,7 +240,8 @@ def signRequest (cfg : Config) (method : LeanTea.Net.Http.Method) (key : String)
 /-! ## curl wrapper -/
 
 structure HttpResp where
-  status : Nat
+  /-- 0 if there was no answer. -/
+  status : Status
   body   : ByteArray
   /-- stdout from curl when something goes wrong (network, DNS). -/
   diag   : String := ""
@@ -272,9 +274,9 @@ private def curlSigned (r : SignedRequest) : IO HttpResp :=
     try IO.FS.removeFile bodyFile catch _ => pure ()
   let stdout := out.stdout
   let parts := stdout.splitOn "\n___STATUS:"
-  let status :=
+  let status : Status :=
     match parts with
-    | [_, codeS] => codeS.trimAscii.toString.toNat?.getD 0
+    | [_, codeS] => ⟨codeS.trimAscii.toString.toNat?.getD 0⟩
     | _ => 0
   let body ←
     try IO.FS.readBinFile outFile
@@ -286,11 +288,11 @@ private def curlSigned (r : SignedRequest) : IO HttpResp :=
 
 /-- `PUT /bucket/key`. Returns the HTTP status (200 / 201 on success). -/
 def putObject (cfg : Config) (key : String) (data : ByteArray)
-    (contentType : String := "application/octet-stream") : IO Nat := do
+    (contentType : String := "application/octet-stream") : IO Status := do
   let extra : List (String × String) := [("content-type", contentType)]
   let req ← signRequest cfg .put key (payload := data) (extraHeaders := extra)
   let resp ← curlSigned req
-  if resp.status < 200 || resp.status >= 300 then
+  if !resp.status.isSuccess then
     throw <| IO.userError s!"S3 putObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
   return resp.status
 
@@ -298,25 +300,25 @@ def putObject (cfg : Config) (key : String) (data : ByteArray)
 def getObject (cfg : Config) (key : String) : IO ByteArray := do
   let req ← signRequest cfg .get key
   let resp ← curlSigned req
-  if resp.status != 200 then
+  if resp.status != .ok then
     throw <| IO.userError s!"S3 getObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
   return resp.body
 
 /-- `DELETE /bucket/key`. Returns the HTTP status. -/
-def deleteObject (cfg : Config) (key : String) : IO Nat := do
+def deleteObject (cfg : Config) (key : String) : IO Status := do
   let req ← signRequest cfg .delete key
   let resp ← curlSigned req
-  if resp.status < 200 || resp.status >= 300 then
+  if !resp.status.isSuccess then
     throw <| IO.userError s!"S3 deleteObject {key}: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
   return resp.status
 
 /-- `HEAD /bucket/key`. Returns `some status` on 2xx, `none` on 404,
     throws on other errors. Useful for "does this object exist?". -/
-def headObject (cfg : Config) (key : String) : IO (Option Nat) := do
+def headObject (cfg : Config) (key : String) : IO (Option Status) := do
   let req ← signRequest cfg .head key
   let resp ← curlSigned req
-  if resp.status == 404 then return none
-  if resp.status < 200 || resp.status >= 300 then
+  if resp.status == .notFound then return none
+  if !resp.status.isSuccess then
     throw <| IO.userError s!"S3 headObject {key}: HTTP {resp.status}"
   return some resp.status
 
@@ -330,7 +332,7 @@ def listObjectsRaw (cfg : Config) (keyPrefix : String := "") : IO String := do
   let query := s!"list-type=2&prefix={urlEncode keyPrefix}"
   let req ← signRequest cfg .get "" query
   let resp ← curlSigned req
-  if resp.status != 200 then
+  if resp.status != .ok then
     throw <| IO.userError s!"S3 listObjects: HTTP {resp.status}\n{String.fromUTF8! resp.body}"
   return String.fromUTF8! resp.body
 

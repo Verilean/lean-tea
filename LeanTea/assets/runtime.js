@@ -215,6 +215,20 @@ document.addEventListener('click', e => {
   e.preventDefault()
   step(a.dataset.msg)
 })
+// A step's page may come in while a button is held down. The browser then
+// sends no click, since the element that was pressed is gone, and the
+// user's action would be lost. Click the one that took its place.
+let pressed = null
+document.addEventListener('mousedown', e => {
+  pressed = e.button === 0 ? e.target.closest('[data-msg]') : null
+}, true)
+document.addEventListener('mouseup', e => {
+  const was = pressed
+  pressed = null
+  if (e.button !== 0 || !was || was.isConnected || was.tagName === 'FORM') return
+  const now = e.target.closest('[data-msg]')
+  if (now && now.dataset.msg === was.dataset.msg) now.click()
+}, true)
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-msg]')
   if (!f) return

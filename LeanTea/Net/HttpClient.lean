@@ -5,6 +5,7 @@ public import Std.Async.DNS
 public import Std.Net
 public import LeanTea.Net.Transport
 public import LeanTea.Net.Method
+public import LeanTea.Net.Status
 
 public section
 
@@ -36,7 +37,7 @@ on the target URL's scheme. -/
 
 namespace LeanTea.Net.HttpClient
 
-export LeanTea.Net.Http (Method)
+export LeanTea.Net.Http (Method Status)
 
 open Std.Async
 open Std.Net
@@ -45,7 +46,8 @@ open Std.Async.TCP
 /-! ## Types -/
 
 structure Response where
-  status  : Nat
+  /-- 0 if the status line could not be read. -/
+  status  : Status
   /-- Header names are normalised to lowercase. -/
   headers : Array (String × String) := #[]
   body    : ByteArray := .empty
@@ -162,14 +164,14 @@ private def splitHeadBody (raw : ByteArray) : ByteArray × ByteArray :=
   | none     => (raw, .empty)
   | some cut => (raw.extract 0 cut, raw.extract (cut + 4) raw.size)
 
-private def parseHead (head : String) : Nat × Array (String × String) :=
+private def parseHead (head : String) : Status × Array (String × String) :=
   let lines := head.splitOn "\r\n"
   let status :=
     match lines with
     | s :: _ =>
       /- `HTTP/1.1 200 OK` → `200` -/
       match s.splitOn " " with
-      | _ :: code :: _ => code.toNat?.getD 0
+      | _ :: code :: _ => ⟨code.toNat?.getD 0⟩
       | _              => 0
     | []     => 0
   let headers := lines.tail.filterMap fun line =>
@@ -376,7 +378,7 @@ def postJsonUrl (rawUrl : String) (body : ByteArray)
 def postJsonText (rawUrl : String) (jsonBody : String)
     (extraHeaders : Array (String × String) := #[]) : IO String := do
   let resp ← postJsonUrl rawUrl jsonBody.toUTF8 extraHeaders
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"HttpClient: {rawUrl} returned {resp.status}\n{resp.bodyText}"
   return resp.bodyText
 

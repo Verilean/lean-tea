@@ -107,7 +107,7 @@ def requestUrl (method : LeanTea.Net.Http.Method) (rawUrl : String)
 /-- GET the body as text; throws on status ≥ 400. -/
 def getText (rawUrl : String) (headers : Array (String × String) := #[]) : IO String := do
   let r ← requestUrl .get rawUrl .empty headers
-  if r.status ≥ 400 then throw <| IO.userError s!"TlsClient GET {rawUrl}: HTTP {r.status}"
+  if r.status.isError then throw <| IO.userError s!"TlsClient GET {rawUrl}: HTTP {r.status}"
   return r.bodyText
 
 /-- POST a JSON body as `application/json`; returns the response body text. -/
@@ -115,7 +115,7 @@ def postJsonText (rawUrl jsonBody : String)
     (headers : Array (String × String) := #[]) : IO String := do
   let hs := #[("Content-Type", "application/json")] ++ headers
   let r ← requestUrl .post rawUrl jsonBody.toUTF8 hs
-  if r.status ≥ 400 then throw <| IO.userError s!"TlsClient POST {rawUrl}: HTTP {r.status}\n{r.bodyText}"
+  if r.status.isError then throw <| IO.userError s!"TlsClient POST {rawUrl}: HTTP {r.status}\n{r.bodyText}"
   return r.bodyText
 
 end LeanTea.Net.TlsClient
@@ -130,7 +130,7 @@ def fetchText (rawUrl : String) (headers : Array (String × String) := #[]) : IO
   else match LeanTea.Net.HttpClient.parseUrl rawUrl with
     | some url =>
       let r ← LeanTea.Net.HttpClient.request .get url .empty headers
-      if r.status ≥ 400 then throw <| IO.userError s!"fetchText {rawUrl}: HTTP {r.status}"
+      if r.status.isError then throw <| IO.userError s!"fetchText {rawUrl}: HTTP {r.status}"
       return r.bodyText
     | none => throw <| IO.userError s!"fetchText: unsupported URL: {rawUrl}"
 

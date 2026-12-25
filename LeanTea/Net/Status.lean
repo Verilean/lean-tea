@@ -101,8 +101,18 @@ def isClientError (s : Status) : Bool := 400 ≤ s.code && s.code < 500
 /-- 5xx. -/
 def isServerError (s : Status) : Bool := 500 ≤ s.code && s.code < 600
 
+/-- 4xx, 5xx and anything above. -/
+def isError (s : Status) : Bool := 400 ≤ s.code
+/-- 1xx: another response follows (after `101`, another protocol does). -/
+def isInformational (s : Status) : Bool := 100 ≤ s.code && s.code < 200
+
 /-- `204`, `304` and every 1xx carry no body (RFC 9110 §6.4.1). -/
 def forbidsBody (s : Status) : Bool := s.code < 200 || s.code == 204 || s.code == 304
+
+instance : LT Status := ⟨fun a b => a.code < b.code⟩
+instance : LE Status := ⟨fun a b => a.code ≤ b.code⟩
+instance (a b : Status) : Decidable (a < b) := inferInstanceAs (Decidable (a.code < b.code))
+instance (a b : Status) : Decidable (a ≤ b) := inferInstanceAs (Decidable (a.code ≤ b.code))
 
 instance : ToString Status := ⟨fun s => toString s.code⟩
 

@@ -116,7 +116,7 @@ def forward (up : Upstream) (g : GateConfig) (user : Option User) (req : Request
     let headers := r.headers.filter fun (k, _) =>
       let n := k.toLower
       !hopByHop.contains n && n != "content-length"
-    return { status := ⟨r.status⟩, headers, body }
+    return { status := r.status, headers, body }
   catch e =>
     IO.eprintln s!"auth proxy: upstream {up.host}:{up.port}: {e}"
     return Response.text .badGateway "upstream unavailable\n"
@@ -334,7 +334,7 @@ private def unsafeMethod (m : Net.Http.Method) : Bool :=
     bytes read past it. -/
 private structure Head where
   statusLine : String
-  status  : Nat
+  status  : Status
   lines   : List String
   rest    : ByteArray
 
@@ -349,7 +349,7 @@ private partial def readHead (up : LeanTea.Net.Transport) (deadline : Nat) (acc 
     | statusLine :: lines =>
       unless statusLine.startsWith "HTTP/1." do return none
       let some code := ((statusLine.splitOn " ").drop 1).head?.bind (·.toNat?) | return none
-      return some { statusLine, status := code, lines, rest := acc.extract (h + 4) acc.size }
+      return some { statusLine, status := ⟨code⟩, lines, rest := acc.extract (h + 4) acc.size }
     | [] => return none
   | none =>
     if acc.size > maxHeadBytes then return none
@@ -363,8 +363,8 @@ private partial def readHead (up : LeanTea.Net.Transport) (deadline : Nat) (acc 
     possibly in the bytes already read. -/
 private partial def finalHead (up client : LeanTea.Net.Transport) (upgrade : Bool) (deadline : Nat)
     (h : Head) : IO (Option Head) := do
-  if h.status < 100 || h.status ≥ 200 || (upgrade && h.status == 101) then return some h
-  if h.status == 101 then return none  -- switching protocols that were not asked for
+  if !h.status.isInformational || (upgrade && h.status == .switchingProtocols) then return some h
+  if h.status == .switchingProtocols then return none  -- switching protocols that were not asked for
   let name (l : String) := ((l.splitOn ":").headD "").trimAscii.toString.toLower
   let kept := h.lines.filter fun l => !["connection", "keep-alive"].contains (name l)
   client.send (h.statusLine ++ "\r\n" ++ String.join (kept.map (· ++ "\r\n")) ++ "\r\n").toUTF8
@@ -462,10 +462,10 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
     -- line, so a broken final one can only end the connection.
     let some h ← finalHead up client upgrade deadline first
       | IO.eprintln s!"auth proxy: upstream {target.describe}: no final response"
-        if first.status ≥ 100 && first.status < 200 && !(upgrade && first.status == 101) then return
+        if first.status.isInformational && !(upgrade && first.status == .switchingProtocols) then return
         return ← answer client (Response.text .badGateway "upstream sent no response\n")
     let name (l : String) := ((l.splitOn ":").headD "").trimAscii.toString.toLower
-    if upgrade && h.status == 101 then
+    if upgrade && h.status == .switchingProtocols then
       -- The upgrade answer passes as is; from here on it is a tunnel.
       client.send (("HTTP/1.1 101 Switching Protocols\r\n" ++
         String.join (h.lines.map (· ++ "\r\n")) ++ "\r\n").toUTF8 ++ h.rest)
@@ -501,7 +501,7 @@ def relay (cfg : Config) (g : GateConfig) (user : Option User) (target : Target)
       let length := h.lines.findSome? fun l =>
         if name l == "content-length" then ((l.splitOn ":").getD 1 "").trimAscii.toString.toNat?
         else none
-      let noBody := req.method == .head || h.status == 204 || h.status == 304
+      let noBody := req.method == .head || h.status.forbidsBody
       let limit := if noBody then some 0 else length
       let first := match limit with
         | some n => h.rest.extract 0 n
