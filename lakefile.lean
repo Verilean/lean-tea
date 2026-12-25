@@ -119,7 +119,7 @@ lean_lib Examples where
     `Tests.PureSpec,
     `Tests.AuthSpec,
     `Tests.TuiSpec,
-    `Tests.TypedRpcApi,
+    `Tests.TypedRpcApi, `Tests.GraphQLClientApi,
     `AuthIdp.Serve,
     `StateMachine.Order
   ]
