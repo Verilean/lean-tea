@@ -6,6 +6,7 @@ public import Lean.Data.Json
 public import Lean.Data.Json.FromToJson
 public import LeanTea.Net.Method
 public import LeanTea.Net.Status
+public import LeanTea.Net.MediaType
 
 public section
 
@@ -52,14 +53,14 @@ structure Response where
 
 def Response.text (status : Status) (body : String) : Response := {
   status,
-  headers := #[("content-type", "text/plain; charset=utf-8")],
+  headers := #[MediaType.text.header],
   body := body.toUTF8
 }
 
 def Response.html (status : Status) (body : String) (extra : Array (String × String) := #[])
   : Response := {
   status,
-  headers := #[("content-type", "text/html; charset=utf-8")] ++ extra,
+  headers := #[MediaType.html.header] ++ extra,
   body := body.toUTF8
 }
 
@@ -73,7 +74,7 @@ def Response.serverError (msg : String) : Response := .text .internalServerError
     handler author's. -/
 def Response.json (status : Status) (body : Json) : Response := {
   status,
-  headers := #[("content-type", "application/json; charset=utf-8")],
+  headers := #[MediaType.json.header],
   body := body.compress.toUTF8
 }
 
@@ -159,7 +160,7 @@ def Response.redirect (location : String) : Response :=
   let safe := location.replace "\r" "" |>.replace "\n" "" |>.replace "\u0000" ""
   {
     status := .found,
-    headers := #[("location", safe), ("content-type", "text/plain; charset=utf-8")],
+    headers := #[("location", safe), MediaType.text.header],
     body := "redirecting...\n".toUTF8
   }
 
@@ -183,6 +184,12 @@ def Response.clearCookie (r : Response) (name : String) (secure := false) : Resp
 
 def Request.header? (r : Request) (name : String) : Option String :=
   r.headers.findSome? (fun (k, v) => if k == name.toLower then some v else none)
+
+/-- What the body is, if a `Content-Type` header says so in a form that
+    parses. Compare with `is`, which passes over a `charset`:
+    `req.mediaType?.any (·.is .json)`. -/
+def Request.mediaType? (r : Request) : Option MediaType :=
+  (r.header? "content-type").bind MediaType.parse?
 
 /-- Look up a cookie by name from the `Cookie` request header. -/
 def Request.cookie? (r : Request) (name : String) : Option String := do

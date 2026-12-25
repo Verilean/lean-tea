@@ -723,6 +723,11 @@ lean_exe auth_proxy where
   srcDir := "examples"
   root := `AuthProxy.Main
 
+/-- gRPC services over gRPC-Web, and the `.proto` file of a service. -/
+lean_exe grpc_spec where
+  srcDir := "examples"
+  root := `Tests.GrpcSpec
+
 /-- WebSocket echo server used by `websocket_spec` (spawned as a subprocess). -/
 lean_exe ws_echo_serve where
   srcDir := "examples"

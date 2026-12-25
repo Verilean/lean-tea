@@ -25,7 +25,7 @@ namespace BreezehollowServe
 
 def jsResponse (js : String) : Response := {
   status := .ok,
-  headers := #[("content-type", "application/javascript; charset=utf-8"), ("cache-control", "no-store")],
+  headers := #[MediaType.javascript.header, ("cache-control", "no-store")],
   body := js.toUTF8 }
 
 def handler (pageProv : Template.Provider) (world : IO (String × Bool)) : Handler := fun req => do
@@ -40,7 +40,7 @@ def handler (pageProv : Template.Provider) (world : IO (String × Bool)) : Handl
   | "/heroine.glb" =>
     let bytes ← IO.FS.readBinFile (← Breezehollow.findFile "heroine.glb")
     return { status := .ok,
-             headers := #[("content-type", "model/gltf-binary"), ("cache-control", "no-cache")],
+             headers := #[(MediaType.mk "model" "gltf-binary" []).header, ("cache-control", "no-cache")],
              body := bytes }
   | "/favicon.ico" => return { status := .noContent }
   | _ => return Response.notFound

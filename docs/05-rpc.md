@@ -150,9 +150,34 @@ generates a client the same way but performs no type-checking — prefer
 
 ## Scope
 
-This is intentionally narrow. If you want gRPC, use gRPC. If you want
-GraphQL, use GraphQL. `LeanTea.Rpc.Typed` is the "one typed declaration
-drives the wire" pattern for the common REST-shaped case.
+This is intentionally narrow. `LeanTea.Rpc.Typed` is the "one typed
+declaration drives the wire" pattern for the common REST-shaped case.
+
+## gRPC
+
+`LeanTea.Grpc` serves the same kind of function to gRPC clients. The
+messages are Lean types, and the service gives the `.proto` file that
+clients in other languages are generated from:
+
+```lean
+structure HelloRequest where name : String deriving Schema, Protobuf
+structure HelloReply where message : String deriving Schema, Protobuf
+
+def greeter : Grpc.Service where
+  package := "demo"
+  name := "Greeter"
+  methods := [
+    .unary "SayHello" fun (r : HelloRequest) => do
+      if r.name.isEmpty then throw <| Grpc.fail .invalidArgument "who?"
+      return ({ message := s!"Hello, {r.name}" } : HelloReply) ]
+
+-- greeter.proto : Except String String
+-- greeter.handler next : Handler, serving POST /demo.Greeter/SayHello
+```
+
+It speaks gRPC-Web, which works over HTTP/1.1 and from a browser. Plain
+gRPC needs HTTP/2, so a client that speaks only that needs a proxy in
+front. Streaming and compressed messages are not supported.
 
 ## JSON-RPC sibling
 

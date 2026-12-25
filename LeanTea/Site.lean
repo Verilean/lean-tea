@@ -304,17 +304,8 @@ def build (cfg : Config) (extra : List Page := []) : IO Result := do
 
 /-! ## Dev server -/
 
-def contentType (path : String) : String :=
-  let lc := path.toLower
-  let table : List (String × String) := [
-    (".html", "text/html; charset=utf-8"), (".css", "text/css; charset=utf-8"),
-    (".js", "application/javascript; charset=utf-8"), (".mjs", "application/javascript; charset=utf-8"),
-    (".json", "application/json; charset=utf-8"), (".xml", "application/xml; charset=utf-8"),
-    (".txt", "text/plain; charset=utf-8"), (".md", "text/markdown; charset=utf-8"),
-    (".svg", "image/svg+xml"), (".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"),
-    (".gif", "image/gif"), (".webp", "image/webp"), (".ico", "image/x-icon"), (".wasm", "application/wasm"),
-    (".woff2", "font/woff2"), (".woff", "font/woff"), (".pdf", "application/pdf")]
-  (table.find? (fun (ext, _) => lc.endsWith ext)).map (·.2) |>.getD "application/octet-stream"
+/-- The `Content-Type` of a file, by the end of its name. -/
+def contentType (path : String) : String := toString (LeanTea.Net.Http.MediaType.ofPath path)
 
 /-- Newest modification time under `dir` (including `_layouts`). -/
 partial def newestMtime (dir : System.FilePath) : IO Int := do
@@ -345,9 +336,9 @@ def serve (cfg : Config) (port : UInt16 := 8080) (host : String := "127.0.0.1")
     unless ← path.pathExists do
       let nf := cfg.outDir / "404.html"
       if ← nf.pathExists then
-        return { status := .notFound, headers := #[("content-type", "text/html; charset=utf-8")], body := ← IO.FS.readBinFile nf }
+        return { status := .notFound, headers := #[LeanTea.Net.Http.MediaType.html.header], body := ← IO.FS.readBinFile nf }
       return LeanTea.Net.Http.Response.text .notFound "not found"
-    return { status := .ok, headers := #[("content-type", contentType path.toString), ("cache-control", "no-cache")],
+    return { status := .ok, headers := #[(LeanTea.Net.Http.MediaType.ofPath path.toString).header, ("cache-control", "no-cache")],
              body := ← IO.FS.readBinFile path }
   IO.eprintln s!"site: serving {cfg.outDir} at http://{host}:{port}/ (rebuilds on change)"
   LeanTea.Net.Server.serve port host handler

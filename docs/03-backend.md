@@ -70,6 +70,11 @@ def handler (pageProv : Template.Provider) (store : Store) (devMode : Bool)
 Every clause is one function from a `Request` to a `Response` — no
 middleware stack, no implicit context.
 
+`req.mediaType?` is the `Content-Type` as a `MediaType`; compare it with
+`req.mediaType?.any (·.is .json)`, which passes over a `charset`. A response
+says its own with `headers := #[MediaType.png.header]`, and
+`MediaType.ofPath` picks one from a file name.
+
 `req.method` is a `LeanTea.Net.Http.Method` (`.get`, `.post`, … and the
 WebDAV methods), not a string: a route for `"Get"` or `"post"` would
 compile and never match, while `.gett` does not compile. A method the type

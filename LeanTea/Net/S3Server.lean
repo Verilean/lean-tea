@@ -115,7 +115,7 @@ def iso8601 (secs : Int) : String :=
 /-! ## Responses -/
 
 def xmlResp (status : Status) (body : String) (extra : Array (String × String) := #[]) : Response :=
-  { status, headers := #[("content-type", "application/xml")] ++ extra,
+  { status, headers := #[MediaType.xml.bare.header] ++ extra,
     body := ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" ++ body).toUTF8 }
 
 def s3Error (status : Status) (code msg : String) (resource : String := "") : Response :=
@@ -241,7 +241,7 @@ def listObjs (cfg : Config) (b pfx : String) : IO (Array ObjInfo) := do
 
 /-! ## Handler -/
 
-def health : Response := { status := .ok, headers := #[("content-type", "text/plain")], body := "ok".toUTF8 }
+def health : Response := { status := .ok, headers := #[MediaType.text.bare.header], body := "ok".toUTF8 }
 
 def handler (cfg : Config) : Handler := fun req => do
   if req.path == "/health" || req.path == "/minio/health/live" then return health
