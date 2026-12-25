@@ -1,6 +1,7 @@
 module
 
 public import LeanTea.GraphQL.Ast
+public import LeanTea.GraphQL.Source
 public import LeanTea.Schema
 
 public section
@@ -15,8 +16,8 @@ namespace LeanTea.GraphQL
 open Lean (Json)
 open LeanTea.Schema (Ty Decl Field)
 
-/-- A field of `Query` or `Mutation`. -/
-structure RootField where
+/-- What the schema says of a root field. -/
+structure FieldSpec where
   name  : String
   args  : List Field := []
   /-- The declarations the arguments refer to. -/
@@ -24,10 +25,20 @@ structure RootField where
   ty    : Ty
   /-- The declarations `ty` refers to (`Schema.decls`). -/
   decls : List Decl := []
+
+/-- A field of `Query` or `Mutation`. -/
+structure RootField extends FieldSpec where
   /-- Takes the arguments as one object, already checked against `args`.
       It refuses bad ones here, before any field of the request runs; an
       error while running is one the `IO` action throws. -/
   run   : Json → Except String (IO Json)
+
+/-- The arguments that are the fields of the structure `α`, and the
+    declarations they refer to. -/
+private def argsOf (α : Type) [Schema α] : List Field × List Decl :=
+  match Schema.decls α with
+  | .record _ fs :: ds => (fs, ds)
+  | ds => ([], ds.drop 1)
 
 namespace RootField
 
@@ -42,10 +53,8 @@ namespace RootField
 def typed [Lean.FromJson α] [Schema α] [Lean.ToJson β] [Schema β]
     (name : String) (f : α → IO β) : RootField where
   name
-  args := match Schema.decls α with
-    | .record _ fs :: _ => fs
-    | _ => []
-  argDecls := (Schema.decls α).drop 1
+  args := (argsOf α).1
+  argDecls := (argsOf α).2
   ty := Schema.ty β
   decls := Schema.decls β
   run j := do
@@ -61,10 +70,45 @@ def const [Lean.ToJson β] [Schema β] (name : String) (act : IO β) : RootField
 
 end RootField
 
+/-- A field of `Subscription`: it gives a value again and again. -/
+structure StreamField extends FieldSpec where
+  /-- Takes the arguments as `RootField.run` does, and starts a stream. -/
+  start : Json → Except String (IO (Source Json))
+
+namespace StreamField
+
+/-- A subscription whose arguments are the fields of the structure `α`:
+
+    ```lean
+    .typed "messages" fun (a : RoomArgs) => (room a.id).subscribe
+    ```
+    with `room a.id` a `Topic`. -/
+def typed [Lean.FromJson α] [Schema α] [Lean.ToJson β] [Schema β]
+    (name : String) (f : α → IO (Source β)) : StreamField where
+  name
+  args := (argsOf α).1
+  argDecls := (argsOf α).2
+  ty := Schema.ty β
+  decls := Schema.decls β
+  start j := do
+    let a ← Lean.FromJson.fromJson? j
+    return do return (← f a).map Lean.toJson
+
+/-- A subscription without arguments. -/
+def const [Lean.ToJson β] [Schema β] (name : String) (act : IO (Source β)) : StreamField where
+  name
+  ty := Schema.ty β
+  decls := Schema.decls β
+  start _ := return do return (← act).map Lean.toJson
+
+end StreamField
+
 /-- The operations a server offers. -/
 structure Api where
   query    : List RootField
   mutation : List RootField := []
+  /-- Served over a WebSocket (`GraphQL.router`). -/
+  subscription : List StreamField := []
   /-- Whether `__schema` and `__type` may be asked. Turning it off hides the
       schema from tools and the curious; it does not protect any field. -/
   introspection : Bool := true
@@ -94,19 +138,23 @@ where
 
 namespace Api
 
-def roots (api : Api) : List (String × List RootField) :=
-  [("Query", api.query)] ++ if api.mutation.isEmpty then [] else [("Mutation", api.mutation)]
+/-- The root types and their fields; `Mutation` and `Subscription` only if
+    they have any. -/
+def roots (api : Api) : List (String × List FieldSpec) :=
+  [("Query", api.query.map (·.toFieldSpec))] ++
+    [("Mutation", api.mutation.map (·.toFieldSpec)),
+     ("Subscription", api.subscription.map (·.toFieldSpec))].filter (!·.2.isEmpty)
 
 /-- The types of results. -/
 def decls (api : Api) : List Decl :=
-  Schema.uniqueDecls ((api.query ++ api.mutation).flatMap (·.decls))
+  Schema.uniqueDecls (api.roots.flatMap fun (_, fs) => fs.flatMap (·.decls))
 
 /-- The types of arguments. -/
 def argDecls (api : Api) : List Decl :=
-  Schema.uniqueDecls ((api.query ++ api.mutation).flatMap (·.argDecls))
+  Schema.uniqueDecls (api.roots.flatMap fun (_, fs) => fs.flatMap (·.argDecls))
 
-private def rootType (inputs : List Decl) (name : String) (fs : List RootField) : String :=
-  let field (f : RootField) :=
+private def rootType (inputs : List Decl) (name : String) (fs : List FieldSpec) : String :=
+  let field (f : FieldSpec) :=
     let args := if f.args.isEmpty then ""
       else "(" ++ ", ".intercalate (f.args.map fun a => s!"{a.name}: {inputRef inputs a.ty}") ++ ")"
     s!"  {f.name}{args}: {Schema.GraphQL.ty f.ty}\n"

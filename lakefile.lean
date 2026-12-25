@@ -681,6 +681,12 @@ lean_exe graphql_spec where
   srcDir := "examples"
   root := `Tests.GraphQLSpec
 
+/-- GraphQL subscriptions over a WebSocket, against a server in the same
+    process. -/
+lean_exe graphql_ws_spec where
+  srcDir := "examples"
+  root := `Tests.GraphQLWsSpec
+
 /-- `deriving Protobuf`: the proto3 binary format, against `protoc`'s bytes. -/
 lean_exe protobuf_spec where
   srcDir := "examples"

@@ -240,9 +240,11 @@ partial def recvText (c : Conn) : IO String := do
   match opcode with
   | 0x1 => return String.fromUTF8! bytes
   | 0x8 =>
-    /- Close. Empty payload acceptable; signal as a thrown error so
-       callers can clean up. -/
-    throw <| IO.userError "websocket: server closed connection"
+    /- Close. Empty payload acceptable; signal as a thrown error, with the
+       code and reason if there are any, so callers can clean up. -/
+    let why := if bytes.size < 2 then ""
+      else s!" ({bytes[0]!.toNat * 256 + bytes[1]!.toNat} {(String.fromUTF8? (bytes.extract 2 bytes.size)).getD ""})"
+    throw <| IO.userError s!"websocket: server closed connection{why}"
   | 0x9 =>
     /- Ping. Echo a pong with the same payload and recurse to wait
        for the real text frame. -/

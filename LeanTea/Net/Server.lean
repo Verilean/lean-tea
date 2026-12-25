@@ -201,7 +201,7 @@ private partial def handleConnLoop (handler : Handler) (ws : WebSocketServer.Rou
         else pure none
       | none => pure none
     match upgrade? with
-    | some (req, .ok session) => WebSocketServer.run client req next session
+    | some (req, .ok session protocol) => WebSocketServer.run client req next session (protocol := protocol)
     | some (_, .error resp) =>
       client.send (annotateConnection resp true).toBytes
     | none =>
