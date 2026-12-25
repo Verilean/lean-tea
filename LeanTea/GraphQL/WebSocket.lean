@@ -36,8 +36,12 @@ private structure Running where
   stop   : IO.Ref (IO Unit)
 
 private structure State where
-  serial : Nat := 0
-  ops    : Std.HashMap String Running := {}
+  serial  : Nat := 0
+  /-- The operations the client still wants to hear of. -/
+  ops     : Std.HashMap String Running := {}
+  /-- Threads at work. One whose operation the client has completed counts
+      until it is done: a resolver cannot be interrupted. -/
+  workers : Nat := 0
 
 structure Options where
   /-- Looks at the request that opened the connection and the payload of
@@ -46,7 +50,9 @@ structure Options where
   accept : Request → Json → IO Bool := fun _ _ => pure true
   /-- How long the client may take for `connection_init`. -/
   initTimeoutMs : Nat := 10000
-  /-- How many operations a connection may have at once. Each has a thread. -/
+  /-- How many operations a connection may have at once; one more gets an
+      `error`. Each has a thread. An operation that the client completes
+      counts until its resolver returns. -/
   maxOperations : Nat := 100
   /-- A client that takes nothing in for this long is dropped. -/
   sendTimeoutMs : Nat := 30000
@@ -54,31 +60,71 @@ structure Options where
 private def message (type : String) (fields : List (String × Json) := []) : String :=
   (Json.mkObj (("type", .str type) :: fields)).compress
 
-/-- Run one operation and send what it gives. `finish` says whether the
-    operation was still running, and ends it; only then may its last
-    message go out. -/
+private def message' (id type : String) (payload : Option Json := none) : String :=
+  message type ([("id", .str id)] ++ (payload.map (("payload", ·))).toList)
+
+private def errorMessage (id why : String) : String :=
+  message' id "error" (some (.arr #[Json.mkObj [("message", .str why)]]))
+
+/-- Run one operation and send what it gives, all but its last message:
+    that is the result. -/
 private partial def serveOp (api : Api) (conn : WebSocketServer.Conn) (id query : String) (vars : Json)
-    (opName : Option String) (op : Running) (running finish : IO Bool) : IO Unit := do
-  let send (type : String) (payload : Option Json) : IO Unit :=
-    conn.sendText (message type ([("id", .str id)] ++ (payload.map (("payload", ·))).toList))
-  let fail (e : String) : IO Unit := do
-    if ← finish then send "error" (some (.arr #[Json.mkObj [("message", .str e)]]))
-  let rec pump (s : Source Json) : IO Unit := do
-    match ← s.next.toBaseIO with
-    | .error e => fail (toString e)
-    | .ok none => if ← finish then send "complete" none
-    | .ok (some r) => if ← running then do send "next" (some r); pump s
+    (opName : Option String) (op : Running) (running : IO Bool) : IO String := do
+  let next (r : Json) : IO Unit := do if ← running then conn.sendText (message' id "next" (some r))
+  let done := message' id "complete"
+  let rec pump (s : Source Json) : IO String := do
+    unless ← running do return done
+    match ← s.next with
+    | none => return done
+    | some r => next r; pump s
   match ← request api query vars opName with
-  | .error e => fail e
-  | .ok (.once r) => if ← running then do
-      send "next" (some r)
-      if ← finish then send "complete" none
+  | .error e => return errorMessage id e
+  | .ok (.once r) => next r; return done
   | .ok (.stream s) =>
     try
+      -- `pump` looks first whether the client has stopped it before there
+      -- was a stream to stop
       op.stop.set s.close
-      -- the client may have stopped it before there was a stream to stop
-      if ← running then pump s
+      pump s
     finally s.close
+
+/-- A member that is an object or null, or not there. -/
+private def object? (j : Json) (k : String) : Except String (Option Json) :=
+  match j.getObjVal? k with
+  | .ok (.obj o) => .ok (some (.obj o))
+  | .ok .null | .error _ => .ok none
+  | .ok _ => .error s!"{k} must be an object"
+
+/-- What a client may say. -/
+private inductive ClientMessage where
+  | init (payload : Option Json)
+  | ping (payload : Option Json)
+  | pong
+  | subscribe (id query : String) (vars : Json) (opName : Option String)
+  | complete (id : String)
+
+private def ClientMessage.parse (t : String) : Except String ClientMessage := do
+  let j ← (Json.parse t).mapError fun _ => "The message is not JSON"
+  unless j matches .obj _ do throw "The message is not an object"
+  let id : Except String String := match j.getObjVal? "id" with
+    | .ok (.str s) => if s.isEmpty then throw "id is empty" else pure s
+    | _ => throw "id must be a string"
+  match j.getObjVal? "type" with
+  | .ok (.str "connection_init") => return .init (← object? j "payload")
+  | .ok (.str "ping") => return .ping (← object? j "payload")
+  | .ok (.str "pong") => discard <| object? j "payload"; return .pong
+  | .ok (.str "complete") => return .complete (← id)
+  | .ok (.str "subscribe") =>
+    let id ← id
+    let some p ← object? j "payload" | throw "subscribe needs a payload"
+    let .ok (.str query) := p.getObjVal? "query" | throw "query must be a string"
+    let opName ← match p.getObjVal? "operationName" with
+      | .ok (.str n) => pure (some n)
+      | .ok .null | .error _ => pure none
+      | .ok _ => throw "operationName must be a string"
+    discard <| object? p "extensions"
+    return .subscribe id query ((← object? p "variables").getD .null) opName
+  | _ => throw "Unknown type of message"
 
 /-- Serve one connection. -/
 partial def session (api : Api) (opts : Options := {}) : WebSocketServer.Session := fun conn => do
@@ -86,27 +132,35 @@ partial def session (api : Api) (opts : Options := {}) : WebSocketServer.Session
   let state ← Std.Mutex.new ({} : State)
   let running (id : String) (serial : Nat) : IO Bool :=
     state.atomically do return (← get).ops[id]?.any (·.serial == serial)
-  let finish (id : String) (serial : Nat) : IO Bool :=
+  let ended ← Std.Condvar.new
+  -- The lock is held while `last` goes out, so a client that has read it
+  -- finds the id and the place free.
+  let release (id : String) (serial : Nat) (last : String) : IO Unit := do
     state.atomically do
-      let was := (← get).ops[id]?.any (·.serial == serial)
-      if was then modify fun s => { s with ops := s.ops.erase id }
-      return was
+      let s ← get
+      let was := s.ops[id]?.any (·.serial == serial)
+      set { s with workers := s.workers - 1, ops := if was then s.ops.erase id else s.ops }
+      -- it fails when the connection is gone, and there is no one to tell
+      if was then discard (conn.sendText last).toBaseIO
+    ended.notifyAll
   let subscribe (id query : String) (vars : Json) (opName : Option String) : IO Unit := do
     let stop ← IO.mkRef (pure () : IO Unit)
-    let added : Except (Nat × String) Running ← state.atomically do
+    let added : Except (IO Unit) Running ← state.atomically do
       let s ← get
-      if s.ops.contains id then return .error (4409, s!"Subscriber for {id.take 40} already exists")
-      if s.ops.size ≥ opts.maxOperations then return .error (4429, "Too many operations")
+      if s.ops.contains id then
+        return .error (conn.close 4409 s!"Subscriber for {id.take 20} already exists")
+      if s.workers ≥ opts.maxOperations then
+        return .error (conn.sendText (errorMessage id "Too many operations are running."))
       let op : Running := { serial := s.serial, stop }
-      set { serial := s.serial + 1, ops := s.ops.insert id op : State }
+      set { serial := s.serial + 1, ops := s.ops.insert id op, workers := s.workers + 1 : State }
       return .ok op
     match added with
-    | .error (code, why) => conn.close code why
+    | .error refuse => refuse
     | .ok op =>
-      let run := serveOp api conn id query vars opName op (running id op.serial) (finish id op.serial)
       discard <| IO.asTask (prio := .dedicated) do
-        -- it fails when the connection is gone, and there is no one to tell
-        try run catch _ => discard (finish id op.serial)
+        let last ← try serveOp api conn id query vars opName op (running id op.serial)
+          catch e => pure (errorMessage id (toString e))
+        release id op.serial last
   let complete (id : String) : IO Unit := do
     let op ← state.atomically do
       let s ← get
@@ -118,42 +172,39 @@ partial def session (api : Api) (opts : Options := {}) : WebSocketServer.Session
       stop
     | none => pure ()
   let rec loop (deadline : Nat) (ready : Bool) : IO Unit := do
-    let bad (why : String) : IO Unit := conn.close 4400 why
     match ← conn.recv deadline with
     | none => unless ← conn.isClosed do conn.close 4408 "Connection initialisation timeout"
-    | some (.binary _) => bad "Messages are text"
+    | some (.binary _) => conn.close 4400 "Messages are text"
     | some (.text t) =>
-      let .ok j := Json.parse t | bad "The message is not JSON"
-      let str (k : String) := (j.getObjValAs? String k).toOption
-      let payload := j.getObjVal? "payload" |>.toOption
-      match str "type" with
-      | some "connection_init" =>
+      match ClientMessage.parse t with
+      | .error why => conn.close 4400 why
+      | .ok (.init payload) =>
         if ready then conn.close 4429 "Too many initialisation requests"
         else if ← opts.accept conn.request (payload.getD .null) then
           conn.sendText (message "connection_ack")
           loop 0 true
         else conn.close 4403 "Forbidden"
-      | some "ping" => conn.sendText (message "pong" (payload.map (("payload", ·))).toList); loop deadline ready
-      | some "pong" => loop deadline ready
-      | some "subscribe" =>
+      | .ok (.ping payload) =>
+        conn.sendText (message "pong" (payload.map (("payload", ·))).toList)
+        loop deadline ready
+      | .ok .pong => loop deadline ready
+      | .ok (.subscribe id query vars opName) =>
         unless ready do return ← conn.close 4401 "Unauthorized"
-        let some id := (str "id").filter (!·.isEmpty) | bad "subscribe needs an id"
-        let some p := payload | bad "subscribe needs a payload"
-        let .ok query := p.getObjValAs? String "query" | bad "The payload has no query"
-        subscribe id query ((p.getObjVal? "variables").toOption.getD .null)
-          (p.getObjValAs? String "operationName").toOption
-        loop deadline ready
-      | some "complete" =>
-        let some id := str "id" | bad "complete needs an id"
-        complete id
-        loop deadline ready
-      | _ => bad "Unknown type of message"
+        subscribe id query vars opName
+        unless ← conn.isClosed do loop deadline ready
+      | .ok (.complete id) => complete id; loop deadline ready
   try loop ((← IO.monoMsNow) + opts.initTimeoutMs) false
   finally
     let ops ← state.atomically <| modifyGet fun s => (s.ops.toList, { s with ops := {} })
     for (_, op) in ops do
       let stop ← op.stop.get
       try stop catch _ => pure ()
+    conn.close
+    conn.io.close
+    -- The connection counts towards the server's `maxConnections` until its
+    -- last resolver returns, or connecting again and again would get round
+    -- `maxOperations`.
+    state.atomicallyOnce ended (return (← get).workers == 0) (pure ())
 
 end Ws
 

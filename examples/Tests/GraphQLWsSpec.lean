@@ -35,8 +35,21 @@ partial def inRoom (room : String) (s : Source Message) : Source Message where
     | none => return none
   close := s.close
 
-def chat (messages : Topic Message) : Api where
-  query := [.const "hello" (pure "hi")]
+/-- Resolvers that wait until `opened` is set, and how many are waiting. -/
+structure Gate where
+  opened  : IO.Ref Bool
+  waiting : IO.Ref Nat
+
+partial def Gate.wait (g : Gate) : IO Nat := do
+  g.waiting.modify (· + 1)
+  let rec go : IO Unit := do
+    unless ← g.opened.get do IO.sleep 5; go
+  go
+  g.waiting.modify (· - 1)
+  return 1
+
+def chat (messages : Topic Message) (gate : Gate) : Api where
+  query := [.const "hello" (pure "hi"), .const "wait" gate.wait]
   mutation := [.typed "say" fun (m : Message) => do messages.publish m; pure m]
   subscription := [
     .typed "messages" fun (a : RoomArgs) => return inRoom a.room (← messages.subscribe),
@@ -45,6 +58,7 @@ def chat (messages : Topic Message) : Api where
     .const "breaks" (do
       let s ← Source.ofList [1]
       return { s with next := do match ← s.next with | some x => return some x | none => throw (.userError "the feed broke") }),
+    .const "slowStart" (do discard gate.wait; Source.ofList [1]),
     .const "refuses" (throw (.userError "no feed") : IO (Source Nat)) ]
 
 /-! ## Client -/
@@ -85,18 +99,20 @@ def eventually (p : IO Bool) : IO Bool := do
     IO.sleep 10
   return false
 
-def startServer (ws : Net.WebSocketServer.Router) (h : Net.Http.Handler) : IO UInt16 := do
+def startServer (active : IO.Ref Nat) (ws : Net.WebSocketServer.Router) (h : Net.Http.Handler) : IO UInt16 := do
   let server ← Std.Async.TCP.Socket.Server.mk
   server.bind (.v4 { addr := .ofParts 127 0 0 1, port := 0 })
   server.listen 64
-  let _ ← IO.asTask (prio := .dedicated) (Net.Server.serveLoopConcurrent server h (ws := ws))
+  let _ ← IO.asTask (prio := .dedicated) (Net.Server.serveLoopConcurrent server h (ws := ws) (active := some active))
   return (← server.getSockName).port
 
 def spec : IO LSpec := do
   let messages ← Topic.new
-  let api := chat messages
-  let accept (_ : Net.Http.Request) (init : Json) : IO Bool := return init != .str "bad token"
-  let port ← startServer (GraphQL.router api (opts := { accept, initTimeoutMs := 500, maxOperations := 3 }))
+  let gate : Gate := { opened := ← IO.mkRef false, waiting := ← IO.mkRef 0 }
+  let active ← IO.mkRef 0
+  let api := chat messages gate
+  let accept (_ : Net.Http.Request) (init : Json) : IO Bool := return init.compress != "{\"token\":\"bad\"}"
+  let port ← startServer active (GraphQL.router api (opts := { accept, initTimeoutMs := 500, maxOperations := 3 }))
     fun _ => pure Net.Http.Response.notFound
   let url := s!"ws://127.0.0.1:{port}/graphql"
   let offer := #[("Sec-WebSocket-Protocol", s!"other, {Ws.protocol}")]
@@ -152,15 +168,61 @@ def spec : IO LSpec := do
   let closes ← [([sub "a" "{ hello }"], "4401"), ([init, init], "4429"), (["{\"type\":\"nonsense\"}"], "4400"),
       (["not json"], "4400"), ([init, "{\"type\":\"subscribe\",\"payload\":{\"query\":\"{hello}\"}}"], "4400"),
       ([init, sub "s" "subscription { messages(room: \"x\") { text } }", sub "s" "{ hello }"], "4409"),
-      ([init] ++ (List.range 4).map fun i => sub s!"s{i}" "subscription { messages(room: \"x\") { text } }", "4429"),
-      (["{\"type\":\"connection_init\",\"payload\":\"bad token\"}"], "4403"), ([], "4408")].filterMapM fun (ms, code) => do
+      (["{\"type\":\"connection_init\",\"payload\":{\"token\":\"bad\"}}"], "4403"), ([], "4408")].filterMapM fun (ms, code) => do
     let c ← open_
     for m in ms do try c.say m catch _ => pure ()
     let mut last ← get c
     for _ in [0:5] do
       if !hasSub last "closed connection" then last ← get c
     return if hasSub last code then none else some (ms, last)
+  -- messages whose members have the wrong type
+  let payload (p : String) := s!"\{\"type\":\"subscribe\",\"id\":\"a\",\"payload\":{p}}"
+  let shapes ← ["{\"type\":\"connection_init\",\"payload\":42}", "{\"type\":\"connection_init\",\"payload\":[]}",
+      "{\"type\":\"ping\",\"payload\":true}", "{\"type\":\"pong\",\"payload\":\"x\"}", "[]", "{\"type\":1}",
+      "{\"type\":\"complete\"}", "{\"type\":\"complete\",\"id\":1}", "{\"type\":\"subscribe\",\"id\":7,\"payload\":{\"query\":\"{hello}\"}}",
+      payload "\"{hello}\"", payload "null", payload "{\"query\":1}", payload "{\"query\":\"{hello}\",\"variables\":[]}",
+      payload "{\"query\":\"{hello}\",\"operationName\":3}", payload "{\"query\":\"{hello}\",\"extensions\":\"e\"}"].filterMapM fun m => do
+    let c ← if hasSub m "connection_init" then open_ else ready
+    c.say m
+    let r ← get c
+    return if hasSub r "(4400 " then none else some (m, r)
+  -- null is as good as absent
+  let c ← open_
+  c.say "{\"type\":\"connection_init\",\"payload\":null}"
+  let nullInit ← get c
+  c.say (payload "{\"query\":\"{hello}\",\"variables\":null,\"operationName\":null,\"extensions\":null}")
+  let nullMembers ← gets c 2
+  Net.WebSocket.close c
   let allGone ← eventually (return (← messages.size) == 0)
+  -- a resolver that has not returned takes its place, wanted or not
+  let quiet ← eventually (return (← active.get) == 0)
+  let c ← ready
+  for (id, q) in [("w1", "{ wait }"), ("w2", "{ wait }"), ("w3", "subscription { slowStart }")] do
+    c.say (sub id q)
+    c.say (complete id)
+  let full ← eventually (return (← gate.waiting.get) == 3)
+  c.say (sub "w1" "{ wait }")
+  let refusedMore ← get c
+  Net.WebSocket.close c
+  IO.sleep 100
+  let held := ((← active.get), (← gate.waiting.get))
+  gate.opened.set true
+  let freed ← eventually (return (← active.get) == 0 && (← gate.waiting.get) == 0)
+  -- at the limit, the place of an operation that has completed is free
+  let c ← ready
+  for i in [0:3] do c.say (sub s!"s{i}" "subscription { messages(room: \"x\") { text } }")
+  let three ← eventually (return (← messages.size) == 3)
+  c.say (sub "s3" "{ hello }")
+  let fourth ← get c
+  c.say (complete "s0")
+  let freePlace ← eventually (return (← messages.size) == 2)
+  IO.sleep 50
+  let mut sequence : List String := []
+  for i in [0:50] do
+    c.say (sub s!"q{i}" "{ hello }")
+    let got ← gets c 2
+    if got != [next s!"q{i}" "{\"hello\":\"hi\"}", complete s!"q{i}"] then sequence := got ++ sequence
+  Net.WebSocket.close c
   -- the handshake
   let handshake (hs : Array (String × String)) : IO String := do
     try let c ← Net.WebSocket.connect url hs; Net.WebSocket.close c; return "open" catch e => return toString e
@@ -201,6 +263,15 @@ def spec : IO LSpec := do
     it "a null value does not end the stream"
       (nulls == [next "n" "{\"nulls\":1}", next "n" "{\"nulls\":null}", complete "n"]) (toString nulls),
     it "wrong use of the protocol closes with its code" closes.isEmpty (toString closes),
+    it "a member of the wrong type closes with 4400" shapes.isEmpty (toString shapes),
+    it "null counts as absent" (nullInit == ack && nullMembers == [next "a" "{\"hello\":\"hi\"}", complete "a"]) (toString nullMembers),
+    it "an operation completed while its resolver runs still counts towards the limit"
+      (full && refusedMore == failed "w1" "Too many operations are running.") refusedMore,
+    it "a closed connection counts for the server until its resolvers return"
+      (quiet && held == (1, 3) && freed) (toString held),
+    it "one operation over the limit is refused, and the connection stays"
+      (three && freePlace && fourth == failed "s3" "Too many operations are running.") fourth,
+    it "after `complete` arrives, the place is free" sequence.isEmpty (toString sequence),
     it "the subprotocol must be offered, and another site's page may not connect"
       (hasSub noProtocol "400" && hasSub foreign "403" && own == "open") s!"{noProtocol} | {foreign} | {own}",
     it "the 101 names the subprotocol if the client offered it"
