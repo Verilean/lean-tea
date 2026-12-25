@@ -23,7 +23,7 @@ namespace GraphQLBrowserSpec
 def nosuchStream : Subscription NoArgs Nat := ⟨"nosuchStream"⟩
 
 def ops : List (Except String BrowserOp) :=
-  [items.browser, find.browser, item.browser, add.browser, added.browser, ticks.browser,
+  [items.browser, args.browser, find.browser, item.browser, add.browser, added.browser, ticks.browser,
    nosuch.browser, nosuchStream.browser]
 
 def page (client : String) : String :=
@@ -60,6 +60,8 @@ def spec (topic : Topic Item) := group "GraphQL client in a browser" [
     waitFor "#ready"
     let got : List Item ← value "return await api.items()"
     expect "items" (got == sample) (Lean.toJson got)
+    let got : List Args ← value "return await api.args()"
+    expect "args" (got == sampleArgs) (Lean.toJson got)
   ,
   it "arguments arrive as they were" do
     let j ← run "return await api.find({ range: { low: 1, high: null }, colors: ['red', 'green'], text: 'a\"b' })"

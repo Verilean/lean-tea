@@ -83,6 +83,7 @@ def spec : IO LSpec := do
   let c := at_ "/graphql"
   let args : FindArgs := { range := { low := 1, high := none }, colors := [.red, .green], text := some "a\"b" }
   let all ← c.call items {}
+  let allArgs ← c.call GraphQLClientSpec.args {}
   let found ← c.call find args
   let some_ ← c.call item { id := 2 }
   let none_ ← c.call item { id := 3 }
@@ -139,6 +140,7 @@ def spec : IO LSpec := do
     it "a union as an argument is refused"
       (err (⟨"q"⟩ : Query Item Nat).document "Shape is a union"),
     it "values of every kind come back as they were" (all == sample) (repr all).pretty,
+    it "a case's arguments come back, named `field1` or not named" (allArgs == sampleArgs) (repr allArgs).pretty,
     it "arguments arrive as they were" (found == s!"1-none {repr [Color.red, .green]} (some a\"b)") found,
     it "a null result is none" (some_ == sample[1]? && none_ == none),
     it "a mutation" (made == new 5),

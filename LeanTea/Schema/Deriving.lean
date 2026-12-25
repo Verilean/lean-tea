@@ -32,6 +32,12 @@ meta def ctorFields (ctor : Name) (numParams : Nat) : TermElabM (List (String ×
       out := out ++ [(fieldName decl.userName i, ← PrettyPrinter.delab decl.type)]
     return out
 
+/-- Whether `ToJson` writes the arguments of a constructor by position: it
+    does when any of them has no name. -/
+private meta def isPositional (ctor : Name) : TermElabM Bool := do
+  forallTelescopeReducing (← getConstInfoCtor ctor).type fun xs _ =>
+    xs.anyM fun x => return (← x.fvarId!.getUserName).hasMacroScopes
+
 /-- The fields of a structure, those of the structures it extends among
     them, as `ToJson` writes them. -/
 meta def structFields (declName : Name) : TermElabM (List (String × Term)) := do
@@ -65,15 +71,15 @@ private meta def mkInstance (declName : Name) : TermElabM Command := do
       `(LeanTea.Schema.Decl.record $name $items :: $inner)
     else do
       let cases ← indVal.ctors.mapM fun c => do
-        return (c.getString!, ← ctorFields c 0)
-      if cases.all (·.2.isEmpty) then
+        return (c.getString!, ← ctorFields c 0, ← isPositional c)
+      if cases.all (·.2.1.isEmpty) then
         `([LeanTea.Schema.Decl.enum $name $(quote (cases.map (·.1)))])
       else
         let mut items := #[]
         let mut inner := #[]
-        for (c, fs) in cases do
+        for (c, fs, positional) in cases do
           let (is, ds) ← fieldTerms fs
-          items := items.push (← `(($(quote c), $is)))
+          items := items.push (← `(LeanTea.Schema.Case.mk $(quote c) $is $(quote positional)))
           inner := inner.push ds
         `(LeanTea.Schema.Decl.union $name [$items,*] :: List.flatten [$inner,*])
   `(instance : LeanTea.Schema $id where

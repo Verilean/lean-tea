@@ -57,9 +57,9 @@ private partial def shapeOf (decls : List Decl) : Ty → Json
       | [] => .null
       | fs => Json.mkObj [("f", Json.mkObj fs)]
     | some (.union _ cs) =>
-      let cases := cs.zipIdx.map fun ((c, fs), i) =>
-        let fields := fs.map fun f => Json.arr #[.str (caseKey i f.name), .str f.name, shapeOf decls f.ty]
-        (Schema.caseTypeName n c, Json.arr #[.str c, .bool (positional fs), .arr fields.toArray])
+      let cases := cs.zipIdx.map fun (c, i) =>
+        let fields := c.fields.map fun f => Json.arr #[.str (caseKey i f.name), .str f.name, shapeOf decls f.ty]
+        (Schema.caseTypeName n c.name, Json.arr #[.str c.name, .bool c.positional, .arr fields.toArray])
       Json.mkObj [("u", Json.mkObj cases)]
     | _ => .null
 

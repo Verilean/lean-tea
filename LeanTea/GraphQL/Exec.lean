@@ -79,14 +79,15 @@ partial def complete (env : Env) (decls : List Decl) (vars : Json)
           | [(c, p)] => (c, p)
           | _ => ("", .null)
         | _ => ("", .null)
-      let some (_, fs) := cs.find? (·.1 == c) | do
+      let some case_ := cs.find? (·.name == c) | do
         addError s!"Not a case of {u}." path
         return none
-      let payload := match payload with
-        | .arr xs => Json.mkObj ((fs.zip xs.toList).map fun (f, x) => (f.name, x))
-        -- one argument without a name is not wrapped at all
-        | p => if fs.map (·.name) == ["field1"] && (p.getObjVal? "field1").toOption.isNone
-          then Json.mkObj [("field1", p)] else p
+      let payload := if !case_.positional then payload else
+        let values := match case_.fields, payload with
+          | [_], p => [p]
+          | _, .arr xs => xs.toList
+          | _, _ => []
+        Json.mkObj ((case_.fields.zip values).map fun (f, x) => (f.name, x))
       object path (Schema.caseTypeName u c) payload
     | none =>
       addError s!"Unknown type {n}." path
