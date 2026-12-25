@@ -204,6 +204,30 @@ def spec : Spec := group "Sheet in a browser" [
     expectEq "charts" (← js "String(document.querySelectorAll('.chart').length)") "0"
     expectEq "no failed step" (← js "String(document.body.textContent.includes('HTTP '))") "false"
   ,
+  it "a button held down while a page comes in still works" do
+    slowReplies "m => 0"
+    press (cellSel "P1"); settled
+    typeText "9"; key "Enter"; settled
+    press (cellSel "P1"); settled
+    let (x, y) ← center "a[data-msg=\"clear\"]"
+    mouse "mouseMoved" x y
+    mouse "mousePressed" x y 1
+    discard <| js "window.leanTeaStep('select:P1').then(() => 'in')"
+    mouse "mouseReleased" x y
+    settled
+    expectEq "P1" (← cell "P1") ""
+    -- released somewhere else, it is not a click
+    typeText "9"; key "Enter"; settled
+    press (cellSel "P1"); settled
+    mouse "mouseMoved" x y
+    mouse "mousePressed" x y 1
+    discard <| js "window.leanTeaStep('select:P1').then(() => 'in')"
+    let (x1, y1) ← center (cellSel "P5")
+    mouse "mouseMoved" x1 y1 1
+    mouse "mouseReleased" x1 y1
+    settled
+    expectEq "P1 kept" (← cell "P1") "9"
+  ,
   it "a paste after keys still waiting goes after them" do
     slowReplies "m => 300"
     press (cellSel "K1"); settled

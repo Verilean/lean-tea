@@ -31,7 +31,7 @@ def httpJson (method : LeanTea.Net.Http.Method) (url : String) : IO Json := do
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
   let resp ← LeanTea.Net.HttpClient.request method parsed
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"cdp {method} {url}: {resp.status}\n{resp.bodyText}"
   match Json.parse resp.bodyText with
   | .ok j    => return j
@@ -125,7 +125,7 @@ def closeTarget (base : String) (targetId : String) : IO Unit := do
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
   let resp ← LeanTea.Net.HttpClient.request .get parsed
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"cdp GET {url}: {resp.status}\n{resp.bodyText}"
 
 end LeanTea.Cdp

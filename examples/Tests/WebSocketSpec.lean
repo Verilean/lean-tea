@@ -86,7 +86,7 @@ def mask : ByteArray := bytes [0x11, 0x22, 0x33, 0x44]
 def sendRaw (c : LeanTea.Net.WebSocket.Conn) (op : UInt8) (p : ByteArray) (fin := true) (masked := true) : IO Unit :=
   (c.socket.send (encode op p fin (if masked then some mask else none))).block
 
-def httpStatus (port : Nat) (path : String) (headers : Array (String × String)) : IO Nat := do
+def httpStatus (port : Nat) (path : String) (headers : Array (String × String)) : IO LeanTea.Net.Http.Status := do
   let some u := LeanTea.Net.HttpClient.parseUrl s!"http://127.0.0.1:{port}{path}" | return 0
   return (← LeanTea.Net.HttpClient.request .get u (headers := headers)).status
 

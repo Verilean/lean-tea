@@ -78,7 +78,7 @@ private def httpGetJson (url : String) : IO Json := do
     | some u => pure u
     | none => throw <| IO.userError s!"cdp: bad URL: {url}"
   let resp ← LeanTea.Net.HttpClient.request .get parsed
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"cdp GET {url}: {resp.status}\n{resp.bodyText}"
   match Json.parse resp.bodyText with
   | .ok j    => return j

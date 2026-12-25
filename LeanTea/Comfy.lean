@@ -108,7 +108,7 @@ partial def waitForResult (cfg : Config) (promptId : String)
       | some u => pure u
       | none   => throw <| IO.userError s!"comfy: bad baseUrl {cfg.baseUrl}"
     let resp ← LeanTea.Net.HttpClient.request .get url
-    if resp.status >= 400 then
+    if resp.status.isError then
       throw <| IO.userError s!"comfy: /history returned {resp.status}: {resp.bodyText}"
     let txt := resp.bodyText
     let images :=
@@ -148,7 +148,7 @@ def uploadImage (cfg : Config) (bytes : ByteArray) (filename : String) : IO Stri
     | none   => throw <| IO.userError s!"comfy: bad baseUrl {cfg.baseUrl}"
   let headers := #[("Content-Type", s!"multipart/form-data; boundary={boundary}")]
   let resp ← LeanTea.Net.HttpClient.request .post url body headers
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"comfy /upload/image returned {resp.status}: {resp.bodyText}"
   match Json.parse resp.bodyText with
   | .error e => throw <| IO.userError s!"comfy upload: bad JSON {e}\n{resp.bodyText}"
@@ -167,7 +167,7 @@ def fetchImage (cfg : Config) (img : OutputImage) : IO ByteArray := do
     | some u => pure u
     | none   => throw <| IO.userError s!"comfy: bad baseUrl {cfg.baseUrl}"
   let resp ← LeanTea.Net.HttpClient.request .get url
-  if resp.status >= 400 then
+  if resp.status.isError then
     throw <| IO.userError s!"comfy: /view returned {resp.status}: {resp.bodyText}"
   return resp.body
 
