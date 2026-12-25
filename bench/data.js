@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798172989063,
+  "lastUpdate": 1798173211086,
   "repoUrl": "https://github.com/Verilean/lean-tea",
   "entries": {
     "HTTP throughput (lean-tea reactor vs nginx)": [
@@ -7071,6 +7071,85 @@ window.BENCHMARK_DATA = {
           {
             "name": "nginx /json",
             "value": 239038,
+            "unit": "RPS"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "junjihashimoto@users.noreply.github.com",
+            "name": "junji hashimoto",
+            "username": "junjihashimoto"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ccf0f6cf8ead02c6b5e86873dc5dacf7a40d0777",
+          "message": "Merge pull request #121 from Verilean/fix/sheet-click-lost\n\nRuntime: keep a click when the page is replaced while the button is down",
+          "timestamp": "2026-12-25T13:26:56+09:00",
+          "tree_id": "cd5c72cb70830b13e61d6e228f568a0211e61b21",
+          "url": "https://github.com/Verilean/lean-tea/commit/ccf0f6cf8ead02c6b5e86873dc5dacf7a40d0777"
+        },
+        "date": 1798173209674,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "lean-tea libuv /health",
+            "value": 2135,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /json",
+            "value": 2228,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea libuv /echo",
+            "value": 2176,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /health",
+            "value": 156404,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /json",
+            "value": 156564,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea fast /echo",
+            "value": 103403,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /health",
+            "value": 197604,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /json",
+            "value": 198148,
+            "unit": "RPS"
+          },
+          {
+            "name": "lean-tea reactor /echo",
+            "value": 137601,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /health",
+            "value": 349939,
+            "unit": "RPS"
+          },
+          {
+            "name": "nginx /json",
+            "value": 348573,
             "unit": "RPS"
           }
         ]
