@@ -97,9 +97,7 @@ def Op.document (op : Op kind α β) [Schema α] [Schema β] : Except String Str
   let decls := Schema.declsOf β
   Schema.GraphQL.checkNames "operations" [op.name]
   Schema.GraphQL.checkNames s!"arguments of {op.name}" (args.map (·.name))
-  Schema.GraphQL.check decls
-  if let some n := argDecls.findSome? fun | .union n _ => some n | _ => none then
-    throw s!"{n} is a union, which GraphQL does not allow in an argument"
+  Api.checkTypes decls argDecls
   let vars := args.map fun a => s!"${a.name}: {inputRef argDecls a.ty}"
   let given := args.map fun a => s!"{a.name}: ${a.name}"
   let parens (xs : List String) := if xs.isEmpty then "" else "(" ++ ", ".intercalate xs ++ ")"

@@ -55,6 +55,34 @@ def eventually (what : String) (p : IO Bool) : StepM Unit := do
     (IO.sleep 10 : IO Unit)
   throw s!"{what}: not within 5 s"
 
+/-! ## What ends up in the script -/
+
+structure «Bad</script><script>window.embedded = 1</script>» where
+  a : Nat
+  deriving ToJson, FromJson, Schema
+
+structure BadArgs where
+  filter : «Bad</script><script>window.embedded = 1</script>»
+  deriving ToJson, FromJson, Schema
+
+structure BadField where
+  «a</script>» : Nat
+  deriving ToJson, FromJson, Schema
+
+structure BadFieldArgs where
+  filter : BadField
+  deriving ToJson, FromJson, Schema
+
+/-- An operation written by hand, with markup wherever there is text. -/
+def marked : BrowserOp :=
+  let s := "</script><script>window.embedded = 1</script><!--<script>"
+  { name := "marked", kind := .query, document := s, shape := Json.mkObj [(s, .str s)], stub := s }
+
+def markedClient : Except String String :=
+  browserClient [.ok marked] (url := "/x?</script><script>window.embedded = 1</script>") (name := "marked")
+
+def refused (r : Except String α) : Bool := r matches .error _
+
 def spec (topic : Topic Item) := group "GraphQL client in a browser" [
   it "every kind of value comes back as Lean writes it" do
     waitFor "#ready"
@@ -129,6 +157,31 @@ def spec (topic : Topic Item) := group "GraphQL client in a browser" [
       ++ " try { return await api.item({ id: 1 }) } catch (e) { return e.message } finally { window.fetch = f }")
     expect "case" (hasSub j.compress "ShapeStar is not a case") j
   ,
+  it "text in the script does not end it" do
+    let j ← run ("let sent; const f = window.fetch; window.fetch = async (u, o) => { sent = JSON.parse(o.body).query; throw 1 };"
+      ++ " try { await marked.marked() } catch (e) {} finally { window.fetch = f }; return [typeof window.embedded, sent]")
+    expect "the document arrives, and nothing ran" (j == .arr #[.str "undefined", .str marked.document]) j
+  ,
+  it "a type or field whose name GraphQL cannot say is refused" do
+    expect "input type" (refused (⟨"q"⟩ : Query BadArgs Nat).browser) .null
+    expect "field of an input type" (refused (⟨"q"⟩ : Query BadFieldArgs Nat).browser) .null
+  ,
+  it "a client's name is one that a script can define" do
+    -- every name that the browser itself does not let a script define again
+    let own : List String ← value ("return Object.getOwnPropertyNames(window).filter(n => "
+      ++ "!Object.getOwnPropertyDescriptor(window, n).configurable && /^[A-Za-z_]+$/.test(n))")
+    expect "some" (own.contains "window") (Lean.toJson own)
+    for n in own ++ ["class", "let", "await", "fetch", "a-b", "a b", ""] do
+      expect s!"client {n}" (refused (browserClient [items.browser] (name := n))) (Lean.toJson own)
+      expect s!"stubs {n}" (refused (browserStubs [items.browser] (name := n))) .null
+    -- and what is accepted does parse
+    let words : List String := ["api", "from", "of", "async", "get", "name", "self", "client_2"]
+    for n in words do
+      let script ← match browserClient [items.browser] (name := n) with
+        | .ok s => pure s | .error e => throw e
+      let j ← run ("try { new Function(" ++ (Json.str script).compress ++ "); return 'ok' } catch (e) { return e.message }")
+      expect n (j == .str "ok") j
+  ,
   -- of the test driver itself, and last because it takes the page away
   it "waitFor waits while the page has no body yet" do
     discard <| run ("document.body.remove(); setTimeout(() => { document.documentElement.append(document.createElement('body'));"
@@ -145,7 +198,8 @@ def main : IO Unit := do
   let topic ← Topic.new
   let client ← IO.ofExcept <| (browserClient ops).mapError IO.userError
   let elsewhere ← IO.ofExcept <| (browserClient [items.browser] (url := "/nowhere") (name := "elsewhere")).mapError IO.userError
-  let index := Net.Http.Response.html .ok (page (client ++ elsewhere))
+  let marked ← IO.ofExcept <| markedClient.mapError IO.userError
+  let index := Net.Http.Response.html .ok (page (client ++ elsewhere ++ marked))
   let next : Net.Http.Handler := fun req => pure <| if req.path == "/" then index else .notFound
   let server ← Std.Async.TCP.Socket.Server.mk
   server.bind (.v4 { addr := .ofParts 127 0 0 1, port := 0 })

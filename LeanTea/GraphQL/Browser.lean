@@ -80,20 +80,41 @@ def Op.browser (op : Op kind α β) [Schema α] [Schema β] : Except String Brow
 
 private def runtime : String := include_str "../assets/graphql.js"
 
+/-- A value as JavaScript that can stand in a `<script>`: with no `<` there
+    is no `</script>` or `<!--`. In JSON a `<` is always inside a string. -/
+private def embed (j : Json) : String := j.compress.replace "<" "\\u003c"
+
+/-- Names that a script cannot give to a `const` of its own. -/
+private def jsReserved : List String := [
+  -- the language
+  "arguments", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "eval", "export", "extends", "false", "finally", "for", "function", "if",
+  "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package", "private",
+  "protected", "public", "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof",
+  "var", "void", "while", "with", "yield",
+  -- what a page has and does not let go of
+  "Infinity", "NaN", "undefined", "window", "document", "location", "top", "chrome",
+  -- what `assets/graphql.js` uses, and would no longer find
+  "Array", "Error", "JSON", "Map", "Object", "String", "URL", "WebSocket", "console", "fetch"]
+
+private def checkClientName (name : String) : Except String Unit := do
+  Schema.checkNames "client" [name]
+  if jsReserved.contains name then throw s!"client: \"{name}\" already means something in JavaScript"
+
 /-- The script that defines `name` with a function for each operation. It
-    has no `</script>` in it, so it can go into a page as it is. -/
+    has no `</script>` in it, whatever is in `ops` and `url`, so it can go
+    into a page as it is. -/
 def browserClient (ops : List (Except String BrowserOp)) (url : String := "/graphql")
     (name : String := "api") : Except String String := do
   let ops ← ops.mapM id
-  Schema.GraphQL.checkNames "client" [name]
+  checkClientName name
   Schema.GraphQL.checkNames s!"operations of {name}" (ops.map (·.name))
   let kind : OpKind → String
     | .query => "query" | .mutation => "mutation" | .subscription => "subscription"
   let list := Json.arr <| (ops.map fun op => Json.mkObj
     [("name", .str op.name), ("kind", .str (kind op.kind)), ("document", .str op.document),
      ("shape", op.shape)]).toArray
-  let url := (Json.str url).compress.replace "<" "\\u003c"
-  return s!"const {name} = {runtime.trimAscii}({url}, {list.compress});\n"
+  return s!"const {name} = {runtime.trimAscii}({embed (.str url)}, {embed list});\n"
 
 /-- What `LeanJs.TypeCheck` needs in its prelude to check the calls of a
     `.leanjs` page against the Lean types: `api.user : UserArgs → Async User`.
@@ -102,10 +123,10 @@ def browserClient (ops : List (Except String BrowserOp)) (url : String := "/grap
     that is called again and again. -/
 def browserStubs (ops : List (Except String BrowserOp)) (name : String := "api") : Except String String := do
   let ops ← ops.mapM id
-  Schema.GraphQL.checkNames "client" [name]
+  checkClientName name
   let stubs := (ops.filter (·.kind != .subscription)).map (·.stub)
   let type := s!"{name}Operations"
   return "\n".intercalate
-    ([s!"structure {type} where"] ++ stubs ++ ["  deriving Inhabited", s!"opaque {name} : {type}"])
+    ([s!"structure «{type}» where"] ++ stubs ++ ["  deriving Inhabited", s!"opaque «{name}» : «{type}»"])
 
 end LeanTea.GraphQL
