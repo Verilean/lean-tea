@@ -91,12 +91,12 @@ def dispatch (routes : List Route) (fallback : Handler := fun _ => return "") : 
         let values : List String := r.ep.params.map fun p =>
           ((lookupParam req.query p).orElse (fun _ => lookupParam body p)).getD ""
         let out ← r.handler values
-        let ctype := match r.ep.output with
-          | .json => "application/json"
-          | _     => "text/plain; charset=utf-8"
+        let type : Net.Http.MediaType := match r.ep.output with
+          | .json => Net.Http.MediaType.json.bare
+          | _     => .text
         return {
           status := .ok,
-          headers := #[("content-type", ctype), ("cache-control", "no-store")],
+          headers := #[type.header, ("cache-control", "no-store")],
           body := out.toUTF8
         }
     let _ ← fallback []
@@ -114,12 +114,12 @@ def chainWith (routes : List Route) (next : Net.Http.Handler) : Net.Http.Handler
         let values : List String := r.ep.params.map fun p =>
           ((lookupParam req.query p).orElse (fun _ => lookupParam body p)).getD ""
         let out ← r.handler values
-        let ctype := match r.ep.output with
-          | .json => "application/json"
-          | _     => "text/plain; charset=utf-8"
+        let type : Net.Http.MediaType := match r.ep.output with
+          | .json => Net.Http.MediaType.json.bare
+          | _     => .text
         return {
           status := .ok,
-          headers := #[("content-type", ctype), ("cache-control", "no-store")],
+          headers := #[type.header, ("cache-control", "no-store")],
           body := out.toUTF8
         }
     next req

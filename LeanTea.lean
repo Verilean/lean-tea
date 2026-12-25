@@ -53,6 +53,7 @@ public import LeanTea.GraphQL
 public import LeanTea.GraphQL.Client
 public import LeanTea.Protobuf.Deriving
 public import LeanTea.JsonRpc
+public import LeanTea.Grpc
 public import LeanTea.WebGpu
 public import LeanTea.LSpec
 public import LeanTea.Cdp

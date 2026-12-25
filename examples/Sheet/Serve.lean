@@ -49,9 +49,9 @@ private def indexHtml (initialBody initialModel : String) : String :=
   "<script src=\"/sheet.js\"></script>\n" ++
   "</body>\n</html>\n"
 
-private def asset (contentType body : String) : Response :=
+private def asset (type : MediaType) (body : String) : Response :=
   { status := .ok,
-    headers := #[("content-type", contentType), ("cache-control", "no-store")],
+    headers := #[type.header, ("cache-control", "no-store")],
     body := body.toUTF8 }
 
 /-! ## Handler. -/
@@ -77,9 +77,9 @@ def handler (store : Store) (req : Request) : IO Response := do
     let m ← store.model.atomically get
     let (encoded, body) := WebApp.step Sheet.app (some (Sheet.app.encodeModel m)) none
     return Response.html .ok (indexHtml body encoded)
-  | "/runtime.js" => return asset "application/javascript" WebApp.runtimeJs
-  | "/sheet.js" => return asset "application/javascript" script
-  | "/sheet.css" => return asset "text/css" styles
+  | "/runtime.js" => return asset .javascript WebApp.runtimeJs
+  | "/sheet.js" => return asset .javascript script
+  | "/sheet.css" => return asset .css styles
   | "/api/step" =>
     /- Only a step that carries the page's model may change the saved
        sheet. Without one, `WebApp.step` starts from an empty sheet, and a
@@ -102,7 +102,7 @@ def handler (store : Store) (req : Request) : IO Response := do
       | none   => pure ()
     return {
       status := .ok,
-      headers := #[("content-type", "text/html"),
+      headers := #[MediaType.html.header,
                    ("cache-control", "no-store"),
                    ("x-model", encoded)],
       body := html.toUTF8

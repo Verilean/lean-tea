@@ -150,9 +150,66 @@ generates a client the same way but performs no type-checking — prefer
 
 ## Scope
 
-This is intentionally narrow. If you want gRPC, use gRPC. If you want
-GraphQL, use GraphQL. `LeanTea.Rpc.Typed` is the "one typed declaration
-drives the wire" pattern for the common REST-shaped case.
+This is intentionally narrow. `LeanTea.Rpc.Typed` is the "one typed
+declaration drives the wire" pattern for the common REST-shaped case.
+
+## gRPC
+
+`LeanTea.Grpc` serves the same kind of function to gRPC clients. The
+messages are Lean types, and the service gives the `.proto` file that
+clients in other languages are generated from:
+
+```lean
+structure HelloRequest where name : String deriving Schema, Protobuf
+structure HelloReply where message : String deriving Schema, Protobuf
+
+def greeter : Grpc.Service where
+  package := "demo"
+  name := "Greeter"
+  methods := [
+    .unary "SayHello" fun (r : HelloRequest) => do
+      if r.name.isEmpty then throw <| Grpc.fail .invalidArgument "who?"
+      return ({ message := s!"Hello, {r.name}" } : HelloReply) ]
+
+-- greeter.proto : Except String String
+-- greeter.handler next : Handler, serving POST /demo.Greeter/SayHello
+```
+
+It speaks gRPC-Web, which works over HTTP/1.1 and from a browser. Plain
+gRPC needs HTTP/2, so a client that speaks only that needs a proxy in
+front. Streaming and compressed messages are not supported.
+
+## GraphQL
+
+Declare an operation once, as a name and two types, and use it on both
+sides:
+
+```lean
+structure User where id : Nat; name : String  deriving ToJson, FromJson, Schema
+structure UserArgs where id : Nat             deriving ToJson, FromJson, Schema
+
+def user : GraphQL.Query UserArgs User := ⟨"user"⟩
+def users : GraphQL.Query GraphQL.NoArgs (List User) := ⟨"users"⟩
+
+-- the server; `api.sdl` is its schema
+def api : GraphQL.Api where
+  query := [user.serve fun a => findUser a.id, users.serve fun _ => listUsers]
+
+-- the client
+let client : GraphQL.Client := { url := "http://127.0.0.1:8080/graphql" }
+let u ← client.call user { id := 1 }   -- a `User`
+```
+
+The client writes the GraphQL text itself, here `query user($id: Int!) {
+user(id: $id) { id name } }`: every field of the result type, unions
+included. For a server written in another language, declare structures with
+the fields you want of it. A field of type `ID` that is an argument is not
+expressible yet, since Lean has no type for it.
+
+`call` throws on any error; `send` gives the value and the server's errors.
+`GraphQL.Mutation` works the same way, and `client.subscribe` runs a
+`GraphQL.Subscription` over a WebSocket (`ws://` only; the server side is
+`GraphQL.router`).
 
 ## JSON-RPC sibling
 

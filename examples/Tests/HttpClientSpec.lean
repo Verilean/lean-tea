@@ -124,7 +124,11 @@ def liveSpecs : IO LSpec := do
   let resp ← try request .get url catch e => pure { status := 0, body := (toString e).toUTF8 }
   let served := match ← IO.wait task with | .ok _ => true | .error _ => false
   let chunks := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n".toUTF8
-  let task ← IO.asTask (prio := .dedicated) (serveOnce server chunks)
+  let task ← IO.asTask (prio := .dedicated) do
+    let c ← server.accept.block
+    discard (c.recv? 65536).block
+    (c.send chunks).block
+    c.shutdown.block  -- without a Content-Length the client reads until here
   let chunked ← try request .get url catch e => pure { status := 0, body := (toString e).toUTF8 }
   discard <| IO.wait task
   let literal ← resolveHost "127.0.0.1" 80
