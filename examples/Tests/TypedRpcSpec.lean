@@ -60,7 +60,23 @@ private def clientBadField : String :=
   "  let req := SetCellReq { ref: r, formla: f };\n" ++      -- typo'd field
   "  let resp := await apiSetCell(req);\n  resp.value"
 
-private def typeChecks (src : String) : IO Bool := do
+/-! The same with a GraphQL operation: its stubs come from the types. -/
+
+deriving instance LeanTea.Schema for SetCellReq
+deriving instance LeanTea.Schema for SetCellResp
+
+private def setCellOp : LeanTea.GraphQL.Mutation SetCellReq SetCellResp := ⟨"setCell"⟩
+
+private def graphqlPrelude : String :=
+  let stubs := LeanTea.GraphQL.browserStubs [setCellOp.browser]
+  LeanJs.TypeCheck.mkPrelude ["Tests.TypedRpcApi"] [stubs.toOption.getD "no stubs"]
+
+private def graphqlClient (field result : String) : String :=
+  "async def save(r: String, f: String) :=\n" ++
+  "  let req := SetCellReq { ref: r, " ++ field ++ ": f };\n" ++
+  "  let resp := await api.setCell(req);\n  resp." ++ result
+
+private def typeChecks (src : String) (checkPrelude : String := checkPrelude) : IO Bool := do
   match LeanJs.Parser.parseProgramString src with
   | .error _ => return false
   | .ok prog =>
@@ -77,6 +93,9 @@ def run : IO LSpec := do
   -- Client side (spawns `lean`).
   let clientGood ← typeChecks clientOk
   let clientBad  ← typeChecks clientBadField
+  let graphqlGood ← typeChecks (graphqlClient "formula" "value") graphqlPrelude
+  let graphqlBadField ← typeChecks (graphqlClient "formla" "value") graphqlPrelude
+  let graphqlBadResult ← typeChecks (graphqlClient "formula" "valu") graphqlPrelude
   let jsGen := LeanTea.Js.renderBlock [setCell.clientFn]
   return group "typed RPC (one Endpoint, both sides)" [
     group "server" [
@@ -89,6 +108,11 @@ def run : IO LSpec := do
     group "client (type-checked vs the same types)" [
       it "correct client type-checks"       clientGood,
       it "mistyped request field rejected"  (!clientBad)
+    ],
+    group "GraphQL client (type-checked vs the same types)" [
+      it "correct client type-checks" graphqlGood graphqlPrelude,
+      it "mistyped argument field rejected" (!graphqlBadField),
+      it "mistyped result field rejected" (!graphqlBadResult)
     ],
     group "client JS generated from the endpoint" [
       it "emits an apiSetCell function"  (jsGen.splitOn "apiSetCell" |>.length |> (· > 1)),

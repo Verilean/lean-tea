@@ -90,9 +90,13 @@ input_file leantea_styles_css where
   path := "LeanTea/assets/styles.css"
   text := true
 
+input_file leantea_graphql_js where
+  path := "LeanTea/assets/graphql.js"
+  text := true
+
 lean_lib LeanTea where
   roots := #[`LeanTea, `LeanTea.Tui]
-  needs := #[leantea_runtime_js, leantea_styles_css]
+  needs := #[leantea_runtime_js, leantea_styles_css, leantea_graphql_js]
 
 /-- A small Fay-style Lean-subset → JavaScript compiler. Used by the
     LSpec tests under `examples/Tests/` that exec the emitted JS via
@@ -115,7 +119,7 @@ lean_lib Examples where
     `Tests.PureSpec,
     `Tests.AuthSpec,
     `Tests.TuiSpec,
-    `Tests.TypedRpcApi,
+    `Tests.TypedRpcApi, `Tests.GraphQLClientApi,
     `AuthIdp.Serve,
     `StateMachine.Order
   ]
@@ -692,6 +696,12 @@ lean_exe graphql_ws_spec where
 lean_exe graphql_client_spec where
   srcDir := "examples"
   root := `Tests.GraphQLClientSpec
+
+/-- The GraphQL client for the browser, over CDP; needs a headless Chrome
+    (see the module doc). -/
+lean_exe graphql_browser_spec where
+  srcDir := "examples"
+  root := `Tests.GraphQLBrowserSpec
 
 /-- `deriving Protobuf`: the proto3 binary format, against `protoc`'s bytes. -/
 lean_exe protobuf_spec where

@@ -65,7 +65,7 @@ end Serve
 /-- Two cases of a union may have a field of one name with two types, which
     a selection cannot ask for under that name (§5.3.2). So each case's
     fields are asked for under names of their own. -/
-private def caseKey (case_ : Nat) (field : String) : String := s!"c{case_}_{field}"
+def caseKey (case_ : Nat) (field : String) : String := s!"c{case_}_{field}"
 
 /-- Everything there is to select in a `t`: `" { id name }"`, or nothing
     for a scalar. `inside` are the types around it. -/
@@ -97,9 +97,7 @@ def Op.document (op : Op kind α β) [Schema α] [Schema β] : Except String Str
   let decls := Schema.declsOf β
   Schema.GraphQL.checkNames "operations" [op.name]
   Schema.GraphQL.checkNames s!"arguments of {op.name}" (args.map (·.name))
-  Schema.GraphQL.check decls
-  if let some n := argDecls.findSome? fun | .union n _ => some n | _ => none then
-    throw s!"{n} is a union, which GraphQL does not allow in an argument"
+  Api.checkTypes decls argDecls
   let vars := args.map fun a => s!"${a.name}: {inputRef argDecls a.ty}"
   let given := args.map fun a => s!"{a.name}: ${a.name}"
   let parens (xs : List String) := if xs.isEmpty then "" else "(" ++ ", ".intercalate xs ++ ")"

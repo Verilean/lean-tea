@@ -211,6 +211,24 @@ expressible yet, since Lean has no type for it.
 `GraphQL.Subscription` over a WebSocket (`ws://` only; the server side is
 `GraphQL.router`).
 
+The browser's client comes from the same declarations. An app writes no
+GraphQL and no code for the protocol:
+
+```lean
+def client : Except String String :=
+  GraphQL.browserClient [user.browser, users.browser, messages.browser]
+-- a script that defines `api`; splice it into the page as it is
+```
+
+```js
+const u = await api.user({ id: 1 })                      // or it throws
+const stop = api.messages({}, m => show(m), error => …)  // until stop()
+```
+
+`GraphQL.browserStubs` gives the declarations for `LeanJs.TypeCheck`, so
+the queries and mutations of a `.leanjs` page are checked against the Lean
+types as those of an `Endpoint` are.
+
 ## JSON-RPC sibling
 
 `LeanTea.JsonRpc` is the JSON-RPC 2.0 envelope shared by every MCP

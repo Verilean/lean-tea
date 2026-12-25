@@ -160,6 +160,22 @@ private def rootType (inputs : List Decl) (name : String) (fs : List FieldSpec) 
     s!"  {f.name}{args}: {Schema.GraphQL.ty f.ty}\n"
   s!"type {name} \{\n{String.join (fs.map field)}}\n"
 
+/-- Whether GraphQL can say these types: `decls` as results and `args` as
+    arguments. Both the server's schema and a client's documents need it,
+    as the names of all of them end up in the text. -/
+def checkTypes (decls args : List Decl) : Except String Unit := do
+  if let some n := args.findSome? fun | .union n _ => some n | _ => none then
+    throw s!"{n} is a union, which GraphQL does not allow in an argument"
+  let inputs := args.filterMap fun | .record n fs => some (n, fs) | _ => none
+  let enums := args.filter fun | .enum .. => true | _ => false
+  let inputNames := inputs.map (inputName ·.1)
+  Schema.GraphQL.check (Schema.uniqueDecls (decls ++ enums)) (["Query", "Mutation", "Subscription"] ++ inputNames)
+  Schema.GraphQL.checkNames "input types" inputNames
+    ["Query", "Mutation", "Subscription", "Int", "Float", "String", "Boolean", "ID"]
+  for (n, fs) in inputs do
+    if fs.isEmpty then throw s!"{n} has no fields, which GraphQL does not allow in an argument"
+    Schema.GraphQL.checkNames s!"fields of {inputName n}" (fs.map (·.name))
+
 /-- The schema in SDL: the root types, every type they give, then the
     `input` types they take. An error when GraphQL cannot say it: two
     types of one name, say, or an inductive with arguments as an
@@ -169,16 +185,8 @@ def sdl (api : Api) : Except String String := do
   let args := api.argDecls
   let inputs := args.filterMap fun | .record n fs => some (n, fs) | _ => none
   let enums := args.filter fun | .enum .. => true | _ => false
-  if let some n := args.findSome? fun | .union n _ => some n | _ => none then
-    throw s!"{n} is a union, which GraphQL does not allow in an argument"
   let ds := Schema.uniqueDecls (api.decls ++ enums)
-  let inputNames := inputs.map (inputName ·.1)
-  Schema.GraphQL.check ds (["Query", "Mutation", "Subscription"] ++ inputNames)
-  Schema.GraphQL.checkNames "input types" inputNames
-    ["Query", "Mutation", "Subscription", "Int", "Float", "String", "Boolean", "ID"]
-  for (n, fs) in inputs do
-    if fs.isEmpty then throw s!"{n} has no fields, which GraphQL does not allow in an argument"
-    Schema.GraphQL.checkNames s!"fields of {inputName n}" (fs.map (·.name))
+  checkTypes api.decls args
   if api.query.isEmpty then throw "GraphQL needs at least one query field"
   for (root, fs) in api.roots do
     Schema.GraphQL.checkNames s!"fields of {root}" (fs.map (·.name))

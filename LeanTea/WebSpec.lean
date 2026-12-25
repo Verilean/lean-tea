@@ -187,40 +187,26 @@ def currentUrl : StepM String := do
   return v.getStr?.toOption.getD ""
 
 /-- Wait for `selector` to appear (and be visible if `requireVisible`).
-    Default timeout 3 s. Fails with `selector: timeout (Nms)` on miss. -/
-def waitFor (selector : String) (timeoutMs : Nat := 3000)
+    Default timeout 3 s. Fails with `selector: timeout (Nms)` on miss.
+
+    It asks again and again rather than leave a promise in the page: the
+    page may still be loading, with no `<body>` yet, or be replaced by the
+    next one, and a promise goes with it. -/
+partial def waitFor (selector : String) (timeoutMs : Nat := 3000)
     (requireVisible : Bool := true) : StepM Unit := do
-  let vis := if requireVisible then "true" else "false"
-  let expr :=
-    "(async () => {\n" ++
-    "  const sel = " ++ jsLit selector ++ ";\n" ++
-    "  const timeout = " ++ toString timeoutMs ++ ";\n" ++
-    "  const requireVisible = " ++ vis ++ ";\n" ++
-    "  const start = Date.now();\n" ++
-    "  const check = () => {\n" ++
-    "    const el = document.querySelector(sel);\n" ++
-    "    if (!el) return null;\n" ++
-    "    if (!requireVisible) return el;\n" ++
-    "    const r = el.getBoundingClientRect();\n" ++
-    "    if (r.width > 0 && r.height > 0 && el.offsetParent !== null) return el;\n" ++
-    "    return null;\n" ++
-    "  };\n" ++
-    "  if (check()) return JSON.stringify({found:true, ms: Date.now()-start});\n" ++
-    "  return new Promise(resolve => {\n" ++
-    "    const obs = new MutationObserver(() => {\n" ++
-    "      if (check()) { obs.disconnect(); clearTimeout(t); resolve(JSON.stringify({found:true, ms: Date.now()-start})); }\n" ++
-    "    });\n" ++
-    "    obs.observe(document.body, {childList:true, subtree:true, attributes:true});\n" ++
-    "    const t = setTimeout(() => { obs.disconnect(); resolve(JSON.stringify({found:false, ms: Date.now()-start})); }, timeout);\n" ++
-    "  });\n" ++
-    "})()"
-  let v ← evaluate expr
-  let raw := v.getStr?.toOption.getD "{}"
-  match Json.parse raw with
-  | .error e => fail s!"waitFor {selector}: bad JSON ({e})"
-  | .ok j =>
-    if j.getBoolD "found" then pure ()
-    else fail s!"waitFor {selector}: timeout ({timeoutMs}ms)"
+  let visible := if requireVisible then
+      "const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.offsetParent !== null;"
+    else "return true;"
+  let expr := "(() => { const el = document.querySelector(" ++ jsLit selector ++
+    "); if (!el) return false; " ++ visible ++ " })()"
+  let deadline := (← (IO.monoMsNow : IO Nat)) + timeoutMs
+  let rec go : StepM Unit := do
+    let found ← try evaluate expr catch _ => pure Json.null
+    if found == .bool true then return
+    if (← (IO.monoMsNow : IO Nat)) ≥ deadline then fail s!"waitFor {selector}: timeout ({timeoutMs}ms)"
+    (IO.sleep 25 : IO Unit)
+    go
+  go
 
 /-- Type `text` into the first element matching `selector`. Handles
     `<input>` / `<textarea>` (via the React-aware value setter +
