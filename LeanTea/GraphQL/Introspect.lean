@@ -118,8 +118,8 @@ def Api.types (api : Api) : List (String × Shape) :=
     | .enum n cs => [(n, .enum cs)]
     | .record n fs => ofObjects [(n, fs)]
     | .union n cs =>
-      ofObjects (cs.map fun (c, fs) => (Schema.caseTypeName n c, fs)) ++
-        [(n, .union (cs.map (Schema.caseTypeName n ·.1)))]
+      ofObjects (cs.map fun c => (Schema.caseTypeName n c.name, c.fields)) ++
+        [(n, .union (cs.map (Schema.caseTypeName n ·.name)))]
   let inputs := args.filterMap fun
     | .enum n cs => if results.any (·.1 == n) then none else some (n, .enum cs)
     | .record n fs => some (inputName n, .input fs)

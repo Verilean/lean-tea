@@ -118,7 +118,7 @@ def Env.of (api : Api) (frags : List Fragment) : Env where
     (if api.introspection then metaObjects else []) ++ api.decls.flatMap fun d => d.objects.map fun (n, fs) =>
       (n, (Schema.GraphQL.objectFields fs).map fun f => { f with })
   unions := api.decls.filterMap fun
-    | .union n cs => some (n, cs.map (Schema.caseTypeName n ·.1))
+    | .union n cs => some (n, cs.map (Schema.caseTypeName n ·.name))
     | _ => none
   frags
 

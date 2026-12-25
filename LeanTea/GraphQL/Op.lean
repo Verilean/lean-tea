@@ -83,9 +83,9 @@ private partial def selection (decls : List Decl) (inside : List String) : Ty �
     | some (.record _ fs) =>
       return " {" ++ String.join (← (Schema.GraphQL.objectFields fs).mapM fun f => field f.name f) ++ " }"
     | some (.union _ cs) =>
-      let cases ← cs.zipIdx.mapM fun ((c, fs), i) => do
-        if fs.isEmpty then return ""
-        return s!" ... on {Schema.caseTypeName n c} \{{String.join (← fs.mapM fun f => field (caseKey i f.name) f)} }"
+      let cases ← cs.zipIdx.mapM fun (c, i) => do
+        if c.fields.isEmpty then return ""
+        return s!" ... on {Schema.caseTypeName n c.name} \{{String.join (← c.fields.mapM fun f => field (caseKey i f.name) f)} }"
       return " { __typename" ++ String.join cases ++ " }"
     | none => throw s!"{n} has no declaration"
 
@@ -127,17 +127,16 @@ private partial def toLean (decls : List Decl) : Ty → Json → Except String J
       return Json.mkObj (← fields id fs)
     | some (.union _ cs) =>
       let t ← j.getObjValAs? String "__typename"
-      let some ((c, fs), i) := cs.zipIdx.find? fun ((c, _), _) => Schema.caseTypeName n c == t
+      let some (c, i) := cs.zipIdx.find? fun (c, _) => Schema.caseTypeName n c.name == t
         | throw s!"{t} is not a case of {n}"
-      if fs.isEmpty then return .str c
-      let vs ← fields (caseKey i) fs
-      -- arguments without names are written by position
-      let payload := if vs.map (·.1) == (List.range fs.length).map (s!"field{· + 1}")
+      if c.fields.isEmpty then return .str c.name
+      let vs ← fields (caseKey i) c.fields
+      let payload := if c.positional
         then match vs with
           | [(_, v)] => v
           | vs => .arr (vs.map (·.2)).toArray
         else Json.mkObj vs
-      return Json.mkObj [(c, payload)]
+      return Json.mkObj [(c.name, payload)]
     | _ => return j
 
 /-- An error a GraphQL server reported (§7.1.2). -/
